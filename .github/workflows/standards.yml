@@ -1,0 +1,48 @@
+# 复制到 .github/workflows/standards.yml
+# 作用：每次 push / PR 自动跑类型检查、Lint 与应用开发标准自检；自检 FAIL 即让 CI 失败。
+name: standards
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            python_cmd: python3
+          - os: windows-latest
+            python_cmd: python
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 类型检查（严格 TS，零错误）
+        run: npx tsc --noEmit
+
+      - name: Lint
+        run: npm run lint --if-present
+
+      - name: 应用开发标准自检
+        run: ${{ matrix.python_cmd }} scripts/check_standards.py . --multi-agent --report standards-report-${{ matrix.os }}.md
+
+      - name: 上传验收报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: standards-report-${{ matrix.os }}
+          path: standards-report-${{ matrix.os }}.md
+          if-no-files-found: warn

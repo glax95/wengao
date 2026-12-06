@@ -1,0 +1,159 @@
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { requireOwnerId } from '@/lib/auth/session';
+import { getBookForExport } from '@/lib/repo/writing';
+import {
+  addChapterFormAction,
+  deleteChapterAction,
+  saveOutlineAction,
+} from '@/app/studio/actions';
+import { ClaimField } from '@/components/features/ClaimField';
+import { checkChapter } from '@/lib/standard/gates';
+
+export const metadata: Metadata = { title: '章纲' };
+
+export default async function OutlinePage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const ownerId = await requireOwnerId();
+  const book = await getBookForExport(ownerId, id);
+  if (!book) return null;
+
+  const { project, chapters } = book;
+  const saveAll = saveOutlineAction.bind(null, project.id);
+  const addOne = addChapterFormAction.bind(null, project.id);
+
+  return (
+    <div style={{ padding: '28px 0 80px' }}>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          gap: 16,
+          alignItems: 'flex-end',
+          flexWrap: 'wrap',
+          marginBottom: 18,
+        }}
+      >
+        <div>
+          <p className="eyebrow">阶段 04 · 章纲</p>
+          <h2 className="display-sm" style={{ marginTop: 8, fontSize: 24 }}>
+            每章一句结论，一个删除缺口。
+          </h2>
+          <p className="hint" style={{ marginTop: 6, maxWidth: '46em' }}>
+            写不出「删掉这章会缺什么」，说明这章是可删的。并列的知识点清单不是结构。
+          </p>
+        </div>
+        <span className="badge">{chapters.length} 章</span>
+      </div>
+
+      {chapters.length === 0 ? (
+        <div className="empty" style={{ marginBottom: 20 }}>
+          <p className="serif" style={{ fontSize: 18 }}>
+            从第一章开始。
+          </p>
+          <p className="small muted" style={{ marginTop: 8 }}>
+            先只写标题也行，要点可以边写边改。
+          </p>
+        </div>
+      ) : (
+        <form action={saveAll} style={{ display: 'grid', gap: 14 }}>
+          {chapters.map((chapter) => {
+            const report = checkChapter({
+              claim: chapter.claim,
+              body: chapter.body,
+              isFirstChapter: chapter.idx === 1,
+              frameworkName: project.frameworkName,
+            });
+            return (
+              <article key={chapter.id} className="card" style={{ padding: 18 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    gap: 12,
+                    alignItems: 'center',
+                    marginBottom: 12,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <span className="mono tiny muted" style={{ minWidth: 26 }}>
+                    {String(chapter.idx).padStart(2, '0')}
+                  </span>
+                  <input
+                    name={`title-${chapter.id}`}
+                    className="input"
+                    defaultValue={chapter.title}
+                    placeholder="这一章讲什么（给结论，不提问）"
+                    maxLength={60}
+                    aria-label={`第 ${chapter.idx} 章标题`}
+                    style={{ flex: 1, minWidth: 240 }}
+                  />
+                  <span className={`badge ${report.ready ? 'badge-pass' : 'badge-fail'}`}>
+                    {report.ready ? '门禁全过' : `${report.failCount} 项待修`}
+                  </span>
+                  <Link className="btn btn-quiet" href={`/studio/${project.id}/chapter/${chapter.id}`}>
+                    去写 →
+                  </Link>
+                  <button
+                    type="submit"
+                    className="btn btn-quiet"
+                    formAction={deleteChapterAction.bind(null, chapter.id, project.id)}
+                    aria-label={`删除第 ${chapter.idx} 章`}
+                  >
+                    删除
+                  </button>
+                </div>
+
+                <div style={{ display: 'grid', gap: 12 }}>
+                  <div>
+                    <span className="label" style={{ marginBottom: 6 }}>
+                      本章要点
+                      <span className="label-note">30–60 字，一句能被反驳的结论</span>
+                    </span>
+                    <ClaimField name={`claim-${chapter.id}`} defaultValue={chapter.claim} />
+                  </div>
+                  <div className="field">
+                    <label className="label" htmlFor={`gap-${chapter.id}`}>
+                      删掉这章，全书会缺什么
+                      <span className="label-note">说不出缺口，它就是可删的</span>
+                    </label>
+                    <input
+                      id={`gap-${chapter.id}`}
+                      name={`gap-${chapter.id}`}
+                      className="input"
+                      defaultValue={chapter.gap}
+                      placeholder="例如：没有这一章，读者不知道框架的第三个部件从哪来。"
+                      maxLength={400}
+                    />
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+            <button type="submit" className="btn btn-primary">
+              保存章纲
+            </button>
+            <span className="hint">一次保存全部；没填的不会覆盖已有内容。</span>
+          </div>
+        </form>
+      )}
+
+      <form
+        action={addOne}
+        style={{ marginTop: 22, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}
+      >
+        <input
+          name="title"
+          className="input"
+          placeholder="新章节标题（可以先空着）"
+          maxLength={60}
+          style={{ maxWidth: 360 }}
+        />
+        <button type="submit" className="btn btn-ghost">
+          加一章
+        </button>
+      </form>
+    </div>
+  );
+}

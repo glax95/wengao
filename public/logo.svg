@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" role="img" aria-label="Brand mark">
+  <rect x="14" y="14" width="212" height="212" rx="56" fill="#2563eb"/>
+  <path d="M72 82h96v14H72zM72 112h96v14H72zM72 142h64v14H72z" fill="#ffffff" opacity=".96"/>
+  <circle cx="168" cy="149" r="11" fill="#ffffff" opacity=".7"/>
+</svg>

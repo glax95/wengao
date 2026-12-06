@@ -1,0 +1,40 @@
+{
+  "name": "wengao",
+  "version": "0.1.0",
+  "private": true,
+  "description": "问稿 —— 不代写的写作教练：只提问、只质疑、只量门禁，稿子由作者自己写完。",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write .",
+    "db:dev": "node scripts/dev-db.mjs",
+    "db:migrate": "node --env-file=.env.local scripts/migrate.mjs",
+    "db:reset": "node --env-file=.env.local scripts/migrate.mjs --reset",
+    "check": "python3 scripts/check_standards.py . --multi-agent",
+    "check:win": "python scripts\\check_standards.py . --multi-agent"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^0.10.4",
+    "drizzle-orm": "^0.38.4",
+    "next": "^15.1.6",
+    "pg": "^8.13.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@eslint/eslintrc": "^3.2.0",
+    "@types/node": "^22.10.7",
+    "@types/pg": "^8.11.10",
+    "@types/react": "^19.0.7",
+    "@types/react-dom": "^19.0.3",
+    "embedded-postgres": "^17.5.0-beta.15",
+    "eslint": "^9.18.0",
+    "eslint-config-next": "^15.1.6",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.3"
+  }
+}
