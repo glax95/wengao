@@ -31,13 +31,21 @@ async function hmac(value: string, secret: string): Promise<string> {
   return toBase64Url(new Uint8Array(sig));
 }
 
-/** 生成 cookie 值：`<uuid>.<签名>`。没有密钥时退回裸 uuid（仅本地开发）。 */
+/** 生产环境必须有签名密钥；本地开发允许无签名裸编号，便于 `next dev` 直接起步。 */
+function assertProductionSecret(secret: string | undefined): void {
+  if (!secret && process.env.NODE_ENV === 'production') {
+    throw new Error('生产环境缺少 SESSION_SECRET：请配置会话签名密钥后再启动');
+  }
+}
+
+/** 生成 cookie 值：`<uuid>.<签名>`；生产无密钥时直接报错，不静默降级。 */
 export async function signOwnerId(id: string, secret: string | undefined): Promise<string> {
+  assertProductionSecret(secret);
   if (!secret) return id;
   return `${id}.${await hmac(id, secret)}`;
 }
 
-/** 校验 cookie 值，返回作者编号；签名不符返回 null。 */
+/** 校验 cookie 值，返回作者编号；签名不符或生产无密钥时返回 null。 */
 export async function verifyOwnerId(
   token: string,
   secret: string | undefined,
@@ -45,7 +53,10 @@ export async function verifyOwnerId(
   const [id, sig] = token.split('.');
   if (!id) return null;
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
-  if (!secret) return id;
+  if (!secret) {
+    if (process.env.NODE_ENV === 'production') return null;
+    return id;
+  }
   if (!sig) return null;
   const expected = await hmac(id, secret);
   return sig === expected ? id : null;

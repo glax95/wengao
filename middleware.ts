@@ -25,22 +25,28 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  const response = NextResponse.next();
-  response.headers.set('x-pathname', pathname);
-
+  let issuedToken: string | null = null;
   if (!verified) {
     const ownerId = newOwnerId();
-    const token = await signOwnerId(ownerId, secret);
-    // 同时写进请求与响应：这样本次渲染的服务端组件立刻就能读到，不用等下一次请求
-    request.cookies.set(SESSION_COOKIE, token);
-    response.cookies.set(SESSION_COOKIE, token, {
+    issuedToken = await signOwnerId(ownerId, secret);
+    // 改写请求：让本次渲染的服务端组件立刻读到新编号，不用等下一次请求
+    request.cookies.set(SESSION_COOKIE, issuedToken);
+  }
+
+  // 只创建一个响应对象，同时带上改写后的请求与 cookie。
+  // 不能先建 response 写 cookie、最后再 return NextResponse.next({ request })：
+  // 那是另一个响应对象，Set-Cookie 会被丢掉。
+  const response = NextResponse.next({ request });
+  response.headers.set('x-pathname', pathname);
+
+  if (issuedToken) {
+    response.cookies.set(SESSION_COOKIE, issuedToken, {
       httpOnly: true,
       sameSite: 'lax',
       secure: process.env.NODE_ENV === 'production',
       path: '/',
       maxAge: 60 * 60 * 24 * 365,
     });
-    return NextResponse.next({ request });
   }
 
   return response;

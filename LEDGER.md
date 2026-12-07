@@ -5,7 +5,7 @@
 > 七章：模块所有权 / 任务看板 / 变更记录 / 接口契约 / 请求与阻塞 / 交接 / 技术债。
 
 - 项目名称：问稿（wengao）
-- 最后更新：`2026-12-06 21:32` by `content-director-agent`
+- 最后更新：`2026-12-07 11:10` by `content-director-agent`
 - 自检命令：macOS/Linux `python3 scripts/check_standards.py . --multi-agent`；Windows `python scripts\check_standards.py . --multi-agent`（或 `py -3`）
 - 当前自检：43 通过 / 0 失败 / 1 警告（WARN 见第 7 章 DEBT-001）
 
@@ -34,6 +34,7 @@
 | TASK-004 | 教练引擎：题库、朱批、追问、素材完整度 | content-director-agent | 已完成 | TASK-003 | 2026-12-06 19:15 |
 | TASK-005 | 页面与交互：概览/立项/访谈/章纲/写作/审校/导出 | frontend-agent | 已完成 | TASK-002 TASK-004 | 2026-12-06 20:20 |
 | TASK-006 | 验证：typecheck / build / 自检 / 真实浏览器走通全链路 | content-director-agent | 已完成 | TASK-005 | 2026-12-06 21:05 |
+| TASK-007 | 修复新访客点「开始我的第一本」被弹回首页 | backend-agent | 已完成 | TASK-006 | 2026-12-07 11:10 |
 
 ## 3. 变更记录（Append-only）
 
@@ -52,6 +53,9 @@
 | 2026-12-06 21:20 | frontend-agent | `components/features/StageTabs.tsx`、`app/studio/[id]/outline/page.tsx`、`app/studio/[id]/export/page.tsx`、`app/studio/[id]/page.tsx` | 阶段导航补「交付」；章纲改为 04；导出与概览的字数都按「要点 + 正文」计算 | TASK-006 |
 | 2026-12-06 21:25 | backend-agent | `app/layout.tsx`、`public/*` | 按品牌标准生成全套 PNG 图标、favicon、manifest 与离线 SW；图标写进 layout metadata，不留主屏回退 | TASK-006 |
 | 2026-12-06 21:30 | backend-agent | `app/api/contact/route.ts`、`lib/validations/contact.ts`、`components/features/WelcomeCard.tsx`、`README.md` | 删除没有收件端的示例联系接口；清理示例注释；README 阶段编号与页面一致 | TASK-006 |
+| 2026-12-07 08:15 | backend-agent | `middleware.ts`、`scripts/check-guest-entry.mjs`、`package.json` | 修复新访客会话丢失：原先在 response 上写 Set-Cookie 却返回另一个 NextResponse；改为同一个响应同时带改写后的 request 与 cookie，并加入口回归 `check:guest` | TASK-007 |
+| 2026-12-07 08:25 | backend-agent | `lib/auth/token.ts`、`scripts/check-session-token.mjs`、`package.json`、`.env.example` | 按独立复审收紧会话安全：生产缺 SESSION_SECRET 时签发抛错、验签拒绝，不再静默接受裸 UUID；补 `check:token` 回归并声明 TEST_BASE_URL | TASK-007 |
+| 2026-12-07 11:15 | content-director-agent | `README.md`、`LEDGER.md` | 交付前验证清单补 `check:token` / `check:guest` 与生产密钥要求；台账补记本次修复与复审 | TASK-007 |
 
 ## 4. 接口契约
 

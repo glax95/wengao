@@ -62,10 +62,14 @@ npm run dev                     # 终端 C
 ```bash
 npm run typecheck            # tsc --noEmit 零错误
 npm run check                # 应用开发标准自检（Windows 用 npm run check:win）
+npm run check:token          # 生产缺 SESSION_SECRET 必须拒签拒验
 npm run build                # 生产构建
+npm run start                # 另开终端；下面这条回归需要服务在跑
+npm run check:guest          # 新访客能拿到会话 cookie，点按钮不再被弹回首页
 ```
 
 自检 FAIL 一律修完再交；WARN 逐条登记到 `LEDGER.md` 第 7 章技术债。
+生产环境必须配置 `SESSION_SECRET`，否则会话签发直接报错，不会静默降级成可伪造的裸编号。
 
 ## 两个环境坑（都记在台账 DEBT 里）
 
