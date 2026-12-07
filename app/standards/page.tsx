@@ -144,7 +144,7 @@ export default function StandardsPage() {
         </section>
 
         {/* 机械门禁：能数出来的，不靠感觉 */}
-        <section className="inst-section" aria-labelledby="inst-gate-title">
+        <section className="inst-section" id="gates" aria-labelledby="inst-gate-title">
           <div className="inst-section-head">
             <span className="inst-k">SECTION 03 / MECHANICAL GATES</span>
             <h2 id="inst-gate-title">能数出来的，就不靠感觉。</h2>

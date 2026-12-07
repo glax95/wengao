@@ -1,22 +1,23 @@
+/* 兼容旧引用：不再被 Button.tsx 使用，样式以 globals.css 的 .btn 为准。 */
 .primary,
 .ghost {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 10px 18px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  font-size: 15px;
+  border-radius: 0;
+  border: 1px solid var(--inst-green);
+  font-size: 13px;
+  font-family: var(--font-mono);
   cursor: pointer;
 }
 
 .primary {
-  background: var(--brand);
-  border-color: var(--brand);
-  color: #ffffff;
+  background: var(--inst-green);
+  color: var(--inst-on);
 }
 
 .ghost {
   background: transparent;
-  color: var(--fg);
+  color: var(--inst-green);
 }

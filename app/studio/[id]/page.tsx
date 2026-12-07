@@ -4,7 +4,7 @@ import { requireOwnerId } from '@/lib/auth/session';
 import { getBookForExport } from '@/lib/repo/writing';
 import { checkChapter, gateSummary } from '@/lib/standard/gates';
 import { auditBook } from '@/lib/standard/audit';
-import { bookReadiness, projectGaps } from '@/lib/coach/engine';
+import { projectGaps } from '@/lib/coach/engine';
 import { ruleName } from '@/lib/standard/rules';
 import { formatHanCount } from '@/lib/format';
 
@@ -29,64 +29,51 @@ export default async function ProjectOverviewPage({ params }: { params: Promise<
     }),
   }));
 
-  const readiness = bookReadiness({
-    chapters: rows.map((row) => ({
-      claim: row.chapter.claim,
-      body: row.chapter.body,
-      ready: row.report.ready,
-    })),
-    project,
-  });
-
   const auditItems = auditBook(project, chapters);
   const auditPass = auditItems.filter((i) => i.pass).length;
+  const gatePass = rows.filter((row) => row.report.ready).length;
 
   const failing = rows.find((row) => !row.report.ready);
-  const next =
-    gaps.length > 0
+  const next = gaps.length > 0
+    ? { href: `/studio/${project.id}/setup`, cta: '去补立项 →', title: '立项还没填完', text: gaps[0] ?? '', tone: 'var(--inst-amber)' }
+    : rows.length === 0
       ? {
-          href: `/studio/${project.id}/setup`,
-          cta: '去补立项',
-          title: '立项还没填完',
-          text: gaps[0] ?? '',
+          href: `/studio/${project.id}/outline`,
+          cta: '去立章纲 →',
+          title: '还没有章节',
+          text: '先立 6–12 章。每章一句 30–60 字的结论，再写「删掉这章会缺什么」。',
+          tone: 'var(--inst-amber)',
         }
-      : rows.length === 0
+      : failing
         ? {
-            href: `/studio/${project.id}/outline`,
-            cta: '去立章纲',
-            title: '还没有章节',
-            text: '先立 6–12 章。每章一句 30–60 字的结论，再写「删掉这章会缺什么」。',
+            href: `/studio/${project.id}/chapter/${failing.chapter.id}`,
+            cta: '去改这一章 →',
+            title: `第 ${failing.chapter.idx} 章还没过门禁`,
+            text: gateSummary(failing.report),
+            tone: 'var(--inst-coral)',
           }
-        : failing
-          ? {
-              href: `/studio/${project.id}/chapter/${failing.chapter.id}`,
-              cta: '去改这一章',
-              title: `第 ${failing.chapter.idx} 章还没过门禁`,
-              text: gateSummary(failing.report),
-            }
-          : {
-              href: `/studio/${project.id}/audit`,
-              cta: '去做审校',
-              title: '机械门禁全过',
-              text: '接下来是独立审校：八条逐条判定，通过要给证据。',
-            };
+        : {
+            href: `/studio/${project.id}/audit`,
+            cta: '去做审校 →',
+            title: '机械门禁全过',
+            text: '接下来是独立审校：八条逐条判定，通过要给证据。',
+            tone: 'var(--inst-green)',
+          };
 
   // 与交付页同口径：要点也算进总字数。
   const totalHan = rows.reduce((n, row) => n + row.report.hanCount + row.report.claimHan, 0);
 
   return (
-    <div className="workspace" style={{ gridTemplateColumns: 'minmax(0, 1fr) 320px' }}>
+    <div className="workspace workspace-two">
       <div style={{ display: 'grid', gap: 20 }}>
-        <section className="card" style={{ borderLeft: '3px solid var(--vermilion)' }}>
-          <p className="eyebrow">下一步</p>
-          <h2 className="serif" style={{ fontSize: 21, marginTop: 8 }}>
-            {next.title}
-          </h2>
-          <p className="small" style={{ color: 'var(--ink-2)', marginTop: 6 }}>
+        <section className="card" style={{ borderLeft: `2px solid ${next.tone}` }}>
+          <p className="eyebrow">NEXT ACTION / 下一步</p>
+          <h2 style={{ fontSize: 21, marginTop: 8 }}>{next.title}</h2>
+          <p className="small" style={{ color: 'var(--inst-dim)', marginTop: 6 }}>
             {next.text}
           </p>
           <div style={{ marginTop: 16, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <Link className="btn btn-vermilion" href={next.href}>
+            <Link className="btn btn-primary" href={next.href}>
               {next.cta}
             </Link>
             <Link className="btn btn-ghost" href={`/studio/${project.id}/outline`}>
@@ -104,11 +91,9 @@ export default async function ProjectOverviewPage({ params }: { params: Promise<
               marginBottom: 10,
             }}
           >
-            <h2 className="serif" style={{ fontSize: 18 }}>
-              章节
-            </h2>
-            <span className="tiny muted">
-              {rows.length} 章 · {formatHanCount(totalHan)}
+            <h2 style={{ fontSize: 18 }}>章节 / CHAPTERS</h2>
+            <span className="tiny muted mono">
+              {String(rows.length).padStart(2, '0')} 章 · {formatHanCount(totalHan)}
             </span>
           </div>
 
@@ -128,7 +113,7 @@ export default async function ProjectOverviewPage({ params }: { params: Promise<
                 >
                   <span className="gate-mark">{report.ready ? '✓' : '×'}</span>
                   <span className="gate-label">
-                    <span className="mono tiny muted" style={{ marginRight: 8 }}>
+                    <span className="mono tiny" style={{ marginRight: 8, color: 'var(--inst-green)' }}>
                       {String(chapter.idx).padStart(2, '0')}
                     </span>
                     {chapter.title || '（未命名）'}
@@ -136,7 +121,7 @@ export default async function ProjectOverviewPage({ params }: { params: Promise<
                       {chapter.claim ? `${report.claimHan} 字要点` : '无要点'}
                     </span>
                   </span>
-                  <span className="gate-detail">{report.ready ? '门禁全过' : `${report.failCount} 项`}</span>
+                  <span className="gate-detail">{report.ready ? 'GATES PASS' : `${report.failCount} 项未过`}</span>
                 </Link>
               ))}
             </div>
@@ -146,47 +131,45 @@ export default async function ProjectOverviewPage({ params }: { params: Promise<
 
       <aside style={{ display: 'grid', gap: 16 }}>
         <section className="card card-tight">
-          <p className="eyebrow">进度</p>
+          <p className="eyebrow">GATES / 门禁</p>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginTop: 8 }}>
-            <span className="serif" style={{ fontSize: 32 }}>
-              {readiness.score}
+            <span className="mono" style={{ fontSize: 32, fontWeight: 300, color: 'var(--inst-green)' }}>
+              {String(gatePass).padStart(2, '0')}
             </span>
-            <span className="small muted">/ 100 · {readiness.label}</span>
+            <span className="small muted">/ {String(rows.length).padStart(2, '0')} 章全过</span>
           </div>
-          <div
-            style={{
-              height: 4,
-              background: 'var(--paper-sunk)',
-              borderRadius: 2,
-              marginTop: 10,
-              overflow: 'hidden',
-            }}
-          >
+          <div style={{ height: 4, background: 'var(--inst-line)', marginTop: 10 }}>
             <div
               style={{
-                width: `${readiness.score}%`,
+                width: rows.length === 0 ? '0%' : `${Math.round((gatePass / rows.length) * 100)}%`,
                 height: '100%',
-                background: readiness.score >= 80 ? 'var(--jade)' : 'var(--vermilion)',
+                background: gatePass === rows.length && rows.length > 0 ? 'var(--inst-green)' : 'var(--inst-amber)',
               }}
             />
           </div>
           <p className="hint" style={{ marginTop: 8 }}>
-            {readiness.note}
+            逐章实测，只报过与未过；没有总分。
           </p>
         </section>
 
         <section className="card card-tight">
-          <p className="eyebrow">八条现状</p>
+          <p className="eyebrow">RULES / 八条现状</p>
           <p className="hint" style={{ marginTop: 6 }}>
             未落库的即时判定，{auditPass} / 8 通过。
           </p>
           <div style={{ display: 'grid', gap: 6, marginTop: 10 }}>
             {auditItems.map((item) => (
               <div key={item.id} style={{ display: 'flex', gap: 8, alignItems: 'baseline', fontSize: 12.5 }}>
-                <span className={item.pass ? 'jade' : 'vermilion'} aria-hidden="true" style={{ width: 12 }}>
+                <span
+                  className="mono"
+                  aria-hidden="true"
+                  style={{ width: 14, color: item.pass ? 'var(--inst-green)' : 'var(--inst-coral)' }}
+                >
                   {item.pass ? '✓' : '×'}
                 </span>
-                <span style={{ color: item.pass ? 'var(--ink-2)' : 'var(--ink)' }}>{ruleName(item.id)}</span>
+                <span style={{ color: item.pass ? 'var(--inst-dim)' : 'var(--inst-ink)' }}>
+                  {ruleName(item.id)}
+                </span>
               </div>
             ))}
           </div>
@@ -195,18 +178,18 @@ export default async function ProjectOverviewPage({ params }: { params: Promise<
             href={`/studio/${project.id}/audit`}
             style={{ marginTop: 12, width: '100%' }}
           >
-            看审校页
+            看审校页 →
           </Link>
         </section>
 
         <section className="card card-tight">
-          <p className="eyebrow">立项缺口</p>
+          <p className="eyebrow">SETUP / 立项缺口</p>
           {gaps.length === 0 ? (
             <p className="small jade" style={{ marginTop: 8 }}>
-              七项都填好了。
+              □ 七项都填好了。
             </p>
           ) : (
-            <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12.5, color: 'var(--ink-2)' }}>
+            <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12.5, color: 'var(--inst-dim)' }}>
               {gaps.map((gap) => (
                 <li key={gap} style={{ marginBottom: 4 }}>
                   {gap}
@@ -217,7 +200,7 @@ export default async function ProjectOverviewPage({ params }: { params: Promise<
         </section>
 
         <Link className="btn btn-ghost" href={`/studio/${project.id}/export`} style={{ width: '100%' }}>
-          导出 Markdown 全文
+          导出 Markdown 全文 →
         </Link>
       </aside>
     </div>

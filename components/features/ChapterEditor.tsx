@@ -165,7 +165,7 @@ export function ChapterEditor({ projectId, coachProject, chapter, siblings, isFi
               maxLength={60}
               aria-label="章标题"
               style={{
-                fontFamily: 'var(--font-serif)',
+                fontFamily: 'var(--font-sans)',
                 fontSize: 17,
                 border: '1px solid transparent',
                 background: 'transparent',
@@ -201,7 +201,7 @@ export function ChapterEditor({ projectId, coachProject, chapter, siblings, isFi
             placeholder="一句话说清这一章给读者什么。写成一个能被反驳的判断。"
             maxLength={300}
             rows={2}
-            style={{ fontFamily: 'var(--font-serif)', fontSize: 15.5, minHeight: 68 }}
+            style={{ fontFamily: 'var(--font-sans)', fontSize: 15.5, minHeight: 68 }}
           />
         </div>
 
@@ -250,9 +250,9 @@ export function ChapterEditor({ projectId, coachProject, chapter, siblings, isFi
         {report.aiClang.length > 0 ? (
           <div
             className="card card-tight"
-            style={{ marginTop: 14, background: '#fdf5f2', borderColor: '#e4c2b8' }}
+            style={{ marginTop: 14, background: 'var(--inst-panel-2)', borderColor: 'var(--inst-coral)' }}
           >
-            <p className="tiny" style={{ color: 'var(--vermilion-deep)', letterSpacing: '0.08em' }}>
+            <p className="tiny" style={{ color: 'var(--inst-coral)', letterSpacing: '0.08em' }}>
               AI 腔命中 {report.aiClang.length} 处
             </p>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
@@ -273,7 +273,7 @@ export function ChapterEditor({ projectId, coachProject, chapter, siblings, isFi
       <aside className="workspace-side" style={{ display: 'grid', gap: 20 }}>
         <section className="coach">
           <p className="coach-title">
-            <span aria-hidden="true">朱批</span>
+            <span aria-hidden="true">教练追问</span>
             <span className="tiny muted" style={{ letterSpacing: 0, fontFamily: 'var(--font-sans)' }}>
               {brief.verdict}
             </span>
@@ -335,7 +335,7 @@ export function ChapterEditor({ projectId, coachProject, chapter, siblings, isFi
           </p>
           <ol style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 10 }}>
             {brief.questions.map((question) => (
-              <li key={question} className="small" style={{ color: 'var(--ink-2)', lineHeight: 1.75 }}>
+              <li key={question} className="small" style={{ color: 'var(--inst-dim)', lineHeight: 1.75 }}>
                 {question}
               </li>
             ))}

@@ -67,7 +67,7 @@ export function InterviewPanel({ projectId, questions }: Props) {
               <span className="badge">{TAG_LABELS[question.tag]}</span>
               <span className="mono tiny muted">问题 {String(index + 1).padStart(2, '0')}</span>
             </div>
-            <p className="serif" style={{ fontSize: 17, lineHeight: 1.75 }}>
+            <p style={{ fontSize: 17, lineHeight: 1.75, fontWeight: 600 }}>
               {question.text}
             </p>
             <div className="field" style={{ marginTop: 14 }}>
@@ -115,7 +115,7 @@ export function InterviewPanel({ projectId, questions }: Props) {
                     margin: '8px 0 0',
                     paddingLeft: 18,
                     fontSize: 12.5,
-                    color: 'var(--ink-2)',
+                    color: 'var(--inst-dim)',
                     lineHeight: 1.8,
                   }}
                 >

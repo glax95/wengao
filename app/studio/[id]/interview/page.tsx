@@ -49,7 +49,7 @@ export default async function InterviewPage({ params, searchParams }: Props) {
   const doneCount = coverage.filter((item) => item.done).length;
 
   return (
-    <div className="workspace" style={{ gridTemplateColumns: 'minmax(0, 1fr) 320px' }}>
+    <div className="workspace workspace-two">
       <div style={{ paddingBottom: 60 }}>
         <p className="eyebrow">阶段 03 · 访谈</p>
         <h2 className="display-sm" style={{ marginTop: 8, fontSize: 24 }}>
@@ -88,7 +88,7 @@ export default async function InterviewPage({ params, searchParams }: Props) {
                 <span className={item.done ? 'jade' : 'muted'} aria-hidden="true" style={{ width: 12 }}>
                   {item.done ? '✓' : '·'}
                 </span>
-                <span style={{ color: item.done ? 'var(--ink-2)' : 'var(--ink-3, var(--ink-2))' }}>
+                <span style={{ color: item.done ? 'var(--inst-dim)' : 'var(--inst-mute)' }}>
                   {TAG_LABELS[item.tag]}
                 </span>
                 <span className="mono tiny muted" style={{ marginLeft: 'auto' }}>
@@ -121,7 +121,7 @@ export default async function InterviewPage({ params, searchParams }: Props) {
           )}
         </section>
 
-        <section className="card card-tight" style={{ background: 'var(--paper)' }}>
+        <section className="card card-tight" style={{ background: 'var(--inst-panel-2)' }}>
           <p className="eyebrow">为什么先访谈</p>
           <p className="hint" style={{ marginTop: 8 }}>
             八条标准里的证据、边界、误区，都不是想出来的，是回忆出来的。访谈把「你记得的事」先落成文字，写作时才有东西可挑。

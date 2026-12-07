@@ -3,47 +3,50 @@ import { EDITORIAL_RULES } from '@/lib/standard/rules';
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3000';
 
-const STEPS = [
+const MODES = [
   {
-    n: '01',
-    name: '立项',
-    text: '先定命题、读者、承诺与框架名。框架选错，后面每一章都会歪。',
+    idx: '01',
+    name: '提问',
+    check: '按缺口出题，不问已经答过的。答得太短就追问细节。',
+    href: '/studio/new',
+    status: 'QUESTION ONLY',
   },
   {
-    n: '02',
-    name: '访谈',
-    text: '教练按缺口提问：具体场景、机制、证据、边界。你的回答原话入库，不改写。',
+    idx: '02',
+    name: '质疑',
+    check: '从你的原句反问：这一段只有结论没有因果，凭什么？',
+    href: '/standards',
+    status: 'EVIDENCE REQUIRED',
   },
   {
-    n: '03',
-    name: '章纲',
-    text: '每章一句 30–60 字的结论，再写清「删掉这章会缺什么」。写不出缺口就删。',
+    idx: '03',
+    name: '量门禁',
+    check: '字数、小节、因果词、失效条件、AI 腔，逐项实测并给阈值。',
+    href: '/standards#gates',
+    status: 'PASS / FAIL',
   },
   {
-    n: '04',
-    name: '成稿',
-    text: '你在稿纸上写。右边实时量：字数、因果链、失效条件、AI 腔，一条都不放过。',
-  },
-  {
-    n: '05',
+    idx: '04',
     name: '审校',
-    text: '八条逐条判定，通过要给证据。没过就照写进报告，不替你遮。',
+    check: '八条逐条判定，通过必须指到具体句子；依据不足就判未过。',
+    href: '/standards',
+    status: 'IN AUDIT',
+    wait: true,
   },
 ];
 
+const STEPS = [
+  { n: '01', name: '立项', text: '定命题、读者、承诺与框架名。框架选错，后面每一章都会歪。' },
+  { n: '02', name: '访谈', text: '你的回答原话入库，不改写、不润色、不扩写。' },
+  { n: '03', name: '章纲', text: '每章一句 30–60 字的结论，再写清「删掉这章会缺什么」。' },
+  { n: '04', name: '成稿', text: '你在稿纸上写；右边实时量字数、因果链、失效条件、AI 腔。' },
+  { n: '05', name: '审校', text: '逐条判定，通过要给证据；没过就照写进报告，不替你遮。' },
+];
+
 const NOT_DOING = [
-  {
-    title: '不生成正文',
-    text: '没有「一键成章」按钮。任何一段能被直接粘进书稿的话，都不会由这个工具给出。',
-  },
-  {
-    title: '不打分',
-    text: '不报「质量 92 分」。只报八条里哪几条没过、差在哪一句。',
-  },
-  {
-    title: '不替你判断',
-    text: '它问「你凭什么知道」，答案只能是你自己的经历、数据或判断。',
-  },
+  { title: '不生成正文', text: '没有「一键成章」。任何能被直接粘进书稿的话，都不会由这个工具给出。' },
+  { title: '不打分', text: '不报一个总分。只报八条里哪几条没过、差在哪一句。' },
+  { title: '不替你判断', text: '它问「你凭什么知道」，答案只能是你自己的经历、数据或判断。' },
 ];
 
 export default function HomePage() {
@@ -59,191 +62,163 @@ export default function HomePage() {
   };
 
   return (
-    <main>
+    <main className="instrument-page">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
 
-      <section className="hero">
-        <div className="shell hero-grid">
-          <div className="rise">
-            <p className="eyebrow">知一 · 写作教练</p>
-            <h1 className="display" style={{ marginTop: 14 }}>
-              不代写一个字。
-              <br />
-              只把你自己问清楚。
+      <div className="inst-sticky">
+        <Link href="/studio/new" className="inst-btn">
+          开始我的第一本<span aria-hidden="true">→</span>
+        </Link>
+      </div>
+
+      <div className="inst-topbar">
+        <span className="inst-topbar-id">WENGAO / WRITING COACH</span>
+        <span className="inst-topbar-status">
+          <i className="inst-dot" aria-hidden="true" />
+          8 RULES LOADED · NO GHOSTWRITING · V1.0
+        </span>
+      </div>
+
+      <section className="inst-screen" aria-labelledby="home-title">
+        <aside className="inst-rail">
+          <span className="inst-k">COACH-WRITTEN TEXT</span>
+          <strong className="inst-num">
+            00<small>/字</small>
+          </strong>
+          <p className="inst-rail-note">
+            不代写
+            <br />
+            不润色
+            <br />
+            不打分
+          </p>
+          <div className="inst-meter" aria-hidden="true">
+            <i />
+          </div>
+          <span className="inst-k">QUESTION MODE</span>
+        </aside>
+
+        <div className="inst-main">
+          <div className="inst-head">
+            <h1 id="home-title">
+              不代写一个字。<em>只把你自己问清楚。</em>
             </h1>
-            <p className="lede" style={{ marginTop: 20 }}>
-              写不下去，通常不是文笔问题，是还没想清楚：这一章到底主张什么、凭什么、什么时候不成立。问稿不替你写，它按出版硬标准一遍遍问，直到你能自己答上来。
-            </p>
-            <div className="hero-actions">
-              <Link className="btn btn-primary btn-lg" href="/studio/new">
-                开始我的第一本
-              </Link>
-              <Link className="btn btn-ghost btn-lg" href="/standards">
-                看那八条标准
-              </Link>
-            </div>
-            <p className="hero-note" style={{ marginTop: 16 }}>
-              没有 AI 润色，没有续写，没有代笔。稿子里不会出现一个不是你写的句子。
-            </p>
+            <span className="inst-k">CHECKABLE / NOT ASPIRATIONAL</span>
           </div>
 
-          <div className="specimen rise rise-2" aria-label="稿纸与朱批示意">
-            <div className="specimen-head">
-              <span className="tiny muted">第 3 章 · 把访谈变成论证</span>
-              <span className="badge badge-fail">3 项待修</span>
-            </div>
-            <p className="specimen-body">
-              我做咨询的第三年，见过一个团队把复盘会开成了追责会。三个月后同一批人又在同一个地方跌倒。
-              <mark>这说明复盘机制的效果非常显著。</mark>
-            </p>
-            <div className="margin-note">
-              <strong>朱批 · 证据</strong>
-              <br />
-              「效果非常显著」——这一段没有一个具体数字。三个月里到底改了什么？从几次降到几次？如果拿不出，就删掉这句判断。
-            </div>
-            <div className="margin-note" style={{ borderLeftColor: 'var(--ink-3)' }}>
-              <strong>门禁</strong>
-              <br />
-              正文字数 412 / 1100 · 因果链 1 处 · 失效条件 0 处 · AI 腔 1 处
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="shell" style={{ padding: '64px 28px 8px' }}>
-        <p className="eyebrow">它做什么</p>
-        <h2 className="display-sm" style={{ marginTop: 10, marginBottom: 28 }}>
-          四件事，都指向同一个目的：让你自己写出来。
-        </h2>
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
-            gap: 16,
-          }}
-        >
-          {[
-            ['提问', '按缺口出题，不问已经答过的。答得太短会被追问：给一个人名、一个时间，或一个数字。'],
-            ['质疑', '从你的稿子里摘出原句反问：这一段只有结论没有因果，凭什么？'],
-            ['量门禁', '字数、小节、因果词、失效条件、误区、AI 腔，八类机械红线实时算给你看。'],
-            ['审校', '八条逐条判定，pass 必须指到具体句子。依据不足就判未过。'],
-          ].map(([title, text]) => (
-            <div className="card" key={title}>
-              <h3 className="serif" style={{ fontSize: 18, marginBottom: 8 }}>
-                {title}
-              </h3>
-              <p className="small" style={{ color: 'var(--ink-2)', lineHeight: 1.8 }}>
-                {text}
-              </p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="shell" style={{ padding: '56px 28px 8px' }}>
-        <p className="eyebrow">五个阶段</p>
-        <h2 className="display-sm" style={{ marginTop: 10, marginBottom: 24 }}>
-          一次只做一件事。
-        </h2>
-        <div className="list">
-          {STEPS.map((step) => (
-            <div className="list-row" key={step.n}>
-              <span className="mono tiny muted" style={{ minWidth: 28 }}>
-                {step.n}
-              </span>
-              <span className="serif" style={{ fontSize: 16, minWidth: 56 }}>
-                {step.name}
-              </span>
-              <span className="small" style={{ color: 'var(--ink-2)', lineHeight: 1.75 }}>
-                {step.text}
-              </span>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="shell" style={{ padding: '56px 28px 8px' }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' }}>
-          <div>
-            <p className="eyebrow">出版硬标准</p>
-            <h2 className="display-sm" style={{ marginTop: 10 }}>
-              八条，逐条能判 false。
-            </h2>
-          </div>
-          <Link className="btn btn-ghost" href="/standards">
-            看每一条怎么验
-          </Link>
-        </div>
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-            gap: 1,
-            background: 'var(--rule)',
-            border: '1px solid var(--rule)',
-            borderRadius: 8,
-            overflow: 'hidden',
-            marginTop: 22,
-          }}
-        >
-          {EDITORIAL_RULES.map((rule, i) => (
-            <div key={rule.id} style={{ background: 'var(--paper-raised)', padding: '18px 20px' }}>
-              <div style={{ display: 'flex', gap: 10, alignItems: 'baseline' }}>
-                <span className="mono tiny muted">{String(i + 1).padStart(2, '0')}</span>
-                <h3 className="serif" style={{ fontSize: 15.5 }}>
-                  {rule.name}
-                </h3>
+          <div className="inst-rows">
+            {MODES.map((mode) => (
+              <div className="inst-row" key={mode.idx}>
+                <span className="inst-row-idx">{mode.idx}</span>
+                <span className="inst-row-name">{mode.name}</span>
+                <span className="inst-row-check">{mode.check}</span>
+                <span className={`inst-row-flag ${mode.wait ? 'wait' : ''}`}>
+                  <span className="inst-flag-value">
+                    <i aria-hidden="true" />
+                    {mode.status}
+                  </span>
+                  <Link className="inst-evidence" href={mode.href}>
+                    看做法 →
+                  </Link>
+                </span>
               </div>
-              <p className="small" style={{ color: 'var(--ink-3)', marginTop: 6, lineHeight: 1.7 }}>
-                {rule.plain}
-              </p>
-            </div>
-          ))}
-        </div>
-      </section>
+            ))}
+          </div>
 
-      <section className="shell" style={{ padding: '56px 28px 8px' }}>
-        <p className="eyebrow">我们不做的三件事</p>
-        <div className="card" style={{ marginTop: 18, padding: '8px 24px' }}>
-          {NOT_DOING.map((item) => (
-            <div className="list-row" key={item.title} style={{ alignItems: 'flex-start' }}>
-              <span
-                className="serif"
-                style={{ fontSize: 17, color: 'var(--vermilion)', minWidth: 96 }}
-              >
-                {item.title}
-              </span>
-              <span className="small" style={{ color: 'var(--ink-2)', lineHeight: 1.8 }}>
-                {item.text}
-              </span>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="shell" style={{ padding: '56px 28px 80px' }}>
-        <div
-          className="card"
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 20,
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            background: 'var(--paper-raised)',
-          }}
-        >
-          <div>
-            <h2 className="display-sm">你已经有那本书了，只是还没问出来。</h2>
-            <p className="small muted" style={{ marginTop: 8 }}>
-              从一个命题开始，第一轮访谈大概二十分钟。
+          <div className="inst-foot">
+            <Link href="/studio/new" className="inst-btn">
+              开始我的第一本<span aria-hidden="true">→</span>
+            </Link>
+            <p className="inst-footnote">
+              稿子里不会出现一个不是你写的句子。写不下去，通常不是文笔问题，是还没想清楚。
             </p>
           </div>
-          <Link className="btn btn-vermilion btn-lg" href="/studio/new">
-            开始立项
+        </div>
+      </section>
+
+      <p className="inst-caption">WENGAO://HOME — QUESTIONS, NOT SENTENCES</p>
+
+      <section className="inst-section" aria-labelledby="steps-title">
+        <div className="inst-section-head">
+          <span className="inst-k">SECTION 02 / WORKFLOW</span>
+          <h2 id="steps-title">一次只做一件事。</h2>
+          <p>五步走完，你手里会有一本自己写的稿子和一份不替你说好话的审校报告。</p>
+        </div>
+        <div className="inst-constitution">
+          {STEPS.map((step) => (
+            <div className="inst-rule-line" key={step.n}>
+              <span className="inst-row-idx">{step.n}</span>
+              <span>
+                <strong>{step.name}</strong> · {step.text}
+              </span>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="inst-section" aria-labelledby="rules-title">
+        <div className="inst-section-head">
+          <span className="inst-k">SECTION 03 / HARD RULES</span>
+          <h2 id="rules-title">八条，逐条能判 false。</h2>
+          <p>写之前是提示词里的硬要求，写完之后逐条判定。点进标准页看每一条怎么验。</p>
+        </div>
+        <div className="inst-gate-panel">
+          <div className="inst-gate-count">
+            <strong>{String(EDITORIAL_RULES.length).padStart(2, '0')}</strong>
+            <span className="inst-k">EDITORIAL RULES</span>
+            <p>编号固定，写前提示，写后判定。通过要给证据。</p>
+          </div>
+          <div className="inst-gates">
+            {EDITORIAL_RULES.map((rule, i) => (
+              <div className="inst-gate" key={rule.id}>
+                <span className="inst-row-idx">{String(i + 1).padStart(2, '0')}</span>
+                <span className="inst-gate-label">{rule.name}</span>
+                <span className="inst-gate-threshold">{rule.check}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+        <p className="inst-caption">
+          <Link href="/standards">八条标准的判据与教练提问 →</Link>
+        </p>
+      </section>
+
+      <section className="inst-section" aria-labelledby="dont-title">
+        <div className="inst-section-head">
+          <span className="inst-k">SECTION 04 / EXCLUSIONS</span>
+          <h2 id="dont-title">不做的三件事。</h2>
+        </div>
+        <div className="inst-constitution">
+          {NOT_DOING.map((item, i) => (
+            <div className="inst-rule-line" key={item.title}>
+              <span style={{ color: 'var(--inst-coral)' }} aria-hidden="true">
+                ×
+              </span>
+              <span>
+                <strong>{item.title}</strong> · {item.text}
+              </span>
+              <span className="inst-k" style={{ marginLeft: 'auto' }}>
+                0{i + 1}
+              </span>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="inst-end">
+        <div>
+          <span className="inst-k">READY TO WRITE</span>
+          <h2>稿子还是你自己写。</h2>
+        </div>
+        <div className="inst-end-actions">
+          <Link href="/studio/new" className="inst-btn">
+            开始立项<span aria-hidden="true">→</span>
+          </Link>
+          <Link href="/about" className="inst-btn inst-btn-ghost">
+            为什么不代写<span aria-hidden="true">↗</span>
           </Link>
         </div>
       </section>

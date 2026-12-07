@@ -45,34 +45,34 @@ export default async function ExportPage({ params }: { params: Promise<{ id: str
         <div style={{ display: 'flex', gap: 26, flexWrap: 'wrap' }}>
           <div>
             <p className="tiny muted">章数</p>
-            <p className="serif" style={{ fontSize: 26, marginTop: 4 }}>
+            <p className="mono" style={{ fontSize: 26, marginTop: 4 }}>
               {chapters.length}
             </p>
           </div>
           <div>
             <p className="tiny muted">总字数</p>
-            <p className="serif" style={{ fontSize: 26, marginTop: 4 }}>
+            <p className="mono" style={{ fontSize: 26, marginTop: 4 }}>
               {formatHanCount(hanCount)}
             </p>
           </div>
           <div>
             <p className="tiny muted">过机械门禁</p>
-            <p className="serif" style={{ fontSize: 26, marginTop: 4 }}>
+            <p className="mono" style={{ fontSize: 26, marginTop: 4 }}>
               {ready} / {chapters.length}
             </p>
           </div>
           <div>
             <p className="tiny muted">八条通过</p>
-            <p className="serif" style={{ fontSize: 26, marginTop: 4 }}>
+            <p className="mono" style={{ fontSize: 26, marginTop: 4 }}>
               {passed} / {auditItems.length}
             </p>
           </div>
         </div>
-        <p className="small" style={{ marginTop: 14, color: 'var(--ink-2)' }}>
+        <p className="small" style={{ marginTop: 14, color: 'var(--inst-dim)' }}>
           {auditSummary(auditItems)}
         </p>
         {failing.length > 0 ? (
-          <ul style={{ margin: '10px 0 0', paddingLeft: 18, fontSize: 12.5, color: 'var(--ink-2)' }}>
+          <ul style={{ margin: '10px 0 0', paddingLeft: 18, fontSize: 12.5, color: 'var(--inst-dim)' }}>
             {failing.map((item) => (
               <li key={item.id} style={{ marginBottom: 4 }}>
                 {ruleName(item.id)}：{item.evidence}
@@ -91,9 +91,9 @@ export default async function ExportPage({ params }: { params: Promise<{ id: str
         </Link>
       </div>
 
-      <div className="card card-tight" style={{ marginTop: 22, background: 'var(--paper)' }}>
+      <div className="card card-tight" style={{ marginTop: 22, background: 'var(--inst-panel-2)' }}>
         <p className="eyebrow">导出里有什么</p>
-        <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12.5, color: 'var(--ink-2)', lineHeight: 1.9 }}>
+        <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12.5, color: 'var(--inst-dim)', lineHeight: 1.9 }}>
           <li>书名、命题、读者、承诺、框架与边界（你自己填的那些）。</li>
           <li>每章：标题、本章要点、删除缺口、门禁实测、正文原文。</li>
           <li>末尾附八条审校结论与导出时间。</li>

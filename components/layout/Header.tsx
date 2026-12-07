@@ -1,7 +1,13 @@
-import Link from 'next/link';
+'use client';
 
-/** 全站页头。新增入口只改这里。 */
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+
+/** 全站页头。新增入口只改这里；当前位置用等宽下划线标记，不用图标。 */
 export function Header() {
+  const pathname = usePathname();
+  const active = (href: string) => (href === '/' ? pathname === '/' : pathname.startsWith(href));
+
   return (
     <header className="site-header">
       <div className="shell site-header-inner">
@@ -11,15 +17,15 @@ export function Header() {
           </span>
           问稿
         </Link>
-        <span className="brand-sub">知一 · 写作教练</span>
+        <span className="brand-sub">WENGAO / COACH</span>
         <nav className="nav" aria-label="主导航">
-          <Link href="/standards" className="nav-hide">
-            八条标准
+          <Link href="/standards" className="nav-hide" data-active={active('/standards')}>
+            01 八条标准
           </Link>
-          <Link href="/about" className="nav-hide">
-            不做代写
+          <Link href="/about" className="nav-hide" data-active={active('/about')}>
+            02 不代写
           </Link>
-          <Link href="/studio" className="nav-cta">
+          <Link href="/studio" className="nav-cta" data-active={active('/studio')}>
             我的稿子
           </Link>
         </nav>

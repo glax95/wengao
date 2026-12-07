@@ -48,7 +48,7 @@ export default async function OutlinePage({ params }: { params: Promise<{ id: st
 
       {chapters.length === 0 ? (
         <div className="empty" style={{ marginBottom: 20 }}>
-          <p className="serif" style={{ fontSize: 18 }}>
+          <p style={{ fontSize: 18, fontWeight: 600 }}>
             从第一章开始。
           </p>
           <p className="small muted" style={{ marginTop: 8 }}>
@@ -88,14 +88,14 @@ export default async function OutlinePage({ params }: { params: Promise<{ id: st
                     style={{ flex: 1, minWidth: 240 }}
                   />
                   <span className={`badge ${report.ready ? 'badge-pass' : 'badge-fail'}`}>
-                    {report.ready ? '门禁全过' : `${report.failCount} 项待修`}
+                    {report.ready ? '☑ 门禁全过' : `□ ${report.failCount} 项待修`}
                   </span>
                   <Link className="btn btn-quiet" href={`/studio/${project.id}/chapter/${chapter.id}`}>
                     去写 →
                   </Link>
                   <button
                     type="submit"
-                    className="btn btn-quiet"
+                    className="btn btn-danger"
                     formAction={deleteChapterAction.bind(null, chapter.id, project.id)}
                     aria-label={`删除第 ${chapter.idx} 章`}
                   >

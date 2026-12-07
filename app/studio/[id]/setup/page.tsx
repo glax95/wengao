@@ -54,7 +54,7 @@ export default async function SetupPage({ params }: { params: Promise<{ id: stri
       )}
 
       {model && family ? (
-        <div className="card card-tight" style={{ marginBottom: 22, background: 'var(--paper)' }}>
+        <div className="card card-tight" style={{ marginBottom: 22, background: 'var(--inst-panel-2)' }}>
           <p className="eyebrow">当前模型</p>
           <p className="small" style={{ marginTop: 6 }}>
             {family.name} · {model.name}

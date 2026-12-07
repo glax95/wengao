@@ -31,7 +31,7 @@ export function ClaimField({
         placeholder="一句话，30–60 字。写成一个能被反驳的判断。"
         maxLength={300}
         rows={2}
-        style={{ fontFamily: 'var(--font-serif)', fontSize: 15, minHeight: 70 }}
+        style={{ fontFamily: 'var(--font-sans)', fontSize: 15, minHeight: 70 }}
       />
       <span className="counter" data-state={state}>
         {han} 字 {value.length > 0 && (han < 30 || han > 60) ? '· 需 30–60' : ''}

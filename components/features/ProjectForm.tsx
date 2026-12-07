@@ -73,7 +73,7 @@ export function ProjectForm({
         />
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18 }}>
+      <div className="form-grid-2">
         <div className="field">
           <label className="label" htmlFor="reader">
             读者
@@ -132,15 +132,15 @@ export function ProjectForm({
         {selected ? (
           <div
             className="card card-tight"
-            style={{ marginTop: 8, background: 'var(--paper)', boxShadow: 'none' }}
+            style={{ marginTop: 8, background: 'var(--inst-panel-2)' }}
           >
-            <p className="small" style={{ color: 'var(--ink-2)' }}>
+            <p className="small" style={{ color: 'var(--inst-dim)' }}>
               {selected.definition}
             </p>
             <p className="tiny muted" style={{ marginTop: 6 }}>
               提炼模板：{selected.template}
             </p>
-            <p className="tiny" style={{ marginTop: 6, color: 'var(--vermilion)' }}>
+            <p className="tiny" style={{ marginTop: 6, color: 'var(--inst-coral)' }}>
               边界：{selected.boundary}
             </p>
           </div>
@@ -182,7 +182,7 @@ export function ProjectForm({
           框架部件
           <span className="label-note">3–5 个，每个都要能被复述</span>
         </span>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 10 }}>
+        <div className="parts-grid">
           {parts.map((value, index) => (
             <input
               key={index}

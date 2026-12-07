@@ -21,7 +21,12 @@ export function StageTabs({ projectId }: { projectId: string }) {
     <nav className="steps" aria-label="写作阶段">
       {TABS.map((tab, index) => {
         const href = `${base}${tab.key}`;
-        const active = tab.key === '' ? pathname === base : pathname.startsWith(href);
+        const inChapter = pathname.startsWith(`${base}/chapter/`);
+        const active = tab.key === ''
+          ? pathname === base
+          : tab.key === '/outline'
+            ? pathname.startsWith(href) || inChapter
+            : pathname.startsWith(href);
         return (
           <Link key={tab.key} href={href} className="step" data-active={active}>
             <span className="step-num">{String(index + 1).padStart(2, '0')}</span>

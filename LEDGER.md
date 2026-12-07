@@ -36,6 +36,7 @@
 | TASK-006 | 验证：typecheck / build / 自检 / 真实浏览器走通全链路 | content-director-agent | 已完成 | TASK-005 | 2026-12-06 21:05 |
 | TASK-007 | 修复新访客点「开始我的第一本」被弹回首页 | backend-agent | 已完成 | TASK-006 | 2026-12-07 11:10 |
 | TASK-008 | 出版标准页改版：用户选定「审校仪器」方向，落成完整页 | frontend-agent | 已完成 | TASK-006 | 2026-12-07 13:10 |
+| TASK-009 | 审校仪器 UI 设计规范文档与全站视觉统一 | frontend-agent | 已完成 | TASK-008 | 2026-12-08 07:41 |
 
 ## 3. 变更记录（Append-only）
 
@@ -59,6 +60,7 @@
 | 2026-12-07 11:15 | content-director-agent | `README.md`、`LEDGER.md` | 交付前验证清单补 `check:token` / `check:guest` 与生产密钥要求；台账补记本次修复与复审 | TASK-007 |
 | 2026-12-07 12:20 | frontend-agent | `app/standards/page.tsx`、`app/globals.css` | 出版标准页按用户选定的「审校仪器」方向改版：首屏为深色八条读数屏，下接八条详情/机械门禁/教练守则；页头页脚在该页跟随深色，不引入新组件库 | TASK-008 |
 | 2026-12-07 13:10 | frontend-agent | `app/standards/page.tsx`、`app/globals.css` | 按独立视觉评审（7/10，NEEDS_CHANGES）修完五项：手机固定主动作、PASS/FAIL 状态与判据锚点、小字提亮放大、底部说明改为用户语言、门禁区改大读数面板 | TASK-008 |
+| 2026-12-08 07:41 | frontend-agent | `DESIGN.md`、`app/**`、`components/**`、`lib/coach/engine.ts`、`LEDGER.md` | 新增「审校仪器」UI 设计规范，并把首页、关于、标准页、工作台及其子流程统一到仪器令牌与零圆角版式；清除分数示例与旧色值别名，补齐状态符号、危险按钮语义和响应式栅格；经独立复核关闭全部必须修项 | TASK-009 |
 
 ## 4. 接口契约
 

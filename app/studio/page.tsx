@@ -14,7 +14,15 @@ export default async function StudioPage() {
   const projects = await listProjectsWithStats(ownerId);
 
   return (
-    <main className="shell" style={{ padding: '44px 28px 80px' }}>
+    <main className="shell" style={{ padding: '28px 28px 80px' }}>
+      <div className="inst-topbar" style={{ margin: '-28px -28px 24px' }}>
+        <span className="inst-topbar-id">WENGAO / STUDIO</span>
+        <span className="inst-topbar-status">
+          <i className="inst-dot" aria-hidden="true" />
+          LOCAL SESSION · {String(projects.length).padStart(2, '0')} PROJECTS
+        </span>
+      </div>
+
       <div
         style={{
           display: 'flex',
@@ -25,7 +33,7 @@ export default async function StudioPage() {
         }}
       >
         <div>
-          <p className="eyebrow">工作台</p>
+          <p className="eyebrow">WORKSPACE / 01</p>
           <h1 className="display-sm" style={{ marginTop: 10 }}>
             我的稿子
           </h1>
@@ -34,90 +42,65 @@ export default async function StudioPage() {
           </p>
         </div>
         <Link className="btn btn-primary" href="/studio/new">
-          新建一本
+          新建一本 →
         </Link>
       </div>
 
       {projects.length === 0 ? (
-        <div className="empty" style={{ marginTop: 32 }}>
-          <p className="serif" style={{ fontSize: 19 }}>
+        <div className="empty" style={{ marginTop: 28 }}>
+          <p className="mono" style={{ fontSize: 22, color: 'var(--inst-green)' }}>
+            00 / 00
+          </p>
+          <p style={{ fontSize: 18, marginTop: 8 }}>
             还没有稿子。
           </p>
           <p className="small muted" style={{ marginTop: 8, marginBottom: 20 }}>
             立项大约十分钟：定命题、读者、承诺，再选一个模型类型。
           </p>
-          <Link className="btn btn-vermilion" href="/studio/new">
-            开始立项
+          <Link className="btn btn-primary" href="/studio/new">
+            开始立项 →
           </Link>
         </div>
       ) : (
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
-            gap: 16,
-            marginTop: 30,
-          }}
-        >
+        <div className="inst-details" style={{ marginTop: 24 }}>
           {projects.map((project) => {
-            const ratio =
-              project.chapterCount > 0 ? project.readyCount / project.chapterCount : 0;
+            const ready = project.chapterCount > 0 ? project.readyCount / project.chapterCount : 0;
+            const status = project.chapterCount === 0 ? 'NO CHAPTER' : ready === 1 ? 'GATES PASS' : 'IN AUDIT';
             return (
               <Link
                 key={project.id}
                 href={`/studio/${project.id}`}
-                className="card card-link"
-                style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+                className="inst-detail"
+                aria-label={`打开《${project.title}》`}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
-                  <h2 className="serif" style={{ fontSize: 18, lineHeight: 1.4 }}>
-                    {project.title}
-                  </h2>
-                  <span className="tiny muted" style={{ whiteSpace: 'nowrap', paddingTop: 4 }}>
-                    {formatRelative(project.updatedAt)}
-                  </span>
+                <div className="inst-detail-head">
+                  <span className="inst-row-idx">{project.id.slice(0, 4).toUpperCase()}</span>
+                  <h2 style={{ fontSize: 18 }}>{project.title}</h2>
+                  <span className="inst-stage">{formatRelative(project.updatedAt)}</span>
                 </div>
-                <p
-                  className="small"
-                  style={{
-                    color: 'var(--ink-2)',
-                    lineHeight: 1.7,
-                    display: '-webkit-box',
-                    WebkitLineClamp: 2,
-                    WebkitBoxOrient: 'vertical',
-                    overflow: 'hidden',
-                    minHeight: '3.4em',
-                  }}
-                >
-                  {project.premise || '命题还没写。'}
-                </p>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <span className="badge">{project.chapterCount} 章</span>
-                  <span className="badge">{formatHanCount(project.hanCount)}</span>
-                  {project.chapterCount > 0 ? (
-                    <span className={`badge ${ratio === 1 ? 'badge-pass' : 'badge-fail'}`}>
-                      门禁过 {project.readyCount}/{project.chapterCount}
-                    </span>
-                  ) : (
-                    <span className="badge">还没立章</span>
-                  )}
-                </div>
+                <p className="inst-plain">{project.premise || '命题还没写。'}</p>
                 <div
-                  style={{
-                    height: 3,
-                    background: 'var(--paper-sunk)',
-                    borderRadius: 2,
-                    overflow: 'hidden',
-                  }}
+                  className="inst-spec"
+                  style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12 }}
                 >
-                  <div
-                    style={{
-                      width: `${Math.round(ratio * 100)}%`,
-                      height: '100%',
-                      background: ratio === 1 ? 'var(--jade)' : 'var(--vermilion)',
-                    }}
-                  />
+                  <div>
+                    <dt>章数</dt>
+                    <dd className="mono">{String(project.chapterCount).padStart(2, '0')}</dd>
+                  </div>
+                  <div>
+                    <dt>字数</dt>
+                    <dd className="mono">{formatHanCount(project.hanCount)}</dd>
+                  </div>
+                  <div>
+                    <dt>门禁</dt>
+                    <dd className="mono" style={{ color: ready === 1 ? 'var(--inst-green)' : 'var(--inst-amber)' }}>
+                      {project.readyCount}/{project.chapterCount}
+                    </dd>
+                  </div>
                 </div>
+                <p className="inst-origin" style={{ color: 'var(--inst-green)' }}>
+                  [{status}] 打开稿子 →
+                </p>
               </Link>
             );
           })}

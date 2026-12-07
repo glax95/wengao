@@ -43,13 +43,13 @@ export default async function AuditPage({ params }: { params: Promise<{ id: stri
           </p>
         </div>
         <span className={`badge ${passCount === items.length ? 'badge-pass' : 'badge-fail'}`}>
-          {passCount} / {items.length} 通过
+          {passCount === items.length ? '☑' : '□'} {passCount} / {items.length} 通过
         </span>
       </div>
 
-      <div className="card" style={{ marginBottom: 18, borderLeft: '3px solid var(--vermilion)' }}>
+      <div className="card" style={{ marginBottom: 18, borderLeft: '2px solid var(--inst-line)' }}>
         <p className="eyebrow">结论</p>
-        <p className="serif" style={{ fontSize: 18, marginTop: 8, lineHeight: 1.7 }}>
+        <p style={{ fontSize: 18, marginTop: 8, lineHeight: 1.7 }}>
           {auditSummary(items)}
         </p>
         <p className="hint" style={{ marginTop: 6 }}>
@@ -80,16 +80,16 @@ export default async function AuditPage({ params }: { params: Promise<{ id: stri
               <div style={{ display: 'flex', gap: 12, alignItems: 'baseline', flexWrap: 'wrap' }}>
                 <span className="mono tiny muted">{String(index + 1).padStart(2, '0')}</span>
                 <span className={`badge ${item.pass ? 'badge-pass' : 'badge-fail'}`}>
-                  {item.pass ? '通过' : '未通过'}
+                  {item.pass ? '☑ 通过' : '□ 未通过'}
                 </span>
-                <span className="serif" style={{ fontSize: 16.5 }}>
+                <span style={{ fontSize: 16.5, fontWeight: 600 }}>
                   {ruleName(item.id)}
                 </span>
                 <span className="tiny muted" style={{ marginLeft: 'auto' }}>
                   {item.id}
                 </span>
               </div>
-              <p className="small" style={{ marginTop: 10, color: 'var(--ink-2)' }}>
+              <p className="small" style={{ marginTop: 10, color: 'var(--inst-dim)' }}>
                 <strong style={{ color: 'var(--ink)' }}>证据：</strong>
                 {item.evidence}
               </p>
@@ -132,9 +132,9 @@ export default async function AuditPage({ params }: { params: Promise<{ id: stri
                     {formatChineseDate(record.createdAt)}
                   </span>
                   <span className={`badge ${passed === record.items.length ? 'badge-pass' : 'badge-warn'}`}>
-                    {passed} / {record.items.length}
+                    {passed === record.items.length ? '☑' : '□'} {passed} / {record.items.length}
                   </span>
-                  <span className="small" style={{ color: 'var(--ink-2)' }}>
+                  <span className="small" style={{ color: 'var(--inst-dim)' }}>
                     {record.summary}
                   </span>
                 </div>
