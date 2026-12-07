@@ -10,116 +10,200 @@ export const metadata: Metadata = {
     '一章一个主张、给机制、证据可追溯、一个能复用的框架、写清边界、结构递进、说人话、独立审校。每一条都写清了怎么验。',
 };
 
+/** 一条标准的判定行：编号、名称、可检测信号、判定方式与判据入口。 */
+function RuleRow({ index, name, check, status }: { index: number; name: string; check: string; status: string }) {
+  const waiting = status === 'IN AUDIT';
+  return (
+    <div className="inst-row">
+      <span className="inst-row-idx">{String(index).padStart(2, '0')}</span>
+      <span className="inst-row-name">{name}</span>
+      <span className="inst-row-check">{check}</span>
+      <span className={`inst-row-flag ${waiting ? 'wait' : 'on'}`}>
+        <span className="inst-flag-value">
+          <i aria-hidden="true" />
+          {status}
+        </span>
+        <a className="inst-evidence" href={`#rule-${index}`} aria-label={`查看第 ${index} 条的判据`}>
+          查判据 →
+        </a>
+      </span>
+    </div>
+  );
+}
+
 export default function StandardsPage() {
   return (
-    <main className="shell-narrow" style={{ padding: '56px 28px 80px' }}>
-      <p className="eyebrow">出版硬标准</p>
-      <h1 className="display-sm" style={{ marginTop: 12 }}>
-        八条标准，逐条能判 false。
-      </h1>
-      <p className="lede" style={{ marginTop: 16 }}>
-        这八条来自对顶级非虚构方法论作品与两套出版制度的横向比较，收敛成能检查的规矩。它们不是「努力方向」——写之前是提示词里的硬要求，写完之后逐条判定，没过就照写进报告。
-      </p>
-      <p className="hint" style={{ marginTop: 12 }}>
-        同一个文本源同时驱动三处：页面上的说法、教练的提问、门禁与审校的判定。任何一处脱节，这套标准就退化成营销话术。
-      </p>
+    <div className="instrument-page">
+      <main>
+        {/* 手机常驻主动作：仪器屏在窄屏要滚动才能看完，入口固定在底部 */}
+        <div className="inst-sticky">
+          <Link href="/studio/new" className="inst-btn">
+            按这八条写一本<span aria-hidden="true">→</span>
+          </Link>
+        </div>
 
-      <div style={{ marginTop: 36, display: 'flex', flexDirection: 'column', gap: 14 }}>
-        {EDITORIAL_RULES.map((rule, i) => (
-          <article className="card" key={rule.id}>
-            <div style={{ display: 'flex', gap: 14, alignItems: 'baseline' }}>
-              <span className="mono tiny muted">{String(i + 1).padStart(2, '0')}</span>
-              <h2 className="serif" style={{ fontSize: 19 }}>
-                {rule.name}
-              </h2>
-            </div>
-            <p className="small" style={{ marginTop: 8, color: 'var(--ink-2)', lineHeight: 1.8 }}>
-              {rule.plain}
+        {/* 顶栏：仪器状态行 */}
+        <div className="inst-topbar">
+          <span className="inst-topbar-id">WENGAO / STANDARD ENGINE</span>
+          <span className="inst-topbar-status">
+            <i className="inst-dot" aria-hidden="true" />
+            8 RULES LOADED · AUDIT READY · V1.0
+          </span>
+        </div>
+
+        {/* 首屏：画面即界面，第一眼是八条读数 */}
+        <section className="inst-screen" aria-labelledby="inst-title">
+          <aside className="inst-rail">
+            <span className="inst-k">HARD RULES</span>
+            <strong className="inst-num">
+              08<small>/08</small>
+            </strong>
+            <p className="inst-rail-note">
+              编号固定
+              <br />
+              写前提示
+              <br />
+              写后判定
             </p>
-            <div
-              style={{
-                marginTop: 14,
-                paddingTop: 14,
-                borderTop: '1px solid var(--rule)',
-                display: 'grid',
-                gap: 10,
-              }}
-            >
-              <p className="small">
-                <span className="eyebrow" style={{ marginRight: 10 }}>
-                  要求
-                </span>
-                {rule.rule}
-              </p>
-              <p className="small">
-                <span className="eyebrow" style={{ marginRight: 10 }}>
-                  怎么验
-                </span>
-                {rule.check}
-              </p>
-              <p className="small">
-                <span className="eyebrow" style={{ marginRight: 10 }}>
-                  教练会问
-                </span>
-                <span className="serif" style={{ color: 'var(--vermilion-deep)' }}>
-                  {rule.ask[0]}
-                </span>
-              </p>
-              <p className="tiny muted">依据：{rule.origin}</p>
+            <div className="inst-meter" aria-hidden="true">
+              <i />
             </div>
-          </article>
-        ))}
-      </div>
+            <span className="inst-k">EVIDENCE REQUIRED</span>
+          </aside>
 
-      <section style={{ marginTop: 48 }}>
-        <p className="eyebrow">机械红线</p>
-        <h2 className="display-sm" style={{ marginTop: 10, marginBottom: 8 }}>
-          能数出来的，就不靠感觉。
-        </h2>
-        <p className="small" style={{ color: 'var(--ink-2)', marginBottom: 18 }}>
-          八条标准负责「写得好不好」，机械门禁负责「有没有漏写」。两者不能互相替代：全库审计通过，不代表这一章没缺失效条件。
+          <div className="inst-main">
+            <div className="inst-head">
+              <h1 id="inst-title">
+                八条出版硬标准<em>EDITORIAL_RULES[]</em>
+              </h1>
+              <span className="inst-k">CHECKABLE / NOT ASPIRATIONAL</span>
+            </div>
+
+            <div className="inst-rows">
+              {EDITORIAL_RULES.map((rule, i) => (
+                <RuleRow
+                  key={rule.id}
+                  index={i + 1}
+                  name={rule.name}
+                  check={rule.check}
+                  status={rule.stage === 'audit' ? 'IN AUDIT' : 'PASS / FAIL'}
+                />
+              ))}
+            </div>
+
+            <div className="inst-foot">
+              <Link href="/studio/new" className="inst-btn">
+                按这八条写一本<span aria-hidden="true">→</span>
+              </Link>
+              <p className="inst-footnote">
+                每条都写了怎么验、教练会问什么。点右侧「查判据」看原文。
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <p className="inst-caption">
+          WENGAO://STANDARDS — NO TOTAL SCORE, ONLY PASS / FAIL WITH EVIDENCE
         </p>
-        <div className="gate-list">
-          {MECHANICAL_GATES.map((gate) => (
-            <div className="gate-item" key={gate.label} data-level="pass">
-              <span className="gate-mark">·</span>
-              <span className="gate-label">{gate.label}</span>
-              <span className="gate-detail">{gate.threshold}</span>
-            </div>
-          ))}
-        </div>
-      </section>
 
-      <section style={{ marginTop: 48 }}>
-        <p className="eyebrow">教练守则</p>
-        <h2 className="display-sm" style={{ marginTop: 10, marginBottom: 18 }}>
-          它被允许做什么，写在这里。
-        </h2>
-        <div className="card" style={{ padding: '8px 24px' }}>
-          {COACH_CONSTITUTION.map((line) => (
-            <div className="list-row" key={line} style={{ alignItems: 'flex-start' }}>
-              <span className="vermilion serif" aria-hidden="true">
-                ●
-              </span>
-              <span className="small" style={{ color: 'var(--ink-2)', lineHeight: 1.8 }}>
-                {line}
-              </span>
-            </div>
-          ))}
-        </div>
-        <p className="hint" style={{ marginTop: 14 }}>
-          这不是提示词里的君子协定：教练返回的数据结构里根本没有「正文」字段，所以它想代写也没有地方放。
-        </p>
-      </section>
+        {/* 八条详情：每条展开要求、验法、教练提问与依据，仍用读数屏语法 */}
+        <section className="inst-section" aria-labelledby="inst-detail-title">
+          <div className="inst-section-head">
+            <span className="inst-k">SECTION 02 / RULE DETAIL</span>
+            <h2 id="inst-detail-title">每条标准，判据写在下面。</h2>
+            <p>写之前是提示词里的硬要求，写完之后逐条判定，没过就照写进报告。</p>
+          </div>
 
-      <div style={{ marginTop: 44, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-        <Link className="btn btn-primary" href="/studio/new">
-          按这八条写一本
-        </Link>
-        <Link className="btn btn-ghost" href="/about">
-          为什么不代写
-        </Link>
-      </div>
-    </main>
+          <div className="inst-details">
+            {EDITORIAL_RULES.map((rule, i) => (
+              <article className="inst-detail" id={`rule-${i + 1}`} key={rule.id}>
+                <div className="inst-detail-head">
+                  <span className="inst-row-idx">{String(i + 1).padStart(2, '0')}</span>
+                  <h3>{rule.name}</h3>
+                  <span className="inst-stage">{rule.stage.toUpperCase()}</span>
+                </div>
+                <p className="inst-plain">{rule.plain}</p>
+                <dl className="inst-spec">
+                  <div>
+                    <dt>要求</dt>
+                    <dd>{rule.rule}</dd>
+                  </div>
+                  <div>
+                    <dt>怎么验</dt>
+                    <dd>{rule.check}</dd>
+                  </div>
+                  <div>
+                    <dt>教练会问</dt>
+                    <dd className="inst-ask">{rule.ask[0]}</dd>
+                  </div>
+                </dl>
+                <p className="inst-origin">依据 / {rule.origin}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        {/* 机械门禁：能数出来的，不靠感觉 */}
+        <section className="inst-section" aria-labelledby="inst-gate-title">
+          <div className="inst-section-head">
+            <span className="inst-k">SECTION 03 / MECHANICAL GATES</span>
+            <h2 id="inst-gate-title">能数出来的，就不靠感觉。</h2>
+            <p>
+              八条标准负责「写得好不好」，机械门禁负责「有没有漏写」。两者不能互相替代：全库审计通过，不代表这一章没缺失效条件。
+            </p>
+          </div>
+          <div className="inst-gate-panel">
+            <div className="inst-gate-count">
+              <strong>{String(MECHANICAL_GATES.length).padStart(2, '0')}</strong>
+              <span className="inst-k">MECHANICAL CHECKS</span>
+              <p>能数出来的，不靠感觉；逐条给阈值，不替你放行。</p>
+            </div>
+            <div className="inst-gates">
+              {MECHANICAL_GATES.map((gate, i) => (
+                <div className="inst-gate" key={gate.label}>
+                  <span className="inst-row-idx">{String(i + 1).padStart(2, '0')}</span>
+                  <span className="inst-gate-label">{gate.label}</span>
+                  <span className="inst-gate-threshold">{gate.threshold}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* 教练守则：被允许做什么 */}
+        <section className="inst-section" aria-labelledby="inst-coach-title">
+          <div className="inst-section-head">
+            <span className="inst-k">SECTION 04 / COACH CONSTITUTION</span>
+            <h2 id="inst-coach-title">它被允许做什么，写在这里。</h2>
+          </div>
+          <div className="inst-constitution">
+            {COACH_CONSTITUTION.map((line, i) => (
+              <div className="inst-rule-line" key={line}>
+                <span className="inst-row-idx">{String(i + 1).padStart(2, '0')}</span>
+                <span>{line}</span>
+              </div>
+            ))}
+          </div>
+          <p className="inst-caption">
+            这不是提示词里的君子协定：教练返回的数据结构里根本没有「正文」字段，所以它想代写也没有地方放。
+          </p>
+        </section>
+
+        <section className="inst-end">
+          <div>
+            <span className="inst-k">READY TO WRITE</span>
+            <h2>稿子还是你自己写。</h2>
+          </div>
+          <div className="inst-end-actions">
+            <Link href="/studio/new" className="inst-btn">
+              开始我的第一本<span aria-hidden="true">→</span>
+            </Link>
+            <Link href="/about" className="inst-btn inst-btn-ghost">
+              为什么不代写<span aria-hidden="true">↗</span>
+            </Link>
+          </div>
+        </section>
+      </main>
+    </div>
   );
 }

@@ -5,7 +5,7 @@
 > 七章：模块所有权 / 任务看板 / 变更记录 / 接口契约 / 请求与阻塞 / 交接 / 技术债。
 
 - 项目名称：问稿（wengao）
-- 最后更新：`2026-12-07 11:10` by `content-director-agent`
+- 最后更新：`2026-12-07 13:10` by `content-director-agent`
 - 自检命令：macOS/Linux `python3 scripts/check_standards.py . --multi-agent`；Windows `python scripts\check_standards.py . --multi-agent`（或 `py -3`）
 - 当前自检：43 通过 / 0 失败 / 1 警告（WARN 见第 7 章 DEBT-001）
 
@@ -35,6 +35,7 @@
 | TASK-005 | 页面与交互：概览/立项/访谈/章纲/写作/审校/导出 | frontend-agent | 已完成 | TASK-002 TASK-004 | 2026-12-06 20:20 |
 | TASK-006 | 验证：typecheck / build / 自检 / 真实浏览器走通全链路 | content-director-agent | 已完成 | TASK-005 | 2026-12-06 21:05 |
 | TASK-007 | 修复新访客点「开始我的第一本」被弹回首页 | backend-agent | 已完成 | TASK-006 | 2026-12-07 11:10 |
+| TASK-008 | 出版标准页改版：用户选定「审校仪器」方向，落成完整页 | frontend-agent | 已完成 | TASK-006 | 2026-12-07 13:10 |
 
 ## 3. 变更记录（Append-only）
 
@@ -56,6 +57,8 @@
 | 2026-12-07 08:15 | backend-agent | `middleware.ts`、`scripts/check-guest-entry.mjs`、`package.json` | 修复新访客会话丢失：原先在 response 上写 Set-Cookie 却返回另一个 NextResponse；改为同一个响应同时带改写后的 request 与 cookie，并加入口回归 `check:guest` | TASK-007 |
 | 2026-12-07 08:25 | backend-agent | `lib/auth/token.ts`、`scripts/check-session-token.mjs`、`package.json`、`.env.example` | 按独立复审收紧会话安全：生产缺 SESSION_SECRET 时签发抛错、验签拒绝，不再静默接受裸 UUID；补 `check:token` 回归并声明 TEST_BASE_URL | TASK-007 |
 | 2026-12-07 11:15 | content-director-agent | `README.md`、`LEDGER.md` | 交付前验证清单补 `check:token` / `check:guest` 与生产密钥要求；台账补记本次修复与复审 | TASK-007 |
+| 2026-12-07 12:20 | frontend-agent | `app/standards/page.tsx`、`app/globals.css` | 出版标准页按用户选定的「审校仪器」方向改版：首屏为深色八条读数屏，下接八条详情/机械门禁/教练守则；页头页脚在该页跟随深色，不引入新组件库 | TASK-008 |
+| 2026-12-07 13:10 | frontend-agent | `app/standards/page.tsx`、`app/globals.css` | 按独立视觉评审（7/10，NEEDS_CHANGES）修完五项：手机固定主动作、PASS/FAIL 状态与判据锚点、小字提亮放大、底部说明改为用户语言、门禁区改大读数面板 | TASK-008 |
 
 ## 4. 接口契约
 
