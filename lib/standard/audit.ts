@@ -58,7 +58,7 @@ export function auditBook(
       id: rule.id,
       pass: false,
       evidence: isCustomRule(rule)
-        ? '还没有任何章节，且这条自定义规则需要你亲自写判定证据'
+        ? '还没有任何章节，且这条规则需要你亲自写判定证据'
         : '还没有任何章节，无法判定',
     }));
     return pending;
@@ -211,7 +211,7 @@ export function auditBook(
     raw.push({
       id: rule.id,
       pass: judgment?.pass === true && evidence.length > 0,
-      evidence: evidence || '你还没有为这条自定义规则写判定证据；依据不足不算通过。',
+      evidence: evidence || '你还没有为这条规则写判定证据；依据不足不算通过。',
     });
   }
 

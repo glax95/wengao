@@ -19,6 +19,7 @@ register('./ts-test-loader.mjs', import.meta.url);
 
 const pg = (await import('pg')).default;
 const { DEFAULT_RULES } = await import('../lib/standard/default-rules.ts');
+const { BOOK_RULES } = await import('../lib/standard/book-rules.ts');
 const {
   ensureRuleLibrary,
   listOwnerRules,
@@ -86,23 +87,36 @@ try {
     await insertProject(id, owner, title);
   }
 
-  // 1) 种子来自真实预置定义，不是脚本自造的 key
+  // 1) 种子来自真实定义：核心 + 书中规则，不是脚本自造的 key
   await ensureRuleLibrary(ownerId);
+  const { rows: ruleRows } = await client.query('select id, key, name from rules where owner_id=$1', [ownerId]);
   const library = await listOwnerRules(ownerId);
-  assert(library.length === DEFAULT_RULES.length, `种子条数应为 ${DEFAULT_RULES.length}`);
+  const expectedCount = DEFAULT_RULES.length + BOOK_RULES.length;
+  assert(library.length === expectedCount, `种子条数应为 ${expectedCount}`);
+  const allSeeds = [...DEFAULT_RULES, ...BOOK_RULES];
   assert(
-    library.every((r) => r.builtIn && DEFAULT_RULES.some((d) => d.id === r.id)),
-    '预置规则必须全部 builtIn 且 key 与定义一致',
+    library.every((r) => r.builtIn && allSeeds.some((d) => d.id === r.id)),
+    '预置规则（核心+书中）必须全部 builtIn 且 key 与定义一致',
   );
-  ok('预置规则按真实定义种子化');
+  ok(`预置规则按真实定义种子化（${DEFAULT_RULES.length} 核心 + ${BOOK_RULES.length} 书中）`);
 
-  // 2) 新项目默认启用全部预置规则
+  // 2) 新项目默认只启用核心规则；书中 51 条默认关闭，作者按书挑选
   await initializeProjectRules(ownerId, projectId);
   const enabled = await listEnabledRules(ownerId, projectId);
-  assert(enabled.length === library.length, '新项目应启用全部预置规则');
-  ok('新项目默认启用全部预置规则');
+  assert(
+    enabled.length === DEFAULT_RULES.length && enabled.every((r) => DEFAULT_RULES.some((d) => d.id === r.id)),
+    '新项目应只启用核心规则',
+  );
+  const bookUuid = ruleRows.find((r) => r.key === 'book-paragraph')?.id;
+  assert(bookUuid, '找不到书中规则主键');
+  assert(!enabled.some((r) => r.uuid === bookUuid), '书中规则默认必须关闭');
+  const projectAll = await listProjectRules(ownerId, projectId);
+  assert(
+    projectAll.some((r) => r.uuid === bookUuid && !r.enabled),
+    '规则页应能看见书中规则且默认关闭',
+  );
+  ok('新项目默认启用全部核心规则，书中规则默认关闭');
 
-  const { rows: ruleRows } = await client.query('select id, key, name from rules where owner_id=$1', [ownerId]);
   const mechanismUuid = ruleRows.find((r) => r.key === 'mechanism')?.id;
   const claimUuid = ruleRows.find((r) => r.key === 'claim')?.id;
   const claimName = ruleRows.find((r) => r.key === 'claim')?.name;
@@ -187,6 +201,21 @@ try {
   assert(noJudgment.find((i) => i.id === custom.id)?.pass === false, '无判定不能判通过');
   ok('自定义规则由作者证据判定，无证据一律未过');
 
+  // 5b) 书中规则：显式启用后按同一套人工证据规则判定，无机械代判
+  await setRuleEnabled(ownerId, projectId, bookUuid, true);
+  const withBook = await listEnabledRules(ownerId, projectId);
+  assert(withBook.some((r) => r.uuid === bookUuid), '书中规则显式启用后应生效');
+  const bookNoJudgment = auditBook(project, chapters, withBook, []);
+  assert(bookNoJudgment.find((i) => i.id === 'book-paragraph')?.pass === false, '书中规则无证据不能判通过');
+  await saveRuleJudgment(ownerId, projectId, bookUuid, true, '每段首句都是主题句，主语连成链');
+  const bookWithEvidence = auditBook(project, chapters, withBook, await listRuleJudgments(ownerId, projectId));
+  assert(bookWithEvidence.find((i) => i.id === 'book-paragraph')?.pass === true, '书中规则有证据应通过');
+  const bookReport = checkChapter(chapterInput, withBook);
+  assert(!bookReport.items.some((i) => i.ruleId === 'book-paragraph'), '书中规则不产生机械门禁项');
+  await mustThrow(() => updateCustomRule(ownerId, bookUuid, { name: '改名', rule: 'x', check: 'x' }), '书中规则不可改名');
+  await mustThrow(() => deleteCustomRule(ownerId, bookUuid), '书中规则不可删除');
+  ok('书中规则显式启用、人工证据判定、无机械代判、不可改名删除');
+
   // 6) 每本书独立配置：别书的自定义规则不会自动跑进来，但可显式启用
   await initializeProjectRules(ownerId, secondProjectId);
   const secondRules = await listEnabledRules(ownerId, secondProjectId);
@@ -198,6 +227,8 @@ try {
   ok('每本书独立配置，自定义规则需显式启用');
 
   // 7) 归属校验：他人不能读判定、写判定、改开关、删规则或删关联
+  const beforeAttackEnabled = (await listEnabledRules(ownerId, projectId)).length;
+  const beforeAttackJudgments = (await listRuleJudgments(ownerId, projectId)).length;
   await mustThrow(
     () => setRuleEnabled(otherOwnerId, projectId, claimUuid, false),
     '他人不得改本书规则开关',
@@ -217,8 +248,8 @@ try {
   );
   await mustThrow(() => deleteCustomRule(otherOwnerId, custom.uuid), '他人不得删作者规则');
   const stillLinked = await listEnabledRules(ownerId, projectId);
-  assert(stillLinked.length === withCustom.length, '越权操作后本书启用规则不应变化');
-  assert((await listRuleJudgments(ownerId, projectId)).length === 1, '越权操作后本书判定不应变化');
+  assert(stillLinked.length === beforeAttackEnabled, '越权操作后本书启用规则不应变化');
+  assert((await listRuleJudgments(ownerId, projectId)).length === beforeAttackJudgments, '越权操作后本书判定不应变化');
   ok('规则与判定的 ownerId 归属校验有效');
 
   // 8) 全部关闭时不能报门禁全过

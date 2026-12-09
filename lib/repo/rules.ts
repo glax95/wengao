@@ -11,7 +11,9 @@ import {
   type RuleRow,
 } from '@/lib/db/schema';
 import { DEFAULT_RULES } from '@/lib/standard/default-rules';
+import { BOOK_RULES } from '@/lib/standard/book-rules';
 import {
+  DEFAULT_RULE_IDS,
   toEditorialRule,
   type ProjectRule,
   type RuleRecord,
@@ -20,8 +22,20 @@ import {
 
 /**
  * 规则仓储。作者拥有规则库，每本书独立选择启停。
- * 默认八条只在首次进入时写入，之后引擎只读这里，不再读常量表。
+ *
+ * 规则库有两类预置来源：
+ * - 核心规则（DEFAULT_RULES）：新项目默认全部启用，有机械检测器；
+ * - 书中规则（BOOK_RULES）：只种子进规则库，默认关闭，由作者按书挑选，
+ *   没有机械检测器，启用后由作者在审校页写证据判定。
+ *
+ * 引擎只认这里返回的数据，不再读常量表。
  */
+
+/** 预置规则种子：核心在前，书中规则在后，position 连续。 */
+const SEED_RULES = [
+  ...DEFAULT_RULES.map((rule, i) => ({ rule, builtIn: true, position: i })),
+  ...BOOK_RULES.map((rule, i) => ({ rule, builtIn: true, position: DEFAULT_RULES.length + i })),
+];
 
 function mapRule(row: RuleRow): RuleRecord {
   return {
@@ -32,26 +46,28 @@ function mapRule(row: RuleRow): RuleRecord {
   };
 }
 
-/** 首次使用时把预置规则写进作者自己的规则库；已有规则原样保留。 */
+/** 首次使用时把预置规则写进作者自己的规则库；已有规则原样保留，补种新来源。 */
 export async function ensureRuleLibrary(ownerId: string): Promise<void> {
   const existing = await db
     .select({ key: rules.key })
     .from(rules)
     .where(eq(rules.ownerId, ownerId));
   const have = new Set(existing.map((r) => r.key));
-  const missing = DEFAULT_RULES.filter((rule) => !have.has(rule.id)).map((rule, i) => ({
-    ownerId,
-    key: rule.id,
-    name: rule.name,
-    ruleText: rule.rule,
-    plain: rule.plain,
-    checkText: rule.check,
-    origin: rule.origin,
-    stage: rule.stage,
-    ask: rule.ask,
-    builtIn: true,
-    position: i,
-  }));
+  const missing = SEED_RULES.filter(({ rule }) => !have.has(rule.id)).map(
+    ({ rule, builtIn, position }) => ({
+      ownerId,
+      key: rule.id,
+      name: rule.name,
+      ruleText: rule.rule,
+      plain: rule.plain,
+      checkText: rule.check,
+      origin: rule.origin,
+      stage: rule.stage,
+      ask: rule.ask,
+      builtIn,
+      position,
+    }),
+  );
   if (missing.length > 0) await db.insert(rules).values(missing).onConflictDoNothing();
 }
 
@@ -66,8 +82,8 @@ export async function listOwnerRules(ownerId: string): Promise<RuleRecord[]> {
 }
 
 /**
- * 新项目只把预置规则置为启用。自定义规则属于作者的规则库，
- * 但每本书独立选择：别书新增的规则不会自动进这本书，要在规则页显式启用。
+ * 新项目只自动启用核心规则。书中规则虽在规则库里，但默认关闭，
+ * 由作者按书挑选；别书的自定义规则也不会自动带进来，要在规则页显式启用。
  */
 export async function initializeProjectRules(ownerId: string, projectId: string): Promise<void> {
   await ensureRuleLibrary(ownerId);
@@ -80,7 +96,7 @@ export async function initializeProjectRules(ownerId: string, projectId: string)
   const have = new Set(linked.map((l) => l.ruleId));
   const all = await listOwnerRules(ownerId);
   const missing = all
-    .filter((rule) => rule.builtIn && !have.has(rule.uuid))
+    .filter((rule) => DEFAULT_RULE_IDS.includes(rule.id) && !have.has(rule.uuid))
     .map((rule) => ({
       projectId,
       ruleId: rule.uuid,
@@ -118,7 +134,7 @@ export async function listEnabledRules(
     .select({ ruleId: projectRules.ruleId, enabled: projectRules.enabled })
     .from(projectRules)
     .where(eq(projectRules.projectId, projectId));
-  if (links.length === 0) return all.filter((rule) => rule.builtIn);
+  if (links.length === 0) return all.filter((rule) => DEFAULT_RULE_IDS.includes(rule.id));
   const enabled = new Set(links.filter((l) => l.enabled).map((l) => l.ruleId));
   return all.filter((rule) => enabled.has(rule.uuid));
 }
@@ -139,7 +155,7 @@ export async function enabledRulesByProject(
   for (const projectId of projectIds) {
     const projectLinks = links.filter((l) => l.projectId === projectId);
     if (projectLinks.length === 0) {
-      result.set(projectId, all.filter((rule) => rule.builtIn));
+      result.set(projectId, all.filter((rule) => DEFAULT_RULE_IDS.includes(rule.id)));
       continue;
     }
     const enabled = new Set(projectLinks.filter((l) => l.enabled).map((l) => l.ruleId));

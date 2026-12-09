@@ -94,7 +94,10 @@ export function toEditorialRule(record: {
   };
 }
 
-/** 自定义规则没有机械判据；它只能由作者在审校页写下证据。 */
+/**
+ * 没有机械判据的规则：包括作者自定义规则和从书里引入的书中规则。
+ * 工具不替它们判通过，只能由作者在审校页写下证据。
+ */
 export function isCustomRule(rule: EditorialRule): boolean {
   return !DEFAULT_RULE_IDS.includes(rule.id);
 }

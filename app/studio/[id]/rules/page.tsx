@@ -10,6 +10,7 @@ import {
   updateRuleAction,
 } from '@/app/studio/actions';
 import { RULE_STAGES, type RuleStage } from '@/lib/standard/rules';
+import { BOOK_RULE_ID_PREFIX } from '@/lib/standard/book-rules';
 
 export const metadata: Metadata = { title: '规则' };
 
@@ -33,6 +34,43 @@ function StageSelect({ value }: { value: RuleStage }) {
   );
 }
 
+function RuleRow({
+  rule,
+  kind,
+  showOrigin = false,
+}: {
+  rule: { uuid: string; name: string; rule: string; check: string; stage: RuleStage; origin: string; enabled: boolean; builtIn: boolean };
+  kind: string;
+  showOrigin?: boolean;
+}) {
+  return (
+    <label
+      className="list-row"
+      style={{ alignItems: 'flex-start', cursor: 'pointer', gap: 12 }}
+    >
+      <input type="hidden" name="ruleIds" value={rule.uuid} />
+      <input
+        type="checkbox"
+        name="enabled"
+        value={rule.uuid}
+        defaultChecked={rule.enabled}
+        style={{ marginTop: 4, width: 16, height: 16, accentColor: 'var(--inst-green)' }}
+      />
+      <span style={{ display: 'grid', gap: 3 }}>
+        <span style={{ fontSize: 14.5, fontWeight: 600 }}>
+          {rule.name}
+          <span className="tiny muted mono" style={{ marginLeft: 8 }}>
+            {kind} · {STAGE_LABELS[rule.stage]}
+          </span>
+        </span>
+        <span className="small muted">{rule.rule}</span>
+        <span className="hint">怎么验：{rule.check}</span>
+        {showOrigin && <span className="tiny muted mono">来源：{rule.origin}</span>}
+      </span>
+    </label>
+  );
+}
+
 export default async function RulesPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const ownerId = await requireOwnerId();
@@ -42,6 +80,8 @@ export default async function RulesPage({ params }: { params: Promise<{ id: stri
   const rules = await listProjectRules(ownerId, id);
   const enabledCount = rules.filter((r) => r.enabled).length;
   const customRules = rules.filter((r) => !r.builtIn);
+  const bookRules = rules.filter((r) => r.id.startsWith(BOOK_RULE_ID_PREFIX));
+  const coreRules = rules.filter((r) => r.builtIn && !r.id.startsWith(BOOK_RULE_ID_PREFIX));
   const saveRules = saveProjectRulesAction.bind(null, id);
   const createRule = createRuleAction.bind(null, id);
 
@@ -62,7 +102,7 @@ export default async function RulesPage({ params }: { params: Promise<{ id: stri
             这本书按哪几条写，你来定。
           </h1>
           <p className="hint" style={{ marginTop: 6, maxWidth: '52em' }}>
-            预置规则只是起点：可以关掉，也可以加自己的。关闭的规则不参与门禁、朱批和审校；自定义规则不会由工具代判，只记录你写下的证据。
+            核心规则默认开启，有机械检测；书中规则默认关闭，按书挑选。关闭的规则不参与门禁、朱批和审校；书中规则和自定义规则都不会由工具代判，只记录你写下的证据。
           </p>
         </div>
         <span className="badge">
@@ -76,32 +116,36 @@ export default async function RulesPage({ params }: { params: Promise<{ id: stri
           <span className="tiny muted mono">SELECT WHICH RULES APPLY</span>
         </div>
         <form action={saveRules} style={{ marginTop: 14, display: 'grid', gap: 8 }}>
-          {rules.map((rule) => (
-            <label
-              key={rule.uuid}
-              className="list-row"
-              style={{ alignItems: 'flex-start', cursor: 'pointer', gap: 12 }}
-            >
-              <input type="hidden" name="ruleIds" value={rule.uuid} />
-              <input
-                type="checkbox"
-                name="enabled"
-                value={rule.uuid}
-                defaultChecked={rule.enabled}
-                style={{ marginTop: 4, width: 16, height: 16, accentColor: 'var(--inst-green)' }}
-              />
-              <span style={{ display: 'grid', gap: 3 }}>
-                <span style={{ fontSize: 14.5, fontWeight: 600 }}>
-                  {rule.name}
-                  <span className="tiny muted mono" style={{ marginLeft: 8 }}>
-                    {rule.builtIn ? '预置' : '自定义'} · {STAGE_LABELS[rule.stage]}
-                  </span>
-                </span>
-                <span className="small muted">{rule.rule}</span>
-                <span className="hint">怎么验：{rule.check}</span>
-              </span>
-            </label>
+          <p className="eyebrow" style={{ marginTop: 4 }}>核心规则 · {coreRules.length} 条</p>
+          {coreRules.map((rule) => (
+            <RuleRow key={rule.uuid} rule={rule} kind="核心" />
           ))}
+
+          <details style={{ marginTop: 10 }}>
+            <summary className="list-row" style={{ cursor: 'pointer', gap: 8 }}>
+              <span style={{ fontSize: 14.5, fontWeight: 600 }}>
+                书中规则 · {bookRules.length} 条
+                <span className="tiny muted mono" style={{ marginLeft: 8 }}>
+                  默认关闭 · 来自《写作是门手艺》
+                </span>
+              </span>
+              <span className="tiny muted mono">{bookRules.filter((r) => r.enabled).length} 条已启用</span>
+            </summary>
+            <div style={{ display: 'grid', gap: 8, paddingTop: 8 }}>
+              {bookRules.map((rule) => (
+                <RuleRow key={rule.uuid} rule={rule} kind="书中" showOrigin />
+              ))}
+            </div>
+          </details>
+
+          {customRules.length > 0 && (
+            <>
+              <p className="eyebrow" style={{ marginTop: 10 }}>自定义规则 · {customRules.length} 条</p>
+              {customRules.map((rule) => (
+                <RuleRow key={rule.uuid} rule={rule} kind="自定义" />
+              ))}
+            </>
+          )}
           <div style={{ marginTop: 8 }}>
             <button type="submit" className="btn btn-primary">
               保存启停

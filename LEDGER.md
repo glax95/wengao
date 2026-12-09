@@ -5,7 +5,7 @@
 > 七章：模块所有权 / 任务看板 / 变更记录 / 接口契约 / 请求与阻塞 / 交接 / 技术债。
 
 - 项目名称：问稿（wengao）
-- 最后更新：`2026-12-09 16:20` by `content-director-agent`
+- 最后更新：`2026-12-10 07:10` by `content-director-agent`
 - 自检命令：macOS/Linux `python3 scripts/check_standards.py . --multi-agent`；Windows `python scripts\check_standards.py . --multi-agent`（或 `py -3`）
 - 当前自检：43 通过 / 0 失败 / 1 警告（WARN 见第 7 章 DEBT-001）
 
@@ -39,6 +39,7 @@
 | TASK-008 | 出版标准页改版：用户选定「审校仪器」方向，落成完整页 | frontend-agent | 已完成 | TASK-006 | 2026-12-07 13:10 |
 | TASK-009 | 审校仪器 UI 设计规范文档与全站视觉统一 | frontend-agent | 已完成 | TASK-008 | 2026-12-08 07:41 |
 | TASK-010 | 固定八条改为数据库驱动的作者规则库（启停/自定义/人工判定） | content-director-agent | 已完成 | TASK-003 TASK-009 | 2026-12-09 16:20 |
+| TASK-011 | 从《写作是门手艺》提炼 57 条书中规则包并接入规则库 | content-director-agent | 已完成 | TASK-010 | 2026-12-10 07:10 |
 
 ## 3. 变更记录（Append-only）
 
@@ -64,6 +65,7 @@
 | 2026-12-07 13:10 | frontend-agent | `app/standards/page.tsx`、`app/globals.css` | 按独立视觉评审（7/10，NEEDS_CHANGES）修完五项：手机固定主动作、PASS/FAIL 状态与判据锚点、小字提亮放大、底部说明改为用户语言、门禁区改大读数面板 | TASK-008 |
 | 2026-12-08 07:41 | frontend-agent | `DESIGN.md`、`app/**`、`components/**`、`lib/coach/engine.ts`、`LEDGER.md` | 新增「审校仪器」UI 设计规范，并把首页、关于、标准页、工作台及其子流程统一到仪器令牌与零圆角版式；清除分数示例与旧色值别名，补齐状态符号、危险按钮语义和响应式栅格；经独立复核关闭全部必须修项 | TASK-009 |
 | 2026-12-09 16:20 | content-director-agent | `lib/standard/**`、`lib/coach/engine.ts`、`lib/repo/rules.ts`、`lib/repo/writing.ts`、`app/studio/**`、`app/api/export/[id]/route.ts`、`components/features/ChapterEditor.tsx`、`db/schema.sql`、`scripts/migrate.mjs`、`scripts/check-dynamic-rules.mjs`、`scripts/ts-test-loader.mjs`、`DESIGN.md`、`README.md`、`package.json`、`LEDGER.md` | 固定八条改为数据库驱动的作者规则库：预置规则仅首次种子化，按项目独立启停，作者可新增/修改/删除自定义规则并写人工证据；关闭规则不进门禁/朱批/追问/导出，零启用规则不再误报全过；判定读取、删书清关联全部加 ownerId 校验；`check:rules` 改为直连仓储与引擎的真实回归（8 组场景）；独立深审 4 项 Must Fix 与 4 项 Should Fix 全部处理 | TASK-010 |
+| 2026-12-10 07:10 | content-director-agent | `lib/standard/book-rules.ts`（新增）、`lib/repo/rules.ts`、`lib/standard/rules.ts`、`lib/standard/audit.ts`、`app/studio/[id]/rules/page.tsx`、`scripts/check-dynamic-rules.mjs`、`README.md`、`LEDGER.md` | 阅读刘军强《写作是门手艺（修订版）》全书（十篇三十章 + 附录 36 条伴手礼），提炼 57 条规则成 `BOOK_RULES` 数据包；经 `ensureRuleLibrary` 补种进作者规则库，标记 builtIn 不可改名删除；新项目只默认启用 8 条核心规则，书中规则默认关闭、按书挑选；书中规则无机械检测器，不进门禁/朱批/追问，启用后由作者在审校页写证据判定；规则页按核心/书中/自定义分组，书中组折叠并标来源；`check:rules` 增补书中规则种子、默认关闭、显式启用、人工判定、不可改名删除场景；typecheck/构建/check(43-0-1)/guest/token/rules 全通过，生产会话抽验规则页 6 项全过 | TASK-011 |
 
 ## 4. 接口契约
 
@@ -77,6 +79,7 @@
 | `ActionResult` | `app/studio/actions.ts` | backend-agent | 客户端组件 | 已定稿 | `{ ok, message }`，失败原因直接给人看 |
 | `RuleRecord` / `ProjectRule` / `RuleJudgment` | `lib/standard/rules.ts` | content-director-agent | 规则页、门禁、朱批、审校、导出 | 已定稿 | `id` 是稳定 key，`uuid` 才是表主键；人工判定按 uuid 关联；自定义规则没有机械判据 |
 | `rules` / `project_rules` / `rule_judgments` 三表 | `lib/db/schema.ts`、`db/schema.sql` | backend-agent | `lib/repo/rules.ts` 及全部规则消费方 | 已定稿 | 规则归属作者、启停归属项目、判定归属项目；三类查询均带 ownerId 校验，迁移保留旧数据 |
+| `BOOK_RULES` / `BOOK_RULE_ID_PREFIX` | `lib/standard/book-rules.ts` | content-director-agent | `lib/repo/rules.ts` 种子化、规则页分组 | 已定稿 | 57 条书中规则，key 前缀 `book-`；builtIn 不可改名删除；默认关闭、人工证据判定、无机械检测器 |
 
 契约变更流程：`改契约 → 台账登记 → 通知所有消费方 → 消费方同步 → 全量 tsc --noEmit 通过`
 
