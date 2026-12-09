@@ -3,7 +3,7 @@
 **不代写的写作教练。** 它只做四件事：提问、质疑、判定、指路。稿子由作者自己写完。
 
 - 技术栈：Next.js 前后端一体全栈 + Neon Serverless PostgreSQL（本地开发用 `embedded-postgres`）+ Drizzle
-- 标准来源：知一 ONEHOUR 的非虚构出版硬标准（8 条，id 固定）
+- 标准来源：知一 ONEHOUR 的非虚构出版硬标准（首次进入预置 8 条；每本书可自行启停，并可新增自己的规则）
 
 ## 它不做什么
 
@@ -20,15 +20,18 @@
 
 | 阶段 | 页面 | 教练在这里做什么 |
 |---|---|---|
+| 00 规则 | `/studio/[id]/rules` | 关闭不需要的预置规则，新增自己的规则；每本书独立配置 |
 | 01 概览 | `/studio/[id]` | 只给一个「下一步」，按缺口优先级算出来 |
 | 02 立项 | `/studio/[id]/setup` | 七项地基：命题、读者、承诺、模型类型、框架名、框架部件、边界。缺哪项问哪项 |
 | 03 访谈 | `/studio/[id]/interview` | 八类素材出题，答得短就追问一句，答得够长就放行 |
 | 04 章纲 | `/studio/[id]/outline` | 每章一句 30–60 字的结论 + 一个「删掉会缺什么」 |
 | 写作（子页） | `/studio/[id]/chapter/[chapterId]` | 左边章节、中间稿纸、右边朱批；门禁实时算，保存时服务端再算一遍 |
-| 05 审校 | `/studio/[id]/audit` | 八条逐条判，通过要给证据；可存成审校记录 |
+| 05 审校 | `/studio/[id]/audit` | 按启用的规则逐条判，通过要给证据；自定义规则只认作者写下的证据 |
 | 06 交付 | `/studio/[id]/export` | 导出前先看这本书现在是什么水平 |
 
-## 出版标准（8 条，id 固定）
+## 预置规则（新作者的起点，可启停可扩充）
+
+下表是首次进入时写进作者规则库的预置规则，不是写死在引擎里的固定清单。每本书可以只启用其中几条，也可以新增自定义规则。预置规则只能开关，自定义规则可编辑、删除；关闭的规则不再参与门禁、朱批和审校。
 
 | id | 名称 | 机械可测的部分 |
 |---|---|---|
@@ -41,7 +44,7 @@
 | `prose` | 去 AI 腔 | 8 类 AI 腔 0 处；禁感叹号、emoji、占位符 |
 | `consistency` | 全书自洽 | 框架部件在正文中都出现过 |
 
-机械门禁的阈值写在 `lib/standard/gates.ts`，与知一编辑部 `production-gates.md` 一致，一条不降。
+机械门禁的阈值写在 `lib/standard/gates.ts`，与知一编辑部 `production-gates.md` 一致，一条不降；只对这本书启用的规则生效。自定义规则没有内置检测器，只能由作者在审校页写证据，工具不代判通过。
 
 ## 起步
 
@@ -63,6 +66,7 @@ npm run dev                     # 终端 C
 npm run typecheck            # tsc --noEmit 零错误
 npm run check                # 应用开发标准自检（Windows 用 npm run check:win）
 npm run check:token          # 生产缺 SESSION_SECRET 必须拒签拒验
+npm run check:rules          # 直连仓储与引擎的真实回归：种子/启停/跨书隔离/owner 校验/自定义证据/零规则（需本地库）
 npm run build                # 生产构建
 npm run start                # 另开终端；下面这条回归需要服务在跑
 npm run check:guest          # 新访客能拿到会话 cookie，点按钮不再被弹回首页
@@ -80,11 +84,11 @@ npm run check:guest          # 新访客能拿到会话 cookie，点按钮不再
 
 ```
 app/
-  studio/            工作台：概览、立项、访谈、章纲、写作、审校、导出
+  studio/            工作台：规则、概览、立项、访谈、章纲、写作、审校、导出
   api/export/[id]/   导出 Markdown（只拼装作者已写的字）
-  standards/         标准公开页（与门禁共用同一份文本）
+  standards/         预置规则公开页（与门禁共用同一份文本）
 lib/
-  standard/          8 条标准、机械门禁、模型分类、独立审校
+  standard/          规则类型、预置种子、机械门禁、模型分类、独立审校
   coach/             题库与朱批引擎
   db/ repo/ auth/    数据层、仓储层、匿名会话
 db/schema.sql        与 Drizzle schema 逐列对应的迁移脚本

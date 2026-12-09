@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
 import { requireOwnerId } from '@/lib/auth/session';
 import { getBookForExport } from '@/lib/repo/writing';
+import { listEnabledRules, listRuleJudgments } from '@/lib/repo/rules';
 import { auditBook, auditSummary } from '@/lib/standard/audit';
 import { checkChapter } from '@/lib/standard/gates';
+import { makeStandardBlock } from '@/lib/standard/rules';
 import { formatChineseDate } from '@/lib/format';
 
 /** 章内小节降一级：章标题占 ##，小节顺延成 ###，否则目录层级会平掉。 */
@@ -28,7 +30,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   }
 
   const { project, chapters } = book;
-  const auditItems = auditBook(project, chapters);
+  const rules = await listEnabledRules(ownerId, id);
+  const judgments = await listRuleJudgments(ownerId, id);
+  const auditItems = auditBook(project, chapters, rules, judgments);
   const passed = auditItems.filter((item) => item.pass).length;
 
   const lines: string[] = [];
@@ -49,12 +53,15 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   lines.push('---', '');
 
   for (const chapter of chapters) {
-    const report = checkChapter({
-      claim: chapter.claim,
-      body: chapter.body,
-      isFirstChapter: chapter.idx === 1,
-      frameworkName: project.frameworkName,
-    });
+    const report = checkChapter(
+      {
+        claim: chapter.claim,
+        body: chapter.body,
+        isFirstChapter: chapter.idx === 1,
+        frameworkName: project.frameworkName,
+      },
+      rules,
+    );
     lines.push(`## 第 ${chapter.idx} 章 ${chapter.title || '（未命名）'}`, '');
     lines.push(`> 本章要点：${chapter.claim || '（未写）'}`, '');
     if (chapter.gap) lines.push(`> 删除缺口：${chapter.gap}`, '');
@@ -66,7 +73,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   }
 
   lines.push('---', '');
-  lines.push(`审校：${auditSummary(auditItems)}（${passed} / ${auditItems.length}）`, '');
+  // 附上这本书实际启用的规则，导出物自己就带判定依据，不靠外部八条常量。
+  if (rules.length > 0) lines.push(makeStandardBlock(rules), '');
+  lines.push(`审校：${auditSummary(auditItems, rules)}（${passed} / ${auditItems.length}）`, '');
   lines.push(`导出时间：${formatChineseDate(new Date())}`, '');
   lines.push('本文件由「问稿」导出。教练只提问、只判定，未代写任何一句。', '');
 

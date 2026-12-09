@@ -1,9 +1,11 @@
 import { sql } from 'drizzle-orm';
 import {
+  boolean,
   index,
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -51,6 +53,62 @@ export const projects = pgTable(
   (t) => [index('projects_owner_idx').on(t.ownerId)],
 );
 
+/** 作者自己的规则库：预置规则在首次使用时写入，自定义规则同表存放。 */
+export const rules = pgTable(
+  'rules',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    /** 稳定 key：claim / evidence / custom-*；审校记录只存 key，不存数据库 uuid */
+    key: text('key').notNull(),
+    name: text('name').notNull(),
+    ruleText: text('rule_text').notNull(),
+    plain: text('plain').notNull().default(''),
+    checkText: text('check_text').notNull().default(''),
+    origin: text('origin').notNull().default(''),
+    stage: text('stage').notNull().default('draft'),
+    ask: jsonb('ask').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    builtIn: boolean('built_in').notNull().default(false),
+    position: integer('position').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('rules_owner_idx').on(t.ownerId),
+    uniqueIndex('rules_owner_key_unique').on(t.ownerId, t.key),
+  ],
+);
+
+/** 每本书独立选择启用哪些规则。 */
+export const projectRules = pgTable(
+  'project_rules',
+  {
+    projectId: uuid('project_id').notNull(),
+    ruleId: uuid('rule_id').notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    position: integer('position').notNull().default(0),
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.ruleId] }),
+    index('project_rules_project_idx').on(t.projectId),
+  ],
+);
+
+/** 自定义规则没有机械判据，作者在这里写下人工证据与判定。 */
+export const ruleJudgments = pgTable(
+  'rule_judgments',
+  {
+    projectId: uuid('project_id').notNull(),
+    ruleId: uuid('rule_id').notNull(),
+    pass: boolean('pass').notNull().default(false),
+    evidence: text('evidence').notNull().default(''),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.ruleId] }),
+    index('rule_judgments_project_idx').on(t.projectId),
+  ],
+);
+
 export const chapters = pgTable(
   'chapters',
   {
@@ -95,7 +153,7 @@ export const audits = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     projectId: uuid('project_id').notNull(),
-    /** 8 条逐条判定，pass 必带 evidence */
+    /** 按本次启用的规则逐条判定，pass 必带 evidence */
     items: jsonb('items').$type<StandardAuditItem[]>().notNull(),
     /** 审校的一句话结论，未过项照写 */
     summary: text('summary').notNull().default(''),
@@ -108,3 +166,6 @@ export type ProjectRow = typeof projects.$inferSelect;
 export type ChapterRow = typeof chapters.$inferSelect;
 export type InterviewRow = typeof interviews.$inferSelect;
 export type AuditRow = typeof audits.$inferSelect;
+export type RuleRow = typeof rules.$inferSelect;
+export type ProjectRuleRow = typeof projectRules.$inferSelect;
+export type RuleJudgmentRow = typeof ruleJudgments.$inferSelect;

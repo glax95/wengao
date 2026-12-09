@@ -9,6 +9,7 @@ import {
 } from '@/app/studio/actions';
 import { ClaimField } from '@/components/features/ClaimField';
 import { checkChapter } from '@/lib/standard/gates';
+import { listEnabledRules } from '@/lib/repo/rules';
 
 export const metadata: Metadata = { title: '章纲' };
 
@@ -19,6 +20,7 @@ export default async function OutlinePage({ params }: { params: Promise<{ id: st
   if (!book) return null;
 
   const { project, chapters } = book;
+  const rules = await listEnabledRules(ownerId, id);
   const saveAll = saveOutlineAction.bind(null, project.id);
   const addOne = addChapterFormAction.bind(null, project.id);
 
@@ -63,7 +65,7 @@ export default async function OutlinePage({ params }: { params: Promise<{ id: st
               body: chapter.body,
               isFirstChapter: chapter.idx === 1,
               frameworkName: project.frameworkName,
-            });
+            }, rules);
             return (
               <article key={chapter.id} className="card" style={{ padding: 18 }}>
                 <div

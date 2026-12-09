@@ -1,9 +1,13 @@
 /**
  * 机械门禁：把「写得好不好」里可以数出来的部分，逐条数出来。
  *
- * 这些规则与知一编辑部 `references/production-gates.md` 一致，一条不降阈值。
+ * 检测器是预置规则的内置能力；哪些检测器参与判定，由该项目启用的规则决定。
+ * 自定义规则没有内置检测器，只能走审校页的人工证据，不会在这里冒充通过。
  * 门禁只报「哪一条没过、差多少」，永远不替作者写句子——这是本应用的底线。
  */
+
+import { DEFAULT_RULES } from '@/lib/standard/default-rules';
+import type { EditorialRule } from '@/lib/standard/rules';
 
 export type GateLevel = 'pass' | 'fail' | 'warn';
 
@@ -13,7 +17,7 @@ export type GateItem = {
   /** 实测值，例如「942 / 1100 字」 */
   detail: string;
   level: GateLevel;
-  /** 对应 8 条标准里的哪一条 */
+  /** 对应哪一条启用规则；自定义规则不会生成机械检测器 */
   ruleId: string;
   /** 该怎么改：只指方向，不给句子 */
   hint: string;
@@ -137,7 +141,8 @@ export type ChapterInput = {
  * 跑完一章的全部门禁。
  * 判定顺序与知一编辑部一致：先要点，再结构，再字数，再因果/边界/误区，最后语言。
  */
-export function checkChapter(input: ChapterInput): GateReport {
+export function checkChapter(input: ChapterInput, rules: EditorialRule[] = DEFAULT_RULES): GateReport {
+  const enabledIds = new Set(rules.map((r) => r.id));
   const claim = input.claim.trim();
   const body = input.body;
   const items: GateItem[] = [];
@@ -288,19 +293,22 @@ export function checkChapter(input: ChapterInput): GateReport {
     );
   }
 
-  const passCount = items.filter((i) => i.level === 'pass').length;
-  const failCount = items.filter((i) => i.level === 'fail').length;
+  // 关闭的规则不参与判定：不显示、不计数，也不影响 ready。
+  const activeItems = items.filter((item) => enabledIds.has(item.ruleId));
+  const passCount = activeItems.filter((i) => i.level === 'pass').length;
+  const failCount = activeItems.filter((i) => i.level === 'fail').length;
 
   return {
-    items,
+    items: activeItems,
     passCount,
     failCount,
-    total: items.length,
+    total: activeItems.length,
     hanCount,
     claimHan,
     headings,
     aiClang,
-    ready: failCount === 0,
+    // 没有启用规则时不能报「全过」：无从判定就是没过。
+    ready: activeItems.length > 0 && failCount === 0,
   };
 }
 
@@ -319,6 +327,7 @@ export const MECHANICAL_GATES: { label: string; threshold: string; ruleId: strin
 
 /** 把门禁结果压成一句人话，给工作台和教练面板用。 */
 export function gateSummary(report: GateReport): string {
+  if (report.total === 0) return '没有启用规则，先去规则页选几条。';
   if (report.failCount === 0) return '机械门禁全过';
   const first = report.items.find((i) => i.level === 'fail');
   return first ? `${report.failCount} 项没过，先看「${first.label}」` : `${report.failCount} 项没过`;

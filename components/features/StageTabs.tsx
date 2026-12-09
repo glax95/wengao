@@ -8,6 +8,7 @@ const TABS = [
   { key: '/setup', label: '立项' },
   { key: '/interview', label: '访谈' },
   { key: '/outline', label: '章纲' },
+  { key: '/rules', label: '规则' },
   { key: '/audit', label: '审校' },
   { key: '/export', label: '交付' },
 ];

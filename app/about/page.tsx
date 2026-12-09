@@ -159,7 +159,7 @@ export default function AboutPage() {
             开始立项<span aria-hidden="true">→</span>
           </Link>
           <Link href="/standards" className="inst-btn inst-btn-ghost">
-            看八条标准<span aria-hidden="true">↗</span>
+            看预置规则<span aria-hidden="true">↗</span>
           </Link>
         </div>
       </section>

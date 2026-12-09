@@ -8,7 +8,8 @@
  * 以后接大模型时，替换的也只是「问题怎么措辞」，不是「谁写正文」。
  */
 
-import { EDITORIAL_RULES, ruleById } from '@/lib/standard/rules';
+import { DEFAULT_RULES } from '@/lib/standard/default-rules';
+import { ruleById, type EditorialRule } from '@/lib/standard/rules';
 import { countHan, splitParagraphs, type GateReport } from '@/lib/standard/gates';
 import { QUESTION_BANK, type QuestionItem, type QuestionTag } from '@/lib/coach/questions';
 
@@ -117,8 +118,11 @@ export function buildBrief(input: {
   chapter: CoachChapter;
   report: GateReport;
   chapterCount: number;
+  rules?: EditorialRule[];
 }): CoachBrief {
   const { chapter, report } = input;
+  const rules = input.rules ?? DEFAULT_RULES;
+  const enabledIds = new Set(rules.map((r) => r.id));
   const marks: CoachMark[] = [];
 
   // 1. AI 腔：直接摘出命中的词，让作者自己改
@@ -189,7 +193,8 @@ export function buildBrief(input: {
     });
   }
 
-  // 追问：取当前最弱的两条标准，用它们的入口问题
+  // 关闭的规则既不批注也不追问；自定义规则只问作者在规则里写下的入口问题。
+  const activeMarks = marks.filter((m) => enabledIds.has(m.ruleId));
   const weakRules = report.items
     .filter((i) => i.level === 'fail')
     .map((i) => i.ruleId)
@@ -198,14 +203,21 @@ export function buildBrief(input: {
 
   const questions: string[] = [];
   for (const id of weakRules) {
-    const rule = ruleById(id);
+    const rule = ruleById(id, rules);
     const ask = rule?.ask[chapter.idx % rule.ask.length];
     if (ask) questions.push(ask);
   }
-  const fallback = QUESTION_BANK.filter((q) => q.tag === 'mechanism' || q.tag === 'boundary');
+  const fallback = QUESTION_BANK.filter(
+    (q) => enabledIds.has(q.ruleId) && (q.tag === 'mechanism' || q.tag === 'boundary'),
+  );
   for (const item of fallback) {
     if (questions.length >= 3) break;
     if (!questions.includes(item.text)) questions.push(item.text);
+  }
+  for (const rule of rules.filter((r) => r.ask.length > 0 && enabledIds.has(r.id))) {
+    if (questions.length >= 3) break;
+    const ask = rule.ask[chapter.idx % rule.ask.length];
+    if (ask && !questions.includes(ask)) questions.push(ask);
   }
 
   // 下一步：只给一件，按优先级
@@ -215,7 +227,7 @@ export function buildBrief(input: {
     next = '先写这一章的要点：30–60 字，一句能被反驳的结论。';
   } else if (failOf('claim-length')) {
     next = '把要点改到 30–60 字，再往下写正文。';
-  } else if (report.aiClang.length > 0) {
+  } else if (failOf('ai-clang')) {
     next = `先清掉 ${report.aiClang.length} 处 AI 腔，它们会传染后面每一段。`;
   } else if (failOf('body-length')) {
     next = `还差 ${1100 - report.hanCount} 字。补一个具体案例的细节，不要注水。`;
@@ -230,28 +242,39 @@ export function buildBrief(input: {
   }
 
   const verdict =
-    report.failCount === 0
-      ? '门禁全过，可以进审校。'
-      : `${report.failCount} 项没过。先解决「${report.items.find((i) => i.level === 'fail')?.label ?? '要点'}」。`;
+    rules.length === 0 || report.total === 0
+      ? '这本书没有启用可机械检测的规则，先去规则页选几条。'
+      : report.failCount === 0
+        ? '门禁全过，可以进审校。'
+        : `${report.failCount} 项没过。先解决「${report.items.find((i) => i.level === 'fail')?.label ?? '要点'}」。`;
 
   return {
     verdict,
-    marks: marks.slice(0, 4),
+    marks: activeMarks.slice(0, 4),
     questions: questions.slice(0, 3),
     next,
-    focusRuleId: weakRules[0] ?? 'prose',
+    focusRuleId: weakRules[0] ?? rules[0]?.id ?? '',
   };
 }
 
 /** 访谈出题：优先没问过的类型，其次问得最少的类型。 */
-export function pickInterviewQuestions(input: {
-  answeredTags: QuestionTag[];
-  askedTexts: string[];
-  count?: number;
-  seed?: number;
-}): QuestionItem[] {
+export function pickInterviewQuestions(
+  input: {
+    answeredTags: QuestionTag[];
+    askedTexts: string[];
+    count?: number;
+    seed?: number;
+    extraQuestions?: QuestionItem[];
+  },
+  rules: EditorialRule[] = DEFAULT_RULES,
+): QuestionItem[] {
   const count = input.count ?? 3;
   const seed = input.seed ?? 0;
+  const enabledIds = new Set(rules.map((r) => r.id));
+  const bank = [
+    ...QUESTION_BANK.filter((q) => enabledIds.has(q.ruleId)),
+    ...(input.extraQuestions ?? []).filter((q) => enabledIds.has(q.ruleId)),
+  ];
   const counts = new Map<QuestionTag, number>();
   for (const tag of input.answeredTags) {
     counts.set(tag, (counts.get(tag) ?? 0) + 1);
@@ -280,13 +303,13 @@ export function pickInterviewQuestions(input: {
   const picked: QuestionItem[] = [];
   for (const { tag } of sorted) {
     if (picked.length >= count) break;
-    const pool = QUESTION_BANK.filter((q) => q.tag === tag && !input.askedTexts.includes(q.text));
+    const pool = bank.filter((q) => q.tag === tag && !input.askedTexts.includes(q.text));
     const pick = pool[seed % pool.length];
     if (!pick) continue;
     picked.push(pick);
   }
   if (picked.length < count) {
-    const rest = QUESTION_BANK.filter(
+    const rest = bank.filter(
       (q) => !input.askedTexts.includes(q.text) && !picked.includes(q),
     );
     picked.push(...rest.slice(0, count - picked.length));
@@ -324,35 +347,4 @@ export function materialCoverage(answeredTags: QuestionTag[]): {
     const count = answeredTags.filter((t) => t === tag).length;
     return { tag, count, done: count > 0 };
   });
-}
-
-/** 审校页顶部的一句话：这本书离可交付还有多远。 */
-export function bookReadiness(input: {
-  chapters: { claim: string; body: string; ready: boolean }[];
-  project: CoachProject;
-}): { score: number; label: string; note: string } {
-  const total = input.chapters.length;
-  if (total === 0) {
-    return { score: 0, label: '还没开始', note: '先去章纲页立第一章。' };
-  }
-  const ready = input.chapters.filter((c) => c.ready).length;
-  const gaps = projectGaps(input.project).length;
-  const score = Math.round(((ready / total) * 0.8 + (gaps === 0 ? 0.2 : 0)) * 100);
-  const label = score >= 80 ? '接近可交付' : score >= 40 ? '写到一半' : '刚起步';
-  const note =
-    gaps > 0
-      ? `立项还有 ${gaps} 项没填，先补它，再谈章节。`
-      : `${ready} / ${total} 章过了机械门禁，剩下的是审校。`;
-  return { score, label, note };
-}
-
-/** 标准页与教练面板共用：每条标准当前的状态。 */
-export function ruleStatusFromReport(report: GateReport): Record<string, 'pass' | 'fail' | 'idle'> {
-  const status: Record<string, 'pass' | 'fail' | 'idle'> = {};
-  for (const rule of EDITORIAL_RULES) status[rule.id] = 'idle';
-  for (const item of report.items) {
-    if (item.level === 'fail') status[item.ruleId] = 'fail';
-    else if (item.level === 'pass' && status[item.ruleId] !== 'fail') status[item.ruleId] = 'pass';
-  }
-  return status;
 }

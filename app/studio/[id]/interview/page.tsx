@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { requireOwnerId } from '@/lib/auth/session';
 import { getBookForExport, listInterviews } from '@/lib/repo/writing';
+import { listEnabledRules } from '@/lib/repo/rules';
 import { materialCoverage, pickInterviewQuestions } from '@/lib/coach/engine';
 import { TAG_LABELS, type QuestionTag } from '@/lib/coach/questions';
 import { InterviewPanel } from '@/components/features/InterviewPanel';
@@ -32,6 +33,7 @@ export default async function InterviewPage({ params, searchParams }: Props) {
   const book = await getBookForExport(ownerId, id);
   if (!book) return null;
 
+  const rules = await listEnabledRules(ownerId, id);
   const materials = await listInterviews(book.project.id);
   const answeredTags = materials.map((item) => item.tag as QuestionTag);
   const askedTexts = materials.map((item) => item.question);
@@ -43,7 +45,7 @@ export default async function InterviewPage({ params, searchParams }: Props) {
     askedTexts,
     count: 3,
     seed: safeSeed,
-  });
+  }, rules);
 
   const coverage = materialCoverage(answeredTags);
   const doneCount = coverage.filter((item) => item.done).length;
@@ -59,14 +61,27 @@ export default async function InterviewPage({ params, searchParams }: Props) {
           这一页只提问。你写下的每一句都是素材，不会被改写成段落，也不会出现在书稿里——除非你自己搬过去。
         </p>
 
-        <div style={{ marginTop: 22 }}>
-          <InterviewPanel projectId={book.project.id} questions={questions} />
-        </div>
+        {questions.length === 0 ? (
+          <div className="empty" style={{ marginTop: 22 }}>
+            <p className="small muted">
+              这本书还没有启用会出题的规则。先去规则页选几条，再来问素材。
+            </p>
+            <Link className="btn btn-ghost" href={`/studio/${book.project.id}/rules`} style={{ marginTop: 12 }}>
+              去规则页 →
+            </Link>
+          </div>
+        ) : (
+          <div style={{ marginTop: 22 }}>
+            <InterviewPanel projectId={book.project.id} questions={questions} />
+          </div>
+        )}
 
         <div style={{ display: 'flex', gap: 10, marginTop: 18, flexWrap: 'wrap' }}>
-          <Link className="btn btn-ghost" href={`/studio/${book.project.id}/interview?seed=${safeSeed + 3}`}>
-            换三个问题
-          </Link>
+          {questions.length > 0 ? (
+            <Link className="btn btn-ghost" href={`/studio/${book.project.id}/interview?seed=${safeSeed + 3}`}>
+              换三个问题
+            </Link>
+          ) : null}
           <Link className="btn btn-ghost" href={`/studio/${book.project.id}/outline`}>
             去章纲
           </Link>
@@ -124,7 +139,7 @@ export default async function InterviewPage({ params, searchParams }: Props) {
         <section className="card card-tight" style={{ background: 'var(--inst-panel-2)' }}>
           <p className="eyebrow">为什么先访谈</p>
           <p className="hint" style={{ marginTop: 8 }}>
-            八条标准里的证据、边界、误区，都不是想出来的，是回忆出来的。访谈把「你记得的事」先落成文字，写作时才有东西可挑。
+            证据、边界、误区，都不是想出来的，是回忆出来的。访谈把「你记得的事」先落成文字，写作时才有东西可挑。
           </p>
         </section>
       </aside>

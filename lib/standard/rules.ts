@@ -1,150 +1,37 @@
+import { DEFAULT_RULES } from '@/lib/standard/default-rules';
+
 /**
- * 出版硬标准 · 应用内唯一文本源
+ * 规则类型与纯函数。
  *
- * 与知一 ONEHOUR 的 `app/src/lib/editorial-standard.ts` 同源（8 条，id 固定）。
- * 这里额外加了 `stage`（这条标准在哪个阶段被使用）与 `ask`（教练追问的入口问题），
- * 因为写作教练需要在「写之前」就用同一套标准提问，而不只是写完之后打分。
- *
- * 纪律：页面上说的话，必须等于教练提问的问法，也等于门禁与审校里查的项。
- * 任何一处脱节，这套标准就退化成营销话术。
+ * 规则内容不再由这里硬编码：页面、门禁、朱批与审校都接收数据库里的规则列表。
+ * DEFAULT_RULES 只用于首次 seeding 和公开介绍页的「预置模板」说明。
  */
 
-export type RuleStage = 'setup' | 'interview' | 'outline' | 'draft' | 'audit';
+export const RULE_STAGES = ['setup', 'interview', 'outline', 'draft', 'audit'] as const;
+export type RuleStage = (typeof RULE_STAGES)[number];
 
 export type EditorialRule = {
-  /** 稳定 id，落库与审校记录都用它，不许改 */
+  /** 稳定 key：预置规则沿用原 id，自定义规则为 custom-*；审校记录里存这个值 */
   id: string;
+  /** 数据库主键 uuid；预置模板对象没有值，人工判定表按它关联 */
+  uuid?: string;
   name: string;
-  /** 对作者的要求，祈使句 */
   rule: string;
-  /** 给读者看的一句话：这条带来什么 */
   plain: string;
-  /** 怎么验：可检测信号 */
   check: string;
-  /** 依据：标杆作品或出版制度 */
   origin: string;
-  /** 这条标准在哪个阶段起作用 */
   stage: RuleStage;
-  /** 教练用它提问，而不是替作者回答 */
   ask: string[];
 };
 
-export const EDITORIAL_RULES: EditorialRule[] = [
-  {
-    id: 'claim',
-    name: '一章一个主张，结论先行',
-    rule:
-      '每章只解决一个明确问题，第一行给出 30–60 字的硬结论；章内每段都支撑它，不写综述式空章。小标题必须含具体信息，不用「概念」「方法」这类空标题。',
-    plain: '翻开每章第一句就知道这章给你什么，不用读完才猜到。',
-    check: '能否一句话说出这章的结论；小标题有没有具体信息。',
-    origin: '《金字塔原理》：结论先行、以上统下',
-    stage: 'outline',
-    ask: [
-      '这一章只回答哪一个问题？把它写成一句话。',
-      '这句话里有没有一个能被反驳的判断？如果没有，它还不是主张。',
-    ],
-  },
-  {
-    id: 'mechanism',
-    name: '给机制，不只给结论',
-    rule:
-      '讲清机制与因果：每个主张都要能回答「为什么」，让读者自己推导得出来；不给「应该这样做」的裸结论。',
-    plain: '不只说该怎么做，还讲清为什么会这样，你能自己推一遍。',
-    check: '每个主张后面是否跟得上因果链，而不只是又一个结论。',
-    origin: '《思考，快与慢》：机制加实验证据',
-    stage: 'draft',
-    ask: [
-      '为什么会这样？把中间那一步补出来。',
-      '如果反过来做，结果会怎样？这说明真正起作用的是哪一环？',
-    ],
-  },
-  {
-    id: 'evidence',
-    name: '证据具体、可追溯',
-    rule:
-      '数字、研究、案例必须写清主体、时间、条件与出处；不写「研究表明」「专家认为」这类无来源归因；不编造数据、论文、人名、机构、引文；无法核实的细节删掉而不是补一个。',
-    plain: '数字、研究、案例都有名字和出处。查不到的宁可删掉，不编一个。',
-    check: '逐条问「你凭什么知道」，有没有没出处的「研究表明」。',
-    origin: '《纽约客》事实核查部 + 出版社引文规范',
-    stage: 'draft',
-    ask: [
-      '你凭什么知道这件事？谁、什么时候、在什么条件下。',
-      '这个数字如果被人追问出处，你拿得出哪一份材料？',
-    ],
-  },
-  {
-    id: 'framework',
-    name: '一个能复用的框架',
-    rule:
-      '全书要有一个能命名、能复述、能迁移的框架；每章至少留一个读者当天就能执行的具体动作，并写清步骤与判断标准。',
-    plain: '全书给一个叫得出名字的模型，每章留一个今天就能试的动作。',
-    check: '合上书能不能复述这个模型，并立刻做一件事。',
-    origin: '《原子习惯》《原则》：模型与可执行步骤',
-    stage: 'setup',
-    ask: [
-      '这本书只用一套框架。它叫什么名字，有哪几个部件？',
-      '读者合上书，能不能用一句话把这个框架讲给别人听？',
-    ],
-  },
-  {
-    id: 'boundary',
-    name: '写清边界与反例',
-    rule:
-      '每个方法都要写明适用边界、失效条件、不适用的人，以及至少一个常见误区或反例；区分【事实】【推论】【观点】，没有定论就明说目前没有共识。',
-    plain: '写明方法什么时候会失效、谁不适用，不把一句建议说成万能。',
-    check: '有没有「什么时候不成立」，和至少一个反例或误区。',
-    origin: '《思考，快与慢》的失效条件 + 学术出版的边界要求',
-    stage: 'draft',
-    ask: [
-      '这套做法在什么情况下会失效？说一个你亲眼见过的反例。',
-      '哪一类人照着做反而会更糟？为什么？',
-    ],
-  },
-  {
-    id: 'structure',
-    name: '结构从材料里长出来',
-    rule:
-      '章节之间必须递进，后一章建立在前一章之上；删掉任何一章全书逻辑应出现缺口；不套「定义—特点—应用—总结」模板，不靠并列小标题撑篇幅。',
-    plain: '目录章章递进，抽掉任何一章都会露缺口，不是并列的知识点清单。',
-    check: '目录是否只是并列知识点；删掉一章，逻辑是不是就断了。',
-    origin: '《第四版草稿》（John McPhee）：结构不从模板套',
-    stage: 'outline',
-    ask: [
-      '删掉这一章，全书会缺什么？说不出缺口，它就是可删的。',
-      '这一章建立在上一章的哪个结论之上？',
-    ],
-  },
-  {
-    id: 'prose',
-    name: '删掉一半，说人话',
-    rule:
-      '短句为主，用具体名词和主动动词；删掉所有不承载信息的句子；禁止套话、意义拔高词、「不仅仅是……更是……」、三项排比堆砌、等长段落、「本章将介绍」式开场；句长允许不齐。',
-    plain: '短句、具体名词、主动动词。删掉套话，也删掉只为好听的排比。',
-    check: '删掉不影响信息的句子有多少；有没有成串的 AI 腔词。',
-    origin: '《On Writing Well》（William Zinsser）：砍一半再砍 25%',
-    stage: 'draft',
-    ask: [
-      '这句话删掉，读者会少知道什么？说不出就删。',
-      '把这句话里的人、时间、动作换成具体的，别用形容词概括。',
-    ],
-  },
-  {
-    id: 'consistency',
-    name: '全书自洽，独立审校',
-    rule:
-      '术语与判断全书一致，前后章不互相打架；成稿后由独立审校逐条对照这 8 条判定，未达标的原样写进质检报告，不粉饰。',
-    plain: '术语全书一致、前后章不打架；审校是独立一道工序，不替作者遮丑。',
-    check: '跨章术语和判断是否冲突；报告敢不敢写没通过的项。',
-    origin: '出版社三审三校 + 《纽约客》对抗性核查',
-    stage: 'audit',
-    ask: [
-      '同一个东西，你在别的章是不是换了叫法？',
-      '这两章有没有互相打架的判断？',
-    ],
-  },
-];
+/** 数据库里的规则记录：id 是稳定 key，uuid 才是表主键。 */
+export type RuleRecord = EditorialRule & {
+  uuid: string;
+  builtIn: boolean;
+  position: number;
+};
 
-export const EDITORIAL_RULE_IDS = EDITORIAL_RULES.map((r) => r.id);
+export type ProjectRule = RuleRecord & { enabled: boolean };
 
 export type StandardAuditItem = {
   id: string;
@@ -153,18 +40,61 @@ export type StandardAuditItem = {
   evidence: string;
 };
 
-/** 按 id 取一条标准；未知 id 返回 undefined。 */
-export function ruleById(id: string): EditorialRule | undefined {
-  return EDITORIAL_RULES.find((r) => r.id === id);
+/** 自定义规则的人工判定，由作者在审校页写下证据。 */
+export type RuleJudgment = {
+  ruleId: string;
+  pass: boolean;
+  evidence: string;
+};
+
+/** 按 key 在给定规则表里找一条；不传规则表时回退到预置模板。 */
+export function ruleById(id: string, rules: EditorialRule[] = DEFAULT_RULES): EditorialRule | undefined {
+  return rules.find((r) => r.id === id);
 }
 
-/** 取标准的中文名；未知 id 原样返回，便于排查落库数据。 */
-export function ruleName(id: string): string {
-  return ruleById(id)?.name ?? id;
+/** 取规则的中文名；未知 id 原样返回，便于排查历史落库数据。 */
+export function ruleName(id: string, rules: EditorialRule[] = DEFAULT_RULES): string {
+  return ruleById(id, rules)?.name ?? id;
 }
 
-/** 一段可以直接放进提示词或导出文件的完整硬约束文本（导出与审校报告用） */
-export const EDITORIAL_STANDARD_BLOCK = [
-  '【出版硬标准 · 8 条，逐条硬性，违反任意一条即不合格】',
-  ...EDITORIAL_RULES.map((r, i) => `${i + 1}. ${r.name}：${r.rule}\n   验收：${r.check}`),
-].join('\n');
+/** 生成可直接放进导出文件的规则块；只包含传进来的启用规则。 */
+export function makeStandardBlock(rules: EditorialRule[]): string {
+  return [
+    `【写作规则 · ${rules.length} 条，逐条硬性，违反任意一条即不合格】`,
+    ...rules.map((r, i) => `${i + 1}. ${r.name}：${r.rule}\n   验收：${r.check}`),
+  ].join('\n');
+}
+
+/** 默认规则 key 列表，仅供种子与公开介绍页使用。 */
+export const DEFAULT_RULE_IDS = DEFAULT_RULES.map((r) => r.id);
+
+/** 公开介绍页用的别名；审校、门禁、朱批一律接数据库传进来的规则表。 */
+export const EDITORIAL_RULES = DEFAULT_RULES;
+
+/** 把一条数据库记录转成纯规则对象；页面与引擎只认这个形状。 */
+export function toEditorialRule(record: {
+  key: string;
+  name: string;
+  ruleText: string;
+  plain: string;
+  checkText: string;
+  origin: string;
+  stage: string;
+  ask: string[];
+}): EditorialRule {
+  return {
+    id: record.key,
+    name: record.name,
+    rule: record.ruleText,
+    plain: record.plain,
+    check: record.checkText,
+    origin: record.origin,
+    stage: (RULE_STAGES.includes(record.stage as RuleStage) ? record.stage : 'draft') as RuleStage,
+    ask: record.ask,
+  };
+}
+
+/** 自定义规则没有机械判据；它只能由作者在审校页写下证据。 */
+export function isCustomRule(rule: EditorialRule): boolean {
+  return !DEFAULT_RULE_IDS.includes(rule.id);
+}

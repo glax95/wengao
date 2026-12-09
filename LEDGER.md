@@ -5,7 +5,7 @@
 > 七章：模块所有权 / 任务看板 / 变更记录 / 接口契约 / 请求与阻塞 / 交接 / 技术债。
 
 - 项目名称：问稿（wengao）
-- 最后更新：`2026-12-07 13:10` by `content-director-agent`
+- 最后更新：`2026-12-09 16:20` by `content-director-agent`
 - 自检命令：macOS/Linux `python3 scripts/check_standards.py . --multi-agent`；Windows `python scripts\check_standards.py . --multi-agent`（或 `py -3`）
 - 当前自检：43 通过 / 0 失败 / 1 警告（WARN 见第 7 章 DEBT-001）
 
@@ -15,7 +15,8 @@
 |---|---|---|---|---|
 | 出版标准引擎 | `lib/standard/**` | content-director-agent | 已完成 | 8 条标准、机械门禁、模型分类、独立审校；与知一 ONEHOUR 同源，改文本必须先改这里 |
 | 教练引擎 | `lib/coach/**` | content-director-agent | 已完成 | 题库 + 朱批生成；类型里没有「正文」字段，从结构上排除代写 |
-| 数据层 | `lib/db/**`、`db/schema.sql`、`lib/repo/**` | backend-agent | 已完成 | 所有查询带 ownerId，归属校验只在仓储层一处 |
+| 数据层 | `lib/db/**`、`db/schema.sql`、`lib/repo/**` | backend-agent | 已完成 | 所有查询带 ownerId，归属校验只在仓储层一处；`rules.ts` 的规则读写也遵循同一条 |
+| 动态规则库 | `lib/standard/default-rules.ts`、`lib/standard/rules.ts`、`lib/repo/rules.ts`、`app/studio/[id]/rules/**`、`scripts/check-dynamic-rules.mjs` | content-director-agent | 已完成 | 预置规则只做种子；每本书独立启停；自定义规则只认作者写下的证据 |
 | 会话与鉴权 | `lib/auth/**`、`middleware.ts` | backend-agent | 已完成 | 匿名编号 + HMAC 签名 cookie，v1 不做账号体系 |
 | 写作工作台页面 | `app/studio/**`、`components/features/**` | frontend-agent | 已完成 | 概览/立项/访谈/章纲/写作/审校/导出 |
 | 站点外壳 | `app/layout.tsx`、`app/page.tsx`、`app/standards`、`app/about`、`components/layout/**` | frontend-agent | 已完成 | 首页与标准页共用同一份规则文本 |
@@ -37,6 +38,7 @@
 | TASK-007 | 修复新访客点「开始我的第一本」被弹回首页 | backend-agent | 已完成 | TASK-006 | 2026-12-07 11:10 |
 | TASK-008 | 出版标准页改版：用户选定「审校仪器」方向，落成完整页 | frontend-agent | 已完成 | TASK-006 | 2026-12-07 13:10 |
 | TASK-009 | 审校仪器 UI 设计规范文档与全站视觉统一 | frontend-agent | 已完成 | TASK-008 | 2026-12-08 07:41 |
+| TASK-010 | 固定八条改为数据库驱动的作者规则库（启停/自定义/人工判定） | content-director-agent | 已完成 | TASK-003 TASK-009 | 2026-12-09 16:20 |
 
 ## 3. 变更记录（Append-only）
 
@@ -61,6 +63,7 @@
 | 2026-12-07 12:20 | frontend-agent | `app/standards/page.tsx`、`app/globals.css` | 出版标准页按用户选定的「审校仪器」方向改版：首屏为深色八条读数屏，下接八条详情/机械门禁/教练守则；页头页脚在该页跟随深色，不引入新组件库 | TASK-008 |
 | 2026-12-07 13:10 | frontend-agent | `app/standards/page.tsx`、`app/globals.css` | 按独立视觉评审（7/10，NEEDS_CHANGES）修完五项：手机固定主动作、PASS/FAIL 状态与判据锚点、小字提亮放大、底部说明改为用户语言、门禁区改大读数面板 | TASK-008 |
 | 2026-12-08 07:41 | frontend-agent | `DESIGN.md`、`app/**`、`components/**`、`lib/coach/engine.ts`、`LEDGER.md` | 新增「审校仪器」UI 设计规范，并把首页、关于、标准页、工作台及其子流程统一到仪器令牌与零圆角版式；清除分数示例与旧色值别名，补齐状态符号、危险按钮语义和响应式栅格；经独立复核关闭全部必须修项 | TASK-009 |
+| 2026-12-09 16:20 | content-director-agent | `lib/standard/**`、`lib/coach/engine.ts`、`lib/repo/rules.ts`、`lib/repo/writing.ts`、`app/studio/**`、`app/api/export/[id]/route.ts`、`components/features/ChapterEditor.tsx`、`db/schema.sql`、`scripts/migrate.mjs`、`scripts/check-dynamic-rules.mjs`、`scripts/ts-test-loader.mjs`、`DESIGN.md`、`README.md`、`package.json`、`LEDGER.md` | 固定八条改为数据库驱动的作者规则库：预置规则仅首次种子化，按项目独立启停，作者可新增/修改/删除自定义规则并写人工证据；关闭规则不进门禁/朱批/追问/导出，零启用规则不再误报全过；判定读取、删书清关联全部加 ownerId 校验；`check:rules` 改为直连仓储与引擎的真实回归（8 组场景）；独立深审 4 项 Must Fix 与 4 项 Should Fix 全部处理 | TASK-010 |
 
 ## 4. 接口契约
 
@@ -72,6 +75,8 @@
 | `QuestionItem` | `lib/coach/questions.ts` | content-director-agent | 访谈页、`interviews.tag` | 已定稿 | `tag` 与八类素材一一对应 |
 | `ProjectRow` / `ChapterRow` | `lib/db/schema.ts` | backend-agent | 仓储层、页面 | 已定稿 | 迁移脚本 `db/schema.sql` 与 Drizzle 逐列对应 |
 | `ActionResult` | `app/studio/actions.ts` | backend-agent | 客户端组件 | 已定稿 | `{ ok, message }`，失败原因直接给人看 |
+| `RuleRecord` / `ProjectRule` / `RuleJudgment` | `lib/standard/rules.ts` | content-director-agent | 规则页、门禁、朱批、审校、导出 | 已定稿 | `id` 是稳定 key，`uuid` 才是表主键；人工判定按 uuid 关联；自定义规则没有机械判据 |
+| `rules` / `project_rules` / `rule_judgments` 三表 | `lib/db/schema.ts`、`db/schema.sql` | backend-agent | `lib/repo/rules.ts` 及全部规则消费方 | 已定稿 | 规则归属作者、启停归属项目、判定归属项目；三类查询均带 ownerId 校验，迁移保留旧数据 |
 
 契约变更流程：`改契约 → 台账登记 → 通知所有消费方 → 消费方同步 → 全量 tsc --noEmit 通过`
 
@@ -111,7 +116,7 @@
 
 | 编号 | 债务描述 | 来源（自检项 / 评审） | 影响 | 计划处理时间 | 状态 |
 |---|---|---|---|---|---|
-| DEBT-001 | `components/features/ChapterEditor.tsx`（354 行）、`ProjectForm.tsx`（232 行）超过 200 行建议值 | 自检「组件体积 ≤200 行」 | 单文件认知负担偏高，改动易冲突 | 下一轮拆成 `CoachPanel` / `GatePanel` / `ManuscriptField` | 待处理 |
+| DEBT-001 | `components/features/ChapterEditor.tsx`（367 行）、`ProjectForm.tsx`（232 行）超过 200 行建议值 | 自检「组件体积 ≤200 行」 | 单文件认知负担偏高，改动易冲突 | 下一轮拆成 `CoachPanel` / `GatePanel` / `ManuscriptField` | 待处理 |
 | DEBT-002 | 缺 `apple-touch-icon.png` / `icon-192.png` / `icon-512.png`，目前只有矢量 logo | 自检「全套 PNG 图标」 | iOS 添加到主屏时图标可能回退 | 2026-12-06 已跑 `scripts/branding/make_icons.py` 与 `make_sw.py` | 已清偿 |
 | DEBT-003 | 本地开发用 `embedded-postgres`（`npm run db:dev`），不是 Neon | 架构说明（非自检项） | 仅影响本机开发；生产必须用 `DATABASE_URL` 指向 Neon | 部署时切换 | 已说明，非缺陷 |
 | DEBT-004 | 构建时若 `NODE_OPTIONS` 注入了文件系统沙箱 shim，webpack 缓存写入会失败 | 本机验证时发现（`Caching failed for pack`） | 只影响特定沙箱环境，不影响普通机器 | 用 `NODE_OPTIONS= npx next build` 绕过 | 已说明，非缺陷 |

@@ -28,7 +28,7 @@ const MODES = [
   {
     idx: '04',
     name: '审校',
-    check: '八条逐条判定，通过必须指到具体句子；依据不足就判未过。',
+    check: '按你启用的规则逐条判定，通过必须指到具体句子；依据不足就判未过。',
     href: '/standards',
     status: 'IN AUDIT',
     wait: true,
@@ -45,7 +45,7 @@ const STEPS = [
 
 const NOT_DOING = [
   { title: '不生成正文', text: '没有「一键成章」。任何能被直接粘进书稿的话，都不会由这个工具给出。' },
-  { title: '不打分', text: '不报一个总分。只报八条里哪几条没过、差在哪一句。' },
+  { title: '不打分', text: '不报一个总分。只报启用的规则里哪几条没过、差在哪一句。' },
   { title: '不替你判断', text: '它问「你凭什么知道」，答案只能是你自己的经历、数据或判断。' },
 ];
 
@@ -162,14 +162,14 @@ export default function HomePage() {
       <section className="inst-section" aria-labelledby="rules-title">
         <div className="inst-section-head">
           <span className="inst-k">SECTION 03 / HARD RULES</span>
-          <h2 id="rules-title">八条，逐条能判 false。</h2>
-          <p>写之前是提示词里的硬要求，写完之后逐条判定。点进标准页看每一条怎么验。</p>
+          <h2 id="rules-title">每条都能判 false。</h2>
+          <p>首次进入给你八条预置规则；每本书可以关掉不需要的，也可以加自己的。点进标准页看预置规则怎么验。</p>
         </div>
         <div className="inst-gate-panel">
           <div className="inst-gate-count">
             <strong>{String(EDITORIAL_RULES.length).padStart(2, '0')}</strong>
-            <span className="inst-k">EDITORIAL RULES</span>
-            <p>编号固定，写前提示，写后判定。通过要给证据。</p>
+            <span className="inst-k">PRESET RULES</span>
+            <p>预置起点，可增删启停。通过要给证据。</p>
           </div>
           <div className="inst-gates">
             {EDITORIAL_RULES.map((rule, i) => (
@@ -182,7 +182,7 @@ export default function HomePage() {
           </div>
         </div>
         <p className="inst-caption">
-          <Link href="/standards">八条标准的判据与教练提问 →</Link>
+          <Link href="/standards">预置规则的判据与教练提问 →</Link>
         </p>
       </section>
 

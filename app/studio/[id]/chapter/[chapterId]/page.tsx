@@ -4,6 +4,7 @@ import { requireOwnerId } from '@/lib/auth/session';
 import { getBookForExport } from '@/lib/repo/writing';
 import { ChapterEditor } from '@/components/features/ChapterEditor';
 import { checkChapter } from '@/lib/standard/gates';
+import { listEnabledRules } from '@/lib/repo/rules';
 
 type Props = { params: Promise<{ id: string; chapterId: string }> };
 
@@ -24,6 +25,7 @@ export default async function ChapterPage({ params }: Props) {
   const chapter = book.chapters.find((c) => c.id === chapterId);
   if (!chapter) notFound();
 
+  const rules = await listEnabledRules(ownerId, id);
   const siblings = book.chapters.map((item) => ({
     id: item.id,
     idx: item.idx,
@@ -33,7 +35,7 @@ export default async function ChapterPage({ params }: Props) {
       body: item.body,
       isFirstChapter: item.idx === 1,
       frameworkName: book.project.frameworkName,
-    }).ready,
+    }, rules).ready,
   }));
 
   return (
@@ -60,6 +62,7 @@ export default async function ChapterPage({ params }: Props) {
       }}
       siblings={siblings}
       isFirstChapter={chapter.idx === 1}
+      rules={rules}
     />
   );
 }

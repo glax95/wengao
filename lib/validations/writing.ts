@@ -36,3 +36,20 @@ export const addChapterSchema = z.object({
   projectId: z.string().uuid(),
   title: z.string().trim().max(60).default(''),
 });
+
+/** 自定义规则：作者写清要求与验法；工具不替作者生成判据。 */
+export const customRuleSchema = z.object({
+  name: z.string().trim().min(2, '给规则起个名字').max(40),
+  rule: z.string().trim().min(10, '把要求写具体一点').max(600),
+  check: z.string().trim().min(5, '写清怎么验').max(300),
+  plain: z.string().trim().max(200).default(''),
+  origin: z.string().trim().max(200).default('作者自定义'),
+  stage: z.enum(['setup', 'interview', 'outline', 'draft', 'audit']).default('draft'),
+  ask1: z.string().trim().max(200).default(''),
+  ask2: z.string().trim().max(200).default(''),
+});
+
+export const ruleJudgmentSchema = z.object({
+  evidence: z.string().trim().max(1200),
+  pass: z.boolean(),
+});

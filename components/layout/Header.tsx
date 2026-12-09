@@ -20,7 +20,7 @@ export function Header() {
         <span className="brand-sub">WENGAO / COACH</span>
         <nav className="nav" aria-label="主导航">
           <Link href="/standards" className="nav-hide" data-active={active('/standards')}>
-            01 八条标准
+            01 预置规则
           </Link>
           <Link href="/about" className="nav-hide" data-active={active('/about')}>
             02 不代写

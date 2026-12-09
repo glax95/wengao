@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { requireOwnerId } from '@/lib/auth/session';
 import { getBookForExport } from '@/lib/repo/writing';
+import { listEnabledRules, listRuleJudgments } from '@/lib/repo/rules';
 import { auditBook, auditSummary } from '@/lib/standard/audit';
 import { ruleName } from '@/lib/standard/rules';
 import { checkChapter } from '@/lib/standard/gates';
@@ -16,21 +17,26 @@ export default async function ExportPage({ params }: { params: Promise<{ id: str
   if (!book) return null;
 
   const { project, chapters } = book;
-  const auditItems = auditBook(project, chapters);
+  const rules = await listEnabledRules(ownerId, id);
+  const judgments = await listRuleJudgments(ownerId, id);
+  const auditItems = auditBook(project, chapters, rules, judgments);
   const passed = auditItems.filter((item) => item.pass).length;
   // 与工作台口径一致：要点也算进总字数，否则两页数字会打架
   const hanCount = chapters.reduce((n, chapter) => {
-    const report = checkChapter({ claim: chapter.claim, body: chapter.body });
+    const report = checkChapter({ claim: chapter.claim, body: chapter.body }, rules);
     return n + report.hanCount + report.claimHan;
   }, 0);
   const ready = chapters.filter(
     (chapter) =>
-      checkChapter({
-        claim: chapter.claim,
-        body: chapter.body,
-        isFirstChapter: chapter.idx === 1,
-        frameworkName: project.frameworkName,
-      }).ready,
+      checkChapter(
+        {
+          claim: chapter.claim,
+          body: chapter.body,
+          isFirstChapter: chapter.idx === 1,
+          frameworkName: project.frameworkName,
+        },
+        rules,
+      ).ready,
   ).length;
   const failing = auditItems.filter((item) => !item.pass);
 
@@ -62,20 +68,20 @@ export default async function ExportPage({ params }: { params: Promise<{ id: str
             </p>
           </div>
           <div>
-            <p className="tiny muted">八条通过</p>
+            <p className="tiny muted">启用规则通过</p>
             <p className="mono" style={{ fontSize: 26, marginTop: 4 }}>
               {passed} / {auditItems.length}
             </p>
           </div>
         </div>
         <p className="small" style={{ marginTop: 14, color: 'var(--inst-dim)' }}>
-          {auditSummary(auditItems)}
+          {auditSummary(auditItems, rules)}
         </p>
         {failing.length > 0 ? (
           <ul style={{ margin: '10px 0 0', paddingLeft: 18, fontSize: 12.5, color: 'var(--inst-dim)' }}>
             {failing.map((item) => (
               <li key={item.id} style={{ marginBottom: 4 }}>
-                {ruleName(item.id)}：{item.evidence}
+                {ruleName(item.id, rules)}：{item.evidence}
               </li>
             ))}
           </ul>
@@ -96,7 +102,7 @@ export default async function ExportPage({ params }: { params: Promise<{ id: str
         <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12.5, color: 'var(--inst-dim)', lineHeight: 1.9 }}>
           <li>书名、命题、读者、承诺、框架与边界（你自己填的那些）。</li>
           <li>每章：标题、本章要点、删除缺口、门禁实测、正文原文。</li>
-          <li>末尾附八条审校结论与导出时间。</li>
+          <li>末尾附启用规则的审校结论、规则清单与导出时间。</li>
           <li>没有一句是教练写的——导出只是把你的字排好版。</li>
         </ul>
       </div>

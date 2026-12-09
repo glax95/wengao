@@ -28,7 +28,7 @@ try {
   if (reset) {
     console.log('[migrate] 删除旧表 …');
     await client.query(
-      'DROP TABLE IF EXISTS audits, interviews, chapters, projects, users CASCADE',
+      'DROP TABLE IF EXISTS rule_judgments, project_rules, rules, audits, interviews, chapters, projects, users CASCADE',
     );
   }
   await client.query(sqlText);

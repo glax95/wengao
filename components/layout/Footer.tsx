@@ -7,7 +7,7 @@ export function Footer() {
       <div className="shell footer-inner">
         <span>WENGAO / NO GHOSTWRITING · 只提问、质疑、量门禁、做审校</span>
         <span style={{ display: 'flex', gap: 18 }}>
-          <Link href="/standards">八条标准</Link>
+          <Link href="/standards">预置规则</Link>
           <Link href="/about">为什么不代写</Link>
           <span className="mono">V0.1</span>
         </span>

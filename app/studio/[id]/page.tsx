@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { requireOwnerId } from '@/lib/auth/session';
 import { getBookForExport } from '@/lib/repo/writing';
+import { listEnabledRules, listRuleJudgments } from '@/lib/repo/rules';
 import { checkChapter, gateSummary } from '@/lib/standard/gates';
 import { auditBook } from '@/lib/standard/audit';
 import { projectGaps } from '@/lib/coach/engine';
@@ -18,18 +19,23 @@ export default async function ProjectOverviewPage({ params }: { params: Promise<
 
   const { project, chapters } = book;
   const gaps = projectGaps(project);
+  const rules = await listEnabledRules(ownerId, id);
+  const judgments = await listRuleJudgments(ownerId, id);
 
   const rows = chapters.map((chapter) => ({
     chapter,
-    report: checkChapter({
-      claim: chapter.claim,
-      body: chapter.body,
-      isFirstChapter: chapter.idx === 1,
-      frameworkName: project.frameworkName,
-    }),
+    report: checkChapter(
+      {
+        claim: chapter.claim,
+        body: chapter.body,
+        isFirstChapter: chapter.idx === 1,
+        frameworkName: project.frameworkName,
+      },
+      rules,
+    ),
   }));
 
-  const auditItems = auditBook(project, chapters);
+  const auditItems = auditBook(project, chapters, rules, judgments);
   const auditPass = auditItems.filter((i) => i.pass).length;
   const gatePass = rows.filter((row) => row.report.ready).length;
 
@@ -44,7 +50,15 @@ export default async function ProjectOverviewPage({ params }: { params: Promise<
           text: '先立 6–12 章。每章一句 30–60 字的结论，再写「删掉这章会缺什么」。',
           tone: 'var(--inst-amber)',
         }
-      : failing
+      : rules.length === 0 || rows.every((row) => row.report.total === 0)
+        ? {
+            href: `/studio/${project.id}/rules`,
+            cta: '去选规则 →',
+            title: '这本书还没有启用可检测的规则',
+            text: '先去规则页选几条，门禁与审校才有判定范围。',
+            tone: 'var(--inst-amber)',
+          }
+        : failing
         ? {
             href: `/studio/${project.id}/chapter/${failing.chapter.id}`,
             cta: '去改这一章 →',
@@ -56,7 +70,7 @@ export default async function ProjectOverviewPage({ params }: { params: Promise<
             href: `/studio/${project.id}/audit`,
             cta: '去做审校 →',
             title: '机械门禁全过',
-            text: '接下来是独立审校：八条逐条判定，通过要给证据。',
+            text: `接下来是独立审校：${rules.length} 条启用规则逐条判定，通过要给证据。`,
             tone: 'var(--inst-green)',
           };
 
@@ -153,9 +167,9 @@ export default async function ProjectOverviewPage({ params }: { params: Promise<
         </section>
 
         <section className="card card-tight">
-          <p className="eyebrow">RULES / 八条现状</p>
+          <p className="eyebrow">RULES / 启用规则现状</p>
           <p className="hint" style={{ marginTop: 6 }}>
-            未落库的即时判定，{auditPass} / 8 通过。
+            未落库的即时判定，{auditPass} / {auditItems.length} 通过。
           </p>
           <div style={{ display: 'grid', gap: 6, marginTop: 10 }}>
             {auditItems.map((item) => (
@@ -168,7 +182,7 @@ export default async function ProjectOverviewPage({ params }: { params: Promise<
                   {item.pass ? '✓' : '×'}
                 </span>
                 <span style={{ color: item.pass ? 'var(--inst-dim)' : 'var(--inst-ink)' }}>
-                  {ruleName(item.id)}
+                  {ruleName(item.id, rules)}
                 </span>
               </div>
             ))}

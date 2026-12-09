@@ -12,14 +12,28 @@ import {
   deleteChapter,
   deleteProject,
   getBookForExport,
+  getChapter,
   updateChapter,
   updateProject,
 } from '@/lib/repo/writing';
 import {
+  createCustomRule,
+  deleteCustomRule,
+  deleteProjectRuleData,
+  initializeProjectRules,
+  listEnabledRules,
+  listRuleJudgments,
+  saveRuleJudgment,
+  setRuleEnabled,
+  updateCustomRule,
+} from '@/lib/repo/rules';
+import {
   addChapterSchema,
   chapterPatchSchema,
+  customRuleSchema,
   interviewInputSchema,
   projectDraftSchema,
+  ruleJudgmentSchema,
 } from '@/lib/validations/writing';
 import { auditBook, auditSummary } from '@/lib/standard/audit';
 import { checkChapter } from '@/lib/standard/gates';
@@ -47,6 +61,7 @@ export async function createProjectAction(formData: FormData): Promise<void> {
   }
 
   const project = await createProject(ownerId, parsed.data);
+  await initializeProjectRules(ownerId, project.id);
   revalidatePath('/studio');
   redirect(`/studio/${project.id}/setup`);
 }
@@ -107,10 +122,15 @@ export async function saveChapterAction(
   await updateChapter(ownerId, chapterId, parsed.data);
 
   if (typeof parsed.data.body === 'string' || typeof parsed.data.claim === 'string') {
-    const report = checkChapter({
-      claim: parsed.data.claim ?? '',
-      body: parsed.data.body ?? '',
-    });
+    const found = await getChapter(ownerId, chapterId);
+    const rules = found ? await listEnabledRules(ownerId, found.project.id) : [];
+    const report = checkChapter(
+      {
+        claim: parsed.data.claim ?? '',
+        body: parsed.data.body ?? '',
+      },
+      rules,
+    );
     return {
       ok: true,
       message: report.failCount === 0 ? '已保存，门禁全过' : `已保存，${report.failCount} 项待修`,
@@ -154,8 +174,10 @@ export async function runAuditAction(projectId: string): Promise<ActionResult> {
   const book = await getBookForExport(ownerId, projectId);
   if (!book) return { ok: false, message: '找不到这本稿子' };
 
-  const items = auditBook(book.project, book.chapters);
-  const summary = auditSummary(items);
+  const rules = await listEnabledRules(ownerId, projectId);
+  const judgments = await listRuleJudgments(ownerId, projectId);
+  const items = auditBook(book.project, book.chapters, rules, judgments);
+  const summary = auditSummary(items, rules);
   await addAudit({ projectId, items, summary });
   revalidatePath(`/studio/${projectId}/audit`);
   revalidatePath(`/studio/${projectId}`);
@@ -168,8 +190,84 @@ export async function runAuditFormAction(projectId: string): Promise<void> {
   revalidatePath(`/studio/${projectId}/audit`);
 }
 
+/** 规则页：一次保存这本书的全部开关。未勾选的条目会显式关闭。 */
+export async function saveProjectRulesAction(projectId: string, formData: FormData): Promise<void> {
+  const ownerId = await requireOwnerId();
+  const ids = formData.getAll('ruleIds').map(String);
+  const checked = new Set(formData.getAll('enabled').map(String));
+  for (const ruleUuid of ids) {
+    await setRuleEnabled(ownerId, projectId, ruleUuid, checked.has(ruleUuid));
+  }
+  revalidatePath(`/studio/${projectId}/rules`);
+  revalidatePath(`/studio/${projectId}/audit`);
+  revalidatePath(`/studio/${projectId}/export`);
+  revalidatePath(`/studio/${projectId}`);
+}
+
+function parseCustomRule(formData: FormData) {
+  return customRuleSchema.safeParse({
+    name: String(formData.get('name') ?? ''),
+    rule: String(formData.get('rule') ?? ''),
+    check: String(formData.get('check') ?? ''),
+    plain: String(formData.get('plain') ?? ''),
+    origin: String(formData.get('origin') ?? ''),
+    stage: String(formData.get('stage') ?? 'draft'),
+    ask1: String(formData.get('ask1') ?? ''),
+    ask2: String(formData.get('ask2') ?? ''),
+  });
+}
+
+export async function createRuleAction(projectId: string, formData: FormData): Promise<void> {
+  const ownerId = await requireOwnerId();
+  const parsed = parseCustomRule(formData);
+  if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? '规则内容不合法');
+  const { ask1, ask2, ...rest } = parsed.data;
+  await createCustomRule(ownerId, projectId, {
+    ...rest,
+    ask: [ask1, ask2].filter((q) => q.length > 0),
+  });
+  revalidatePath(`/studio/${projectId}/rules`);
+  revalidatePath(`/studio/${projectId}/audit`);
+}
+
+export async function updateRuleAction(ruleUuid: string, formData: FormData): Promise<void> {
+  const ownerId = await requireOwnerId();
+  const parsed = parseCustomRule(formData);
+  if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? '规则内容不合法');
+  const { ask1, ask2, ...rest } = parsed.data;
+  await updateCustomRule(ownerId, ruleUuid, {
+    ...rest,
+    ask: [ask1, ask2].filter((q) => q.length > 0),
+  });
+  revalidatePath(formData.get('projectId') ? `/studio/${String(formData.get('projectId'))}/rules` : '/studio');
+}
+
+export async function deleteRuleAction(ruleUuid: string, projectId: string): Promise<void> {
+  const ownerId = await requireOwnerId();
+  await deleteCustomRule(ownerId, ruleUuid);
+  revalidatePath(`/studio/${projectId}/rules`);
+  revalidatePath(`/studio/${projectId}/audit`);
+}
+
+/** 自定义规则的判定由作者写；工具只存档，不代判。 */
+export async function saveRuleJudgmentAction(
+  projectId: string,
+  ruleUuid: string,
+  formData: FormData,
+): Promise<void> {
+  const ownerId = await requireOwnerId();
+  const parsed = ruleJudgmentSchema.safeParse({
+    evidence: String(formData.get('evidence') ?? ''),
+    pass: formData.get('pass') === 'on',
+  });
+  if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? '判定内容不合法');
+  await saveRuleJudgment(ownerId, projectId, ruleUuid, parsed.data.pass, parsed.data.evidence);
+  revalidatePath(`/studio/${projectId}/audit`);
+}
+
 export async function deleteProjectAction(projectId: string): Promise<void> {
   const ownerId = await requireOwnerId();
+  await deleteProjectRuleData(ownerId, projectId);
   await deleteProject(ownerId, projectId);
   revalidatePath('/studio');
   redirect('/studio');

@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { saveChapterAction } from '@/app/studio/actions';
 import { checkChapter, gateSummary } from '@/lib/standard/gates';
 import { buildBrief, type CoachProject } from '@/lib/coach/engine';
+import type { EditorialRule } from '@/lib/standard/rules';
 
 type Sibling = { id: string; idx: number; title: string; ready: boolean };
 
@@ -21,6 +22,8 @@ type Props = {
   };
   siblings: Sibling[];
   isFirstChapter: boolean;
+  /** 这本书当前启用的规则：客户端即时判定与服务端保存必须用同一份 */
+  rules: EditorialRule[];
 };
 
 /**
@@ -30,7 +33,14 @@ type Props = {
  * 所有判定都在浏览器里即时算（同一份纯函数），保存时服务端再算一遍，
  * 所以「看到的」和「存下的」不会打架。
  */
-export function ChapterEditor({ projectId, coachProject, chapter, siblings, isFirstChapter }: Props) {
+export function ChapterEditor({
+  projectId,
+  coachProject,
+  chapter,
+  siblings,
+  isFirstChapter,
+  rules,
+}: Props) {
   const [title, setTitle] = useState(chapter.title);
   const [claim, setClaim] = useState(chapter.claim);
   const [body, setBody] = useState(chapter.body);
@@ -46,8 +56,10 @@ export function ChapterEditor({ projectId, coachProject, chapter, siblings, isFi
         body,
         isFirstChapter,
         frameworkName: coachProject.frameworkName,
-      }),
-    [claim, body, isFirstChapter, coachProject.frameworkName],
+      },
+      rules,
+    ),
+    [claim, body, isFirstChapter, coachProject.frameworkName, rules],
   );
 
   const brief = useMemo(
@@ -57,8 +69,9 @@ export function ChapterEditor({ projectId, coachProject, chapter, siblings, isFi
         chapter: { idx: chapter.idx, title, claim, body, gap: chapter.gap },
         report,
         chapterCount: siblings.length,
+        rules,
       }),
-    [coachProject, chapter.idx, chapter.gap, title, claim, body, report, siblings.length],
+    [coachProject, chapter.idx, chapter.gap, title, claim, body, report, siblings.length, rules],
   );
 
   useEffect(() => {

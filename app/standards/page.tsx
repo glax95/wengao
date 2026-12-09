@@ -5,7 +5,7 @@ import { MECHANICAL_GATES } from '@/lib/standard/gates';
 import { COACH_CONSTITUTION } from '@/lib/coach/engine';
 
 export const metadata: Metadata = {
-  title: '八条出版硬标准',
+  title: '预置出版硬标准',
   description:
     '一章一个主张、给机制、证据可追溯、一个能复用的框架、写清边界、结构递进、说人话、独立审校。每一条都写清了怎么验。',
 };
@@ -38,7 +38,7 @@ export default function StandardsPage() {
         {/* 手机常驻主动作：仪器屏在窄屏要滚动才能看完，入口固定在底部 */}
         <div className="inst-sticky">
           <Link href="/studio/new" className="inst-btn">
-            按这八条写一本<span aria-hidden="true">→</span>
+            按预置规则写一本<span aria-hidden="true">→</span>
           </Link>
         </div>
 
@@ -47,11 +47,11 @@ export default function StandardsPage() {
           <span className="inst-topbar-id">WENGAO / STANDARD ENGINE</span>
           <span className="inst-topbar-status">
             <i className="inst-dot" aria-hidden="true" />
-            8 RULES LOADED · AUDIT READY · V1.0
+            8 PRESET RULES · AUDIT READY · V1.0
           </span>
         </div>
 
-        {/* 首屏：画面即界面，第一眼是八条读数 */}
+        {/* 首屏：画面即界面，第一眼是预置规则读数 */}
         <section className="inst-screen" aria-labelledby="inst-title">
           <aside className="inst-rail">
             <span className="inst-k">HARD RULES</span>
@@ -59,9 +59,9 @@ export default function StandardsPage() {
               08<small>/08</small>
             </strong>
             <p className="inst-rail-note">
-              编号固定
+              预置起点
               <br />
-              写前提示
+              可增删启停
               <br />
               写后判定
             </p>
@@ -74,7 +74,7 @@ export default function StandardsPage() {
           <div className="inst-main">
             <div className="inst-head">
               <h1 id="inst-title">
-                八条出版硬标准<em>EDITORIAL_RULES[]</em>
+                预置出版硬标准<em>DEFAULT_RULES[]</em>
               </h1>
               <span className="inst-k">CHECKABLE / NOT ASPIRATIONAL</span>
             </div>
@@ -93,7 +93,7 @@ export default function StandardsPage() {
 
             <div className="inst-foot">
               <Link href="/studio/new" className="inst-btn">
-                按这八条写一本<span aria-hidden="true">→</span>
+                按预置规则写一本<span aria-hidden="true">→</span>
               </Link>
               <p className="inst-footnote">
                 每条都写了怎么验、教练会问什么。点右侧「查判据」看原文。
@@ -106,7 +106,7 @@ export default function StandardsPage() {
           WENGAO://STANDARDS — NO TOTAL SCORE, ONLY PASS / FAIL WITH EVIDENCE
         </p>
 
-        {/* 八条详情：每条展开要求、验法、教练提问与依据，仍用读数屏语法 */}
+        {/* 预置规则详情：每条展开要求、验法、教练提问与依据，仍用读数屏语法 */}
         <section className="inst-section" aria-labelledby="inst-detail-title">
           <div className="inst-section-head">
             <span className="inst-k">SECTION 02 / RULE DETAIL</span>

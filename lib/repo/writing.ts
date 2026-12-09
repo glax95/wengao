@@ -14,6 +14,7 @@ import {
 } from '@/lib/db/schema';
 import type { StandardAuditItem } from '@/lib/standard/rules';
 import { checkChapter } from '@/lib/standard/gates';
+import { enabledRulesByProject } from '@/lib/repo/rules';
 
 /**
  * 数据访问层。所有函数第一个参数都是 ownerId，且每条查询都带归属条件。
@@ -55,6 +56,10 @@ export type ProjectWithStats = ProjectRow & {
 export async function listProjectsWithStats(ownerId: string): Promise<ProjectWithStats[]> {
   const list = await listProjects(ownerId);
   if (list.length === 0) return [];
+  const rulesByProject = await enabledRulesByProject(
+    ownerId,
+    list.map((p) => p.id),
+  );
 
   const rows = await db
     .select({
@@ -74,12 +79,15 @@ export async function listProjectsWithStats(ownerId: string): Promise<ProjectWit
     current.chapterCount += 1;
     const text = `${row.claim}${row.body}`;
     current.hanCount += (text.match(/[\u4e00-\u9fa5]/g) ?? []).length;
-    const report = checkChapter({
-      claim: row.claim,
-      body: row.body,
-      isFirstChapter: row.idx === 1,
-      frameworkName: byId.get(row.projectId)?.frameworkName ?? '',
-    });
+    const report = checkChapter(
+      {
+        claim: row.claim,
+        body: row.body,
+        isFirstChapter: row.idx === 1,
+        frameworkName: byId.get(row.projectId)?.frameworkName ?? '',
+      },
+      rulesByProject.get(row.projectId) ?? [],
+    );
     if (report.ready) current.readyCount += 1;
     stats.set(row.projectId, current);
   }
