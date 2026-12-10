@@ -1,7 +1,31 @@
 'use client';
 
 import { useState } from 'react';
+import { SOURCE_LABELS } from '@/lib/agent/types';
 import type { ViewIdea, ViewMessage } from '@/components/features/workbench-view';
+
+function sourceLabel(source: string): string {
+  return SOURCE_LABELS[source as keyof typeof SOURCE_LABELS] ?? source;
+}
+
+/** 素材出处与反证：四类来源分标签，知识库/外部资料带出处，不与原话混。 */
+function IdeaProvenance({ idea }: { idea: ViewIdea }) {
+  const sourced = idea.source === 'knowledge' || idea.source === 'external';
+  if (!sourced && !idea.counter) return null;
+  return (
+    <div style={{ marginTop: 6, display: 'grid', gap: 3 }}>
+      {idea.sourceRef && (
+        <span className="tiny muted">出处：{idea.sourceRef}</span>
+      )}
+      {idea.supports && (
+        <span className="tiny muted">支撑：{idea.supports.slice(0, 40)}</span>
+      )}
+      {idea.counter && (
+        <span className="tiny" style={{ color: 'var(--inst-coral)' }}>反证：{idea.counter}</span>
+      )}
+    </div>
+  );
+}
 
 /**
  * 动态工作区（P1）：右侧不是固定表单，而是按对话进展切换的三个读数——
@@ -21,16 +45,6 @@ const TAG_LABELS: Record<string, string> = {
   reader: '读者',
   structure: '结构',
 };
-
-function sourceLabel(source: string): string {
-  const map: Record<string, string> = {
-    user: '作者原话',
-    knowledge: '知识库',
-    external: '外部资料',
-    ai: 'AI 生成',
-  };
-  return map[source] ?? source;
-}
 
 export function WorkPanel({
   ideas,
@@ -90,11 +104,7 @@ export function WorkPanel({
                 <p className="small" style={{ marginTop: 8, whiteSpace: 'pre-wrap', lineHeight: 1.7 }}>
                   {idea.content}
                 </p>
-                {idea.counter && (
-                  <p className="tiny" style={{ marginTop: 6, color: 'var(--inst-coral)' }}>
-                    反证：{idea.counter}
-                  </p>
-                )}
+                <IdeaProvenance idea={idea} />
               </article>
             ))
           )}

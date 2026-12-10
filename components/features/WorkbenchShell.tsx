@@ -55,7 +55,10 @@ export function WorkbenchShell({ projectId, initialMessages, initialIdeas, chapt
             </Link>
           ))}
         </nav>
-        <Link className="btn btn-quiet" href={`/studio/${projectId}/rules`} style={{ marginTop: 12, paddingLeft: 10 }}>
+        <Link className="btn btn-quiet" href={`/studio/${projectId}/knowledge`} style={{ marginTop: 12, paddingLeft: 10 }}>
+          知识库
+        </Link>
+        <Link className="btn btn-quiet" href={`/studio/${projectId}/rules`} style={{ marginTop: 6, paddingLeft: 10 }}>
           规则库
         </Link>
         <Link className="btn btn-quiet" href={`/studio/${projectId}/export`} style={{ marginTop: 6, paddingLeft: 10 }}>

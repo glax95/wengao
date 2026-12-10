@@ -21,7 +21,9 @@
     "check:workbench": "node scripts/check-workbench.mjs",
     "check:llm": "node scripts/check-llm.mjs",
     "check:pipeline": "node scripts/check-pipeline.mjs",
-    "check:pipeline:live": "node scripts/check-pipeline-live.mjs"
+    "check:pipeline:live": "node scripts/check-pipeline-live.mjs",
+    "check:research": "node scripts/check-research.mjs",
+    "check:research:live": "node scripts/check-research-live.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",

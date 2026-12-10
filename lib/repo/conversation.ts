@@ -175,9 +175,9 @@ export async function addIdeaCard(input: {
   tag: string;
   content: string;
   source: string;
-  sourceRef?: string;
-  supports?: string;
-  counter?: string;
+  sourceRef?: string | undefined;
+  supports?: string | undefined;
+  counter?: string | undefined;
 }): Promise<IdeaCardRow> {
   await requireProject(input.ownerId, input.projectId);
   if (!input.content.trim()) throw new Error('素材内容不能为空');
@@ -236,12 +236,12 @@ export async function listKnowledgeSources(
  */
 export async function addKnowledgeSource(input: {
   ownerId: string;
-  projectId?: string;
+  projectId?: string | undefined;
   name: string;
   kind: string;
   /** 明文凭证，只在服务端短暂存在，立即加密入库 */
-  credential?: string;
-  content?: string;
+  credential?: string | undefined;
+  content?: string | undefined;
 }): Promise<SafeKnowledgeSource> {
   if (input.projectId) await requireProject(input.ownerId, input.projectId);
   const rows = await db

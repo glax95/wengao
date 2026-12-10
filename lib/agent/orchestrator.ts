@@ -176,6 +176,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       content: card.content,
       source: card.source,
       sourceRef: card.sourceRef,
+      supports: card.supports,
+      counter: card.counter,
     });
     trace.push(saved.id);
     addedIdeas.push(saved);
@@ -249,6 +251,6 @@ async function dispatch(intent: TurnIntent, ctx: HandlerContext): Promise<Handle
     case 'outline': return handleOutline(ctx);
     case 'draft': return handleDraft(ctx);
     case 'review': return handleReview(ctx);
-    case 'research': return handleResearch();
+    case 'research': return handleResearch(ctx);
   }
 }

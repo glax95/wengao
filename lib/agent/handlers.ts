@@ -11,6 +11,7 @@
 
 import { getBookForExport } from '@/lib/repo/writing';
 import { listIdeaCards } from '@/lib/repo/conversation';
+import { searchKnowledge } from '@/lib/agent/research';
 import { listEnabledRules } from '@/lib/repo/rules';
 import { checkChapter } from '@/lib/standard/gates';
 import { buildBrief, pickInterviewQuestions, followUpFor } from '@/lib/coach/engine';
@@ -19,7 +20,7 @@ import { systemPromptFor } from '@/lib/agent/roles';
 import { detectIntent, inferTag, type TurnIntent } from '@/lib/agent/intents';
 import { chat, isConfigured, LLMError, type LLMConfig } from '@/lib/llm/client';
 import { consumeQuota, quotaStatus } from '@/lib/llm/quota';
-import type { DriveLevel, SourceKind } from '@/lib/agent/types';
+import { SOURCE_LABELS, type DriveLevel, type SourceKind } from '@/lib/agent/types';
 import type { IdeaCardRow } from '@/lib/db/schema';
 
 export type HandlerResult = {
@@ -27,7 +28,14 @@ export type HandlerResult = {
   source: SourceKind;
   trace: string[];
   /** 本轮新存的素材卡，落库后 id 才回填，交给编排层写 trace */
-  newCards?: Array<{ tag: string; content: string; source: SourceKind; sourceRef: string }>;
+  newCards?: Array<{
+    tag: string;
+    content: string;
+    source: SourceKind;
+    sourceRef: string;
+    supports?: string | undefined;
+    counter?: string | undefined;
+  }>;
   /** 是否走了降级（模型未接入 / 配额不足 / 调用失败） */
   degraded?: boolean;
   /** 降级原因，给人看，不写"AI 说" */
@@ -188,16 +196,55 @@ export async function handleReview(ctx: HandlerContext): Promise<HandlerResult> 
   return { content, source: 'ai', trace };
 }
 
-/* --------------------------- 研究员（P2 前降级） --------------------------- */
+/* --------------------------- 研究员（P2） --------------------------- */
 
-/** P2 才接知识库检索；本期明说边界，不伪造引用。 */
-export async function handleResearch(): Promise<HandlerResult> {
+/**
+ * 检索个人知识库与已存资料：确定性命中，逐条带来源/出处/支撑论点/反证。
+ * 无知识源或无命中都如实说，不伪造引用；命中项落成 source=knowledge/external
+ * 的素材卡，四类来源标签不混（author 原话永远是 user，检索资料不是）。
+ */
+export async function handleResearch(ctx: HandlerContext): Promise<HandlerResult> {
+  const [result, existing] = await Promise.all([
+    searchKnowledge(ctx.ownerId, ctx.projectId, ctx.text),
+    listIdeaCards(ctx.ownerId, ctx.projectId),
+  ]);
+  // 已经存成素材卡的段落不再重复落库（展示仍保留，让作者看到命中）
+  const known = new Set(existing.map((c) => c.content.trim()));
+
+  if (result.sourceCount === 0) {
+    return {
+      content: '还没有接入知识源。先在左侧「知识库」粘贴一段资料或上传文件，我就能带着出处找给你——不会凭空编引用。',
+      source: 'ai',
+      trace: [],
+    };
+  }
+  if (result.empty) {
+    return {
+      content: `查了 ${result.sourceCount} 个知识源，没有命中「${ctx.text.slice(0, 40)}」相关内容。我不会编造引用；换个说法，或先补一段资料进来。`,
+      source: 'ai',
+      trace: [],
+    };
+  }
+
+  const lines = result.hits.map((hit, idx) => {
+    const counter = hit.counter ? `；反证：${hit.counter}` : '；未找到明确反证，请自行核验';
+    return `${idx + 1}. [${SOURCE_LABELS[hit.source]}] ${hit.content}${counter}（出处：${hit.sourceName}）`;
+  });
+
   return {
-    content: '知识库检索在下一阶段接入。现在先把你想找的东西说出来，我按观点记下来，不编造引用。',
+    content: `找到 ${result.hits.length} 条相关素材，每条都带出处：\n${lines.join('\n')}\n以上来自你的知识源，不是我编的；要把它写进稿子，先确认来源可靠。`,
     source: 'ai',
-    trace: [],
-    degraded: true,
-    degradeReason: '知识库检索尚未接入',
+    trace: result.hits.map((h) => h.sourceRef),
+    newCards: result.hits
+      .filter((h) => !known.has(h.content.trim()))
+      .map((h) => ({
+        tag: h.tag,
+        content: h.content,
+        source: h.source,
+        sourceRef: h.sourceRef,
+        supports: h.supports,
+        counter: h.counter,
+      })),
   };
 }
 
