@@ -5,7 +5,7 @@
 > 七章：模块所有权 / 任务看板 / 变更记录 / 接口契约 / 请求与阻塞 / 交接 / 技术债。
 
 - 项目名称：问稿（wengao）
-- 最后更新：`2026-12-10 07:10` by `content-director-agent`
+- 最后更新：`2026-12-10 12:35` by `content-director-agent`
 - 自检命令：macOS/Linux `python3 scripts/check_standards.py . --multi-agent`；Windows `python scripts\check_standards.py . --multi-agent`（或 `py -3`）
 - 当前自检：43 通过 / 0 失败 / 1 警告（WARN 见第 7 章 DEBT-001）
 
@@ -40,6 +40,8 @@
 | TASK-009 | 审校仪器 UI 设计规范文档与全站视觉统一 | frontend-agent | 已完成 | TASK-008 | 2026-12-08 07:41 |
 | TASK-010 | 固定八条改为数据库驱动的作者规则库（启停/自定义/人工判定） | content-director-agent | 已完成 | TASK-003 TASK-009 | 2026-12-09 16:20 |
 | TASK-011 | 从《写作是门手艺》提炼 57 条书中规则包并接入规则库 | content-director-agent | 已完成 | TASK-010 | 2026-12-10 07:10 |
+| TASK-012 | 归档两份产品方向文档，oil-explore 摸底 + oil-plan 出 L3 改造规格 | content-director-agent | 已完成 | TASK-011 | 2026-12-10 12:20 |
+| TASK-013 | 按 L3 规格 P0–P4 分阶段重构为 AI 原生思想写作工作台 | 待派发 | 待办 | TASK-012 | 2026-12-10 12:35 |
 
 ## 3. 变更记录（Append-only）
 
@@ -66,6 +68,8 @@
 | 2026-12-08 07:41 | frontend-agent | `DESIGN.md`、`app/**`、`components/**`、`lib/coach/engine.ts`、`LEDGER.md` | 新增「审校仪器」UI 设计规范，并把首页、关于、标准页、工作台及其子流程统一到仪器令牌与零圆角版式；清除分数示例与旧色值别名，补齐状态符号、危险按钮语义和响应式栅格；经独立复核关闭全部必须修项 | TASK-009 |
 | 2026-12-09 16:20 | content-director-agent | `lib/standard/**`、`lib/coach/engine.ts`、`lib/repo/rules.ts`、`lib/repo/writing.ts`、`app/studio/**`、`app/api/export/[id]/route.ts`、`components/features/ChapterEditor.tsx`、`db/schema.sql`、`scripts/migrate.mjs`、`scripts/check-dynamic-rules.mjs`、`scripts/ts-test-loader.mjs`、`DESIGN.md`、`README.md`、`package.json`、`LEDGER.md` | 固定八条改为数据库驱动的作者规则库：预置规则仅首次种子化，按项目独立启停，作者可新增/修改/删除自定义规则并写人工证据；关闭规则不进门禁/朱批/追问/导出，零启用规则不再误报全过；判定读取、删书清关联全部加 ownerId 校验；`check:rules` 改为直连仓储与引擎的真实回归（8 组场景）；独立深审 4 项 Must Fix 与 4 项 Should Fix 全部处理 | TASK-010 |
 | 2026-12-10 07:10 | content-director-agent | `lib/standard/book-rules.ts`（新增）、`lib/repo/rules.ts`、`lib/standard/rules.ts`、`lib/standard/audit.ts`、`app/studio/[id]/rules/page.tsx`、`scripts/check-dynamic-rules.mjs`、`README.md`、`LEDGER.md` | 阅读刘军强《写作是门手艺（修订版）》全书（十篇三十章 + 附录 36 条伴手礼），提炼 57 条规则成 `BOOK_RULES` 数据包；经 `ensureRuleLibrary` 补种进作者规则库，标记 builtIn 不可改名删除；新项目只默认启用 8 条核心规则，书中规则默认关闭、按书挑选；书中规则无机械检测器，不进门禁/朱批/追问，启用后由作者在审校页写证据判定；规则页按核心/书中/自定义分组，书中组折叠并标来源；`check:rules` 增补书中规则种子、默认关闭、显式启用、人工判定、不可改名删除场景；typecheck/构建/check(43-0-1)/guest/token/rules 全通过，生产会话抽验规则页 6 项全过 | TASK-011 |
+| 2026-12-10 12:20 | content-director-agent | `docs/01-AI写作工具的产品定位与流程设计.md`（新增）、`docs/02-AI辅助写作产品设计文档.md`（新增）、`docs/README.md`（新增）、`docs/00-改造计划-L3.md`（新增）、`LEDGER.md` | 用户拍板把问稿按两份外部产品设计文档重构为 AI 原生思想写作工作台，放弃原「不代写」定位；两份原文逐字归档为长期项目文档（链接 12-17 过期）；按 oil 规范先 oil-explore 三路只读摸底（8 表/16 Action/三栏 Grid 可复用约 60%，拆除 CoachBrief 无正文字段等约束），再 oil-plan 出 L3 规格：P0 地基→P1 写作闭环→P2 知识接入→P3 风格增长→P4 合规打磨；独立挑刺结论 NEEDS_CHANGES，5 类事实/边界/矛盾问题全部修订；11 个待拍板项进 BLK-002，未拍板不派发实现 | TASK-012 |
+| 2026-12-10 12:35 | content-director-agent | `docs/00-改造计划-L3.md`、`LEDGER.md` | 用户拍板 11 项产品决策：Q1 统一文档二 L0–L4 五级、Q2 免密钥默认+自备 Key、Q5 只保留新工作台（未采纳共存过渡推荐）、Q9 核心规则作者签字/书中与自定义规则允许 AI 按证据自判（未采纳全归作者推荐），Q3/Q4/Q6/Q7/Q8/Q10/Q11 按推荐；据 Q5 连带作废原 Q6「保留旧流程不回填」推荐，改为读取时映射+切换抽验+旧路由回退；据 Q9 拆分签字路径并写入导出标注；规格 2.2/2.3/3.4/4/8/9 节同步修订，状态改为开工就绪；BLK-002 关闭、TASK-013 解除阻塞 | TASK-013 |
 
 ## 4. 接口契约
 
@@ -103,6 +107,8 @@
 | 编号 | 问题 | 提出方 | 需要谁决策 | 状态 | 结论 |
 |---|---|---|---|---|---|
 | BLK-001 | 是否把「AI 腔命中位置」做成正文高亮（需要行内标记渲染），还是保持现在的命中清单 | frontend-agent | 运营方 | 待决策 | — |
+| BLK-002 | 产品方向重构为 AI 原生思想写作工作台，L3 规格 `docs/00-改造计划-L3.md` 列出 11 个待拍板选择题（Q1–Q11），未拍板前不派发实现 | content-director-agent | 运营方 | 已关闭 | 2026-12-10 12:35 用户拍板：Q1 L0-L4 五级、Q2 免密钥+自备Key、Q5 只保留新工作台、Q9 核心作者签字/非核心 AI 可自判，其余按推荐。详见规格第 8 节 |
+| BLK-003 | 方向重构后原「不代写」硬约束（README/DESIGN/CoachBrief/门禁）需同步改写；当前代码仍是旧定位，文档与代码短期不一致属预期 | content-director-agent | 运营方 | 进行中 | 已随 TASK-013 P0 处理：拆除 CoachBrief 无正文字段、AI 腔正则、框架句逐字校验、COACH_CONSTITUTION；README/DESIGN 在 P4 前同步改写 |
 
 ## 6. Agent 交接记录
 
