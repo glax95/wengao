@@ -11,8 +11,16 @@
  */
 
 import { DEFAULT_RULES } from '@/lib/standard/default-rules';
-import { isCustomRule, ruleName, type EditorialRule, type RuleJudgment, type StandardAuditItem } from '@/lib/standard/rules';
+import {
+  DEFAULT_RULE_IDS,
+  isCustomRule,
+  ruleName,
+  type EditorialRule,
+  type RuleJudgment,
+  type StandardAuditItem,
+} from '@/lib/standard/rules';
 import { checkChapter, countHan } from '@/lib/standard/gates';
+import type { AuditOptions, RuleSignature } from '@/lib/agent/types';
 
 export type AuditChapter = {
   idx: number;
@@ -40,14 +48,87 @@ function chapterLabel(c: AuditChapter | undefined): string {
 }
 
 /**
+ * 把签字记录叠加到判定结果上（决策 Q9）。
+ *
+ * 签字是「确认」，不是「推翻事实」：
+ * - 核心 8 条：机械检测已 pass 是前提，再要 signedBy='author'、证据非空、未推翻，
+ *   才算通过。机械 fail 的核心规则不能靠签字翻成 pass；缺签字则压成未过。
+ * - 书中/自定义规则（无机械检测）：允许 AI 按证据自判，但证据必须落到具体文本位置
+ *   （含「第 N 章」或引号内原文等定位），标 source=ai 且未被推翻；否则不算过。
+ *
+ * 输出顺序与条数不变，只改 pass/evidence，便于页面与导出直接消费。
+ */
+
+/** 证据是否落到具体位置：章节号、具名原文或数字，避免「写得不错」这类空话。 */
+function evidenceLands(evidence: string): boolean {
+  const e = evidence.trim();
+  if (e.length === 0) return false;
+  return /第\s*\d+\s*章|「[^」]{2,}」|\d/.test(e);
+}
+
+export function applySignatures(
+  items: StandardAuditItem[],
+  rules: EditorialRule[],
+  signatures: RuleSignature[],
+): StandardAuditItem[] {
+  // 按规则分组：作者推翻优先于任何 pass 签名，避免「后到的 pass 吃掉先前的推翻」。
+  const grouped = new Map<string, RuleSignature[]>();
+  for (const s of signatures) {
+    const list = grouped.get(s.ruleId) ?? [];
+    list.push(s);
+    grouped.set(s.ruleId, list);
+  }
+  const core = new Set(DEFAULT_RULE_IDS);
+  return items.map((item) => {
+    const rule = rules.find((r) => r.id === item.id);
+    const ruleKey = rule?.uuid ?? item.id;
+    const sigs = grouped.get(ruleKey) ?? grouped.get(item.id) ?? [];
+    const overturned = sigs.some((s) => s.overturned);
+    const effective = sigs.find((s) => s.pass && s.evidence.trim());
+
+    if (core.has(item.id)) {
+      // 机械 fail 是硬事实，签字不能翻案。
+      if (!item.pass) return item;
+      if (overturned || !effective) {
+        return { ...item, pass: false, evidence: `${item.evidence}（机械初判，待你签字确认）` };
+      }
+      if (effective.signedBy !== 'author') {
+        return { ...item, pass: false, evidence: `核心规则必须由你签字，AI 自判无效：${effective.evidence}` };
+      }
+      return { ...item, pass: true, evidence: effective.evidence };
+    }
+
+    // 非核心规则：无机械检测，靠证据判定；作者推翻一律压回未过。
+    if (overturned) {
+      return { ...item, pass: false, evidence: '作者已推翻这条 AI 自判，重新判定前不算通过。' };
+    }
+    if (!effective) return item;
+    // AI 自判必须标明来源 ai，且证据落到具体文本位置。
+    if (effective.signedBy === 'ai') {
+      if (effective.source !== 'ai') {
+        return { ...item, pass: false, evidence: `AI 自判必须标 source=ai：${effective.evidence}` };
+      }
+      if (!evidenceLands(effective.evidence)) {
+        return { ...item, pass: false, evidence: `AI 自判证据未落到具体文本位置：${effective.evidence}` };
+      }
+    }
+    return { ...item, pass: true, evidence: effective.evidence };
+  });
+}
+
+/**
  * 逐条判定。规则表由调用方传入（项目启用的规则），返回项只包含启用的规则。
  * judgments 是自定义规则的人工判定；没有证据的自定义规则一律判未过。
+ *
+ * 第五参数 options 是 P0 新增：不传时完全保持旧行为；传了 signatures 才启用
+ * Q9 双签字路径，传了 driveLevel 只影响「AI 硬拦截是否降级」的提示口径。
  */
 export function auditBook(
   project: AuditProject,
   chapters: AuditChapter[],
   rules: EditorialRule[] = DEFAULT_RULES,
   judgments: RuleJudgment[] = [],
+  options?: AuditOptions,
 ): StandardAuditItem[] {
   const enabledIds = new Set(rules.map((r) => r.id));
   const raw: StandardAuditItem[] = [];
@@ -61,6 +142,7 @@ export function auditBook(
         ? '还没有任何章节，且这条规则需要你亲自写判定证据'
         : '还没有任何章节，无法判定',
     }));
+    // 空章节不允许凭签字放行：无任何文本可落位，核心证据门槛失效。
     return pending;
   }
 
@@ -215,7 +297,9 @@ export function auditBook(
     });
   }
 
-  return raw.filter((item) => enabledIds.has(item.id));
+  const active = raw.filter((item) => enabledIds.has(item.id));
+  const signatures = options?.signatures;
+  return signatures && signatures.length > 0 ? applySignatures(active, rules, signatures) : active;
 }
 
 /** 审校结论：只报通过几条、没过哪几条，不给拍脑袋的分数。 */

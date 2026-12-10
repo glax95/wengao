@@ -8,6 +8,7 @@
 
 import { DEFAULT_RULES } from '@/lib/standard/default-rules';
 import type { EditorialRule } from '@/lib/standard/rules';
+import { isAutoDrive, type DriveLevel } from '@/lib/agent/types';
 
 export type GateLevel = 'pass' | 'fail' | 'warn';
 
@@ -135,6 +136,14 @@ export type ChapterInput = {
   isFirstChapter?: boolean;
   /** 全书框架名，用于第 1 章框架句逐字校验 */
   frameworkName?: string;
+  /**
+   * 驾驶等级。不传时为旧行为（AI 腔/禁用符号逐字硬拦截、框架句逐字）。
+   * L3/L4 自动挡下：AI 腔与禁用符号降为警示、框架句改为「部件出现即可」。
+   * 这是驾驶分级的确定性底座，默认路径零变化，保证既有回归语义不变。
+   */
+  driveLevel?: DriveLevel;
+  /** 框架部件：自动挡下框架句改判「至少一个部件出现在正文」时要用到 */
+  frameworkParts?: string[];
 };
 
 /**
@@ -146,6 +155,8 @@ export function checkChapter(input: ChapterInput, rules: EditorialRule[] = DEFAU
   const claim = input.claim.trim();
   const body = input.body;
   const items: GateItem[] = [];
+  /** 自动挡（L3/L4）才放宽硬拦截；默认与 L0–L2 完全维持旧判定。 */
+  const auto = isAutoDrive(input.driveLevel);
 
   // 1. 本章要点 30–60 汉字
   const claimHan = countHan(claim);
@@ -245,7 +256,11 @@ export function checkChapter(input: ChapterInput, rules: EditorialRule[] = DEFAU
     .filter(Boolean)
     .join('、');
   if (dirty) {
-    items.push(fail('dirty', '禁用符号', dirty, 'prose', '删掉感叹号、emoji 与「待补」这类占位。'));
+    items.push(
+      auto
+        ? warn('dirty', '禁用符号', dirty, 'prose', '由作者或批判编辑裁决是否保留。')
+        : fail('dirty', '禁用符号', dirty, 'prose', '删掉感叹号、emoji 与「待补」这类占位。'),
+    );
   } else {
     items.push(pass('dirty', '禁用符号', '无', 'prose', ''));
   }
@@ -257,15 +272,21 @@ export function checkChapter(input: ChapterInput, rules: EditorialRule[] = DEFAU
   } else {
     const kinds = Array.from(new Set(aiClang.map((h) => h.kind)));
     items.push(
-      fail('ai-clang', 'AI 腔', `${aiClang.length} 处：${kinds.join('、')}`, 'prose', '换成一个具体的人、时间、数字或动作。'),
+      auto
+        ? warn('ai-clang', 'AI 腔', `${aiClang.length} 处：${kinds.join('、')}`, 'prose', '自动挡下仅提示，由作者/批判编辑裁决。')
+        : fail('ai-clang', 'AI 腔', `${aiClang.length} 处：${kinds.join('、')}`, 'prose', '换成一个具体的人、时间、数字或动作。'),
     );
   }
 
-  // 9. 第 1 章的框架句逐字
+  // 9. 第 1 章的框架句：自动挡下改为「部件出现即可」，其余逐字
   if (input.isFirstChapter) {
     const name = input.frameworkName?.trim() ?? '';
     const sentence = `这本书反复只用「${name}」框架：`;
-    if (name && body.includes(sentence)) {
+    const parts = (input.frameworkParts ?? []).map((p) => p.trim()).filter(Boolean);
+    const partHit = parts.length > 0 && parts.some((p) => body.includes(p));
+    if (auto && partHit) {
+      items.push(pass('framework-sentence', '框架句', '部件已出现', 'framework', ''));
+    } else if (name && body.includes(sentence)) {
       items.push(pass('framework-sentence', '框架句', '逐字命中', 'framework', ''));
     } else {
       items.push(
@@ -275,7 +296,9 @@ export function checkChapter(input: ChapterInput, rules: EditorialRule[] = DEFAU
           name ? '没找到逐字写法' : '还没定框架名',
           'framework',
           name
-            ? `第 1 章原样写一句：${sentence}`
+            ? auto
+              ? `自动挡下写清框架部件即可：${parts.join('、') || name}`
+              : `第 1 章原样写一句：${sentence}`
             : '先回立项页把框架名定下来（3–5 字）。',
         ),
       );

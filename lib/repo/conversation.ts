@@ -1,0 +1,356 @@
+import 'server-only';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { db } from '@/lib/db/client';
+import {
+  agentTasks,
+  ideaCards,
+  knowledgeSources,
+  messages,
+  projectRevisions,
+  type AgentTaskRow,
+  type IdeaCardRow,
+  type KnowledgeSourceRow,
+  type MessageRow,
+  type ProjectRevisionRow,
+} from '@/lib/db/schema';
+import { DRIVE_LEVELS, type DriveLevel } from '@/lib/agent/types';
+import { assertOwnsProject } from '@/lib/repo/writing';
+import { decryptSecret, encryptSecret } from '@/lib/crypto/secret';
+
+/**
+ * 新工作台仓储（P0 地基）。所有写路径第一参数都是 ownerId，且先过项目归属校验。
+ * 不复用写作仓储的函数体，只复用公开的那个归属校验函数，避免改动旧仓储语义。
+ */
+
+async function requireProject(ownerId: string, projectId: string): Promise<void> {
+  const owns = await assertOwnsProject(ownerId, projectId);
+  if (!owns) throw new Error('找不到这本稿子');
+}
+
+/* --------------------------- 消息流 --------------------------- */
+
+export async function listMessages(ownerId: string, projectId: string): Promise<MessageRow[]> {
+  await requireProject(ownerId, projectId);
+  return db
+    .select()
+    .from(messages)
+    .where(and(eq(messages.projectId, projectId), eq(messages.ownerId, ownerId)))
+    .orderBy(asc(messages.createdAt));
+}
+
+/** 追加一条消息。content 非空，来源标签与 trace 由调用方按来源纪律填好。 */
+export async function appendMessage(input: {
+  ownerId: string;
+  projectId: string;
+  role: string;
+  source: string;
+  content: string;
+  agentRole?: string;
+  taskId?: string;
+  trace?: string[];
+}): Promise<MessageRow> {
+  await requireProject(input.ownerId, input.projectId);
+  if (!input.content.trim()) throw new Error('消息内容不能为空');
+  const rows = await db
+    .insert(messages)
+    .values({
+      projectId: input.projectId,
+      ownerId: input.ownerId,
+      role: input.role,
+      source: input.source,
+      content: input.content,
+      agentRole: input.agentRole ?? null,
+      taskId: input.taskId ?? null,
+      trace: input.trace ?? [],
+    })
+    .returning();
+  const row = rows[0];
+  if (!row) throw new Error('写入消息失败');
+  return row;
+}
+
+/* --------------------------- Agent 任务 --------------------------- */
+
+export async function listAgentTasks(ownerId: string, projectId: string): Promise<AgentTaskRow[]> {
+  await requireProject(ownerId, projectId);
+  return db
+    .select()
+    .from(agentTasks)
+    .where(and(eq(agentTasks.projectId, projectId), eq(agentTasks.ownerId, ownerId)))
+    .orderBy(desc(agentTasks.createdAt));
+}
+
+/** 创建一条运行中的 Agent 任务，供长任务状态机追踪。 */
+export async function createAgentTask(input: {
+  ownerId: string;
+  projectId: string;
+  agentRole: string;
+  taskInput?: Record<string, unknown>;
+}): Promise<AgentTaskRow> {
+  await requireProject(input.ownerId, input.projectId);
+  const rows = await db
+    .insert(agentTasks)
+    .values({
+      projectId: input.projectId,
+      ownerId: input.ownerId,
+      agentRole: input.agentRole,
+      input: input.taskInput ?? {},
+      status: 'running',
+    })
+    .returning();
+  const row = rows[0];
+  if (!row) throw new Error('创建任务失败');
+  return row;
+}
+
+/**
+ * 带版本比对的任务状态更新：期望版本不匹配就抛错，由上层保留双方内容并提示冲突。
+ * 这是规格 2.3 的「project_revisions 版本比对 + 消息 id 唯一约束」在任务层的落点。
+ */
+export async function finishAgentTask(input: {
+  ownerId: string;
+  projectId: string;
+  taskId: string;
+  expectedVersion: number;
+  status: 'done' | 'cancelled' | 'failed';
+  output?: Record<string, unknown>;
+  error?: string;
+}): Promise<AgentTaskRow> {
+  await requireProject(input.ownerId, input.projectId);
+  return db.transaction(async (tx) => {
+    const rows = await tx
+      .select()
+      .from(agentTasks)
+      .where(
+        and(
+          eq(agentTasks.id, input.taskId),
+          eq(agentTasks.projectId, input.projectId),
+          eq(agentTasks.ownerId, input.ownerId),
+        ),
+      )
+      .limit(1);
+    const task = rows[0];
+    if (!task) throw new Error('找不到该任务');
+    if (task.version !== input.expectedVersion) throw new Error('任务已被其他 Agent 更新，冲突待处理');
+    // CAS：update 带版本条件，并发下只有一个事务能成功，避免两个都读 v0 后双写 v1。
+    const updated = await tx
+      .update(agentTasks)
+      .set({
+        status: input.status,
+        output: input.output ?? task.output,
+        error: input.error ?? '',
+        version: sql`${agentTasks.version} + 1`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(agentTasks.id, input.taskId),
+          eq(agentTasks.projectId, input.projectId),
+          eq(agentTasks.ownerId, input.ownerId),
+          eq(agentTasks.version, task.version),
+        ),
+      )
+      .returning();
+    const row = updated[0];
+    if (!row) throw new Error('任务已被其他 Agent 更新，冲突待处理');
+    return row;
+  });
+}
+
+/* --------------------------- 思想素材卡 --------------------------- */
+
+export async function listIdeaCards(ownerId: string, projectId: string): Promise<IdeaCardRow[]> {
+  await requireProject(ownerId, projectId);
+  return db
+    .select()
+    .from(ideaCards)
+    .where(and(eq(ideaCards.projectId, projectId), eq(ideaCards.ownerId, ownerId)))
+    .orderBy(desc(ideaCards.createdAt));
+}
+
+/** 存入一张思想素材卡；来源标签与出处由调用方按来源纪律填写。 */
+export async function addIdeaCard(input: {
+  ownerId: string;
+  projectId: string;
+  tag: string;
+  content: string;
+  source: string;
+  sourceRef?: string;
+  supports?: string;
+  counter?: string;
+}): Promise<IdeaCardRow> {
+  await requireProject(input.ownerId, input.projectId);
+  if (!input.content.trim()) throw new Error('素材内容不能为空');
+  const rows = await db
+    .insert(ideaCards)
+    .values({
+      projectId: input.projectId,
+      ownerId: input.ownerId,
+      tag: input.tag,
+      content: input.content,
+      source: input.source,
+      sourceRef: input.sourceRef ?? '',
+      supports: input.supports ?? '',
+      counter: input.counter ?? '',
+    })
+    .returning();
+  const row = rows[0];
+  if (!row) throw new Error('写入素材失败');
+  return row;
+}
+
+/* --------------------------- 知识源 --------------------------- */
+
+/** 前端可见的知识源形状：绝不含凭证密文。 */
+export type SafeKnowledgeSource = Omit<KnowledgeSourceRow, 'credential'>;
+
+export async function listKnowledgeSources(
+  ownerId: string,
+  projectId?: string,
+): Promise<SafeKnowledgeSource[]> {
+  const conditions = [eq(knowledgeSources.ownerId, ownerId)];
+  if (projectId) {
+    await requireProject(ownerId, projectId);
+    conditions.push(eq(knowledgeSources.projectId, projectId));
+  }
+  const rows = await db
+    .select({
+      id: knowledgeSources.id,
+      ownerId: knowledgeSources.ownerId,
+      projectId: knowledgeSources.projectId,
+      name: knowledgeSources.name,
+      kind: knowledgeSources.kind,
+      content: knowledgeSources.content,
+      enabled: knowledgeSources.enabled,
+      createdAt: knowledgeSources.createdAt,
+    })
+    .from(knowledgeSources)
+    .where(and(...conditions))
+    .orderBy(desc(knowledgeSources.createdAt));
+  return rows;
+}
+
+/**
+ * 存知识源：明文凭证在服务端加密后入库，返回给调用方的对象绝不含 credential。
+ * 传了 projectId 就必须校验归属；P2 前只做粘贴/文件导入，最小 API 凭证也走这条。
+ */
+export async function addKnowledgeSource(input: {
+  ownerId: string;
+  projectId?: string;
+  name: string;
+  kind: string;
+  /** 明文凭证，只在服务端短暂存在，立即加密入库 */
+  credential?: string;
+  content?: string;
+}): Promise<SafeKnowledgeSource> {
+  if (input.projectId) await requireProject(input.ownerId, input.projectId);
+  const rows = await db
+    .insert(knowledgeSources)
+    .values({
+      ownerId: input.ownerId,
+      projectId: input.projectId ?? null,
+      name: input.name,
+      kind: input.kind,
+      credential: encryptSecret(input.credential ?? ''),
+      content: input.content ?? '',
+    })
+    .returning();
+  const row = rows[0];
+  if (!row) throw new Error('写入知识源失败');
+  const { credential: _credential, ...safe } = row;
+  return safe;
+}
+
+/**
+ * 仅服务端调用：取一条知识源的明文凭证供 Agent 发请求用。
+ * 带 ownerId 归属校验，任何页面/Server Action 都不得把它返回前端。
+ */
+export async function getKnowledgeCredential(ownerId: string, sourceId: string): Promise<string> {
+  const rows = await db
+    .select({ credential: knowledgeSources.credential, enabled: knowledgeSources.enabled })
+    .from(knowledgeSources)
+    .where(and(eq(knowledgeSources.id, sourceId), eq(knowledgeSources.ownerId, ownerId)))
+    .limit(1);
+  const row = rows[0];
+  if (!row || !row.enabled) return '';
+  return decryptSecret(row.credential);
+}
+
+/** 撤销知识源即清空凭证并禁用，不物理删除历史内容。 */
+export async function revokeKnowledgeSource(ownerId: string, sourceId: string): Promise<void> {
+  const rows = await db
+    .update(knowledgeSources)
+    .set({ credential: '', enabled: false })
+    .where(and(eq(knowledgeSources.id, sourceId), eq(knowledgeSources.ownerId, ownerId)))
+    .returning();
+  if (rows.length === 0) throw new Error('找不到该知识源');
+}
+
+/* --------------------------- 项目版本与驾驶等级 --------------------------- */
+
+/**
+ * 读取（或按需初始化）项目的版本行。旧项目没有这一行时按 Q7 默认 L3 建一行，
+ * 但不改任何旧表，也不回填历史数据。
+ */
+export async function ensureProjectRevision(
+  ownerId: string,
+  projectId: string,
+): Promise<ProjectRevisionRow> {
+  await requireProject(ownerId, projectId);
+  const existing = await db
+    .select()
+    .from(projectRevisions)
+    .where(eq(projectRevisions.projectId, projectId))
+    .limit(1);
+  if (existing[0]) return existing[0];
+  const rows = await db
+    .insert(projectRevisions)
+    .values({ projectId, ownerId, version: 0, driveLevel: 'L3', stage: 'conversation' })
+    .onConflictDoNothing()
+    .returning();
+  if (rows[0]) return rows[0];
+  const again = await db
+    .select()
+    .from(projectRevisions)
+    .where(eq(projectRevisions.projectId, projectId))
+    .limit(1);
+  const row = again[0];
+  if (!row) throw new Error('初始化项目版本失败');
+  return row;
+}
+
+/** 切换某本书的驾驶等级（Q7），写入 project_revisions，不改任何旧表。 */
+export async function setDriveLevel(
+  ownerId: string,
+  projectId: string,
+  level: DriveLevel,
+): Promise<ProjectRevisionRow> {
+  if (!DRIVE_LEVELS.includes(level)) throw new Error('未知驾驶等级');
+  await ensureProjectRevision(ownerId, projectId);
+  const rows = await db
+    .update(projectRevisions)
+    .set({ driveLevel: level, updatedAt: new Date() })
+    .where(and(eq(projectRevisions.projectId, projectId), eq(projectRevisions.ownerId, ownerId)))
+    .returning();
+  const row = rows[0];
+  if (!row) throw new Error('更新驾驶等级失败');
+  return row;
+}
+
+/** 版本递增：写入前调用，返回递增后的版本号；冲突由调用方比对。 */
+export async function bumpRevision(ownerId: string, projectId: string): Promise<number> {
+  await ensureProjectRevision(ownerId, projectId);
+  const rows = await db
+    .update(projectRevisions)
+    .set({ version: sql`${projectRevisions.version} + 1`, updatedAt: new Date() })
+    .where(and(eq(projectRevisions.projectId, projectId), eq(projectRevisions.ownerId, ownerId)))
+    .returning({ version: projectRevisions.version });
+  const row = rows[0];
+  if (!row) throw new Error('递增版本失败');
+  return row.version;
+}
+
+/** 确认项目归属（供新工作台页面与 API 直接调用）。 */
+export async function ownsProject(ownerId: string, projectId: string): Promise<boolean> {
+  return assertOwnsProject(ownerId, projectId);
+}

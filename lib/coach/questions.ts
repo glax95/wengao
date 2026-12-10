@@ -1,9 +1,9 @@
 /**
  * 访谈题库。
  *
- * 这里只有问题，没有答案，也没有任何可被粘贴进书稿的句子。
- * 题库按「素材类型」分组，与 8 条标准一一挂钩：
- * 缺证据就问证据，缺边界就问边界，绝不用一段范文替作者回答。
+ * P0 起题目可由思想教练 Agent 动态注入（extraQuestions），并携带可选的角色与
+ * 来源字段；但题库本身仍只存问题，不存范文。作者的原话永远以 original 为准，
+ * Agent 归一化的答案句放 answer，两者不互相覆盖。
  */
 
 export type QuestionTag =
@@ -24,6 +24,10 @@ export type QuestionItem = {
   followUps: string[];
   /** 挂在哪条标准上 */
   ruleId: string;
+  /** 由哪个 Agent 角色提出；静态题库没有值时视为思想教练 */
+  agentRole?: import('@/lib/agent/types').AgentRole;
+  /** Agent 归一化的答案句；作者原话仍存 interviews.answer，不用它覆盖 */
+  answer?: string;
 };
 
 export const TAG_LABELS: Record<QuestionTag, string> = {

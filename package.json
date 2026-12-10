@@ -17,7 +17,9 @@
     "check:win": "python scripts\\check_standards.py . --multi-agent",
     "check:guest": "node scripts/check-guest-entry.mjs",
     "check:token": "node scripts/check-session-token.mjs",
-    "check:rules": "node scripts/check-dynamic-rules.mjs"
+    "check:rules": "node scripts/check-dynamic-rules.mjs",
+    "check:workbench": "node scripts/check-workbench.mjs",
+    "check:llm": "node scripts/check-llm.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",

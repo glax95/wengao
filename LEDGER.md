@@ -5,7 +5,7 @@
 > 七章：模块所有权 / 任务看板 / 变更记录 / 接口契约 / 请求与阻塞 / 交接 / 技术债。
 
 - 项目名称：问稿（wengao）
-- 最后更新：`2026-12-10 12:35` by `content-director-agent`
+- 最后更新：`2026-12-10 13:05` by `content-director-agent`
 - 自检命令：macOS/Linux `python3 scripts/check_standards.py . --multi-agent`；Windows `python scripts\check_standards.py . --multi-agent`（或 `py -3`）
 - 当前自检：43 通过 / 0 失败 / 1 警告（WARN 见第 7 章 DEBT-001）
 
@@ -14,7 +14,7 @@
 | 模块 / 目录 | 文件范围 | Owner Agent | 状态 | 备注 |
 |---|---|---|---|---|
 | 出版标准引擎 | `lib/standard/**` | content-director-agent | 已完成 | 8 条标准、机械门禁、模型分类、独立审校；与知一 ONEHOUR 同源，改文本必须先改这里 |
-| 教练引擎 | `lib/coach/**` | content-director-agent | 已完成 | 题库 + 朱批生成；类型里没有「正文」字段，从结构上排除代写 |
+| 教练引擎 | `lib/coach/**` | content-director-agent | 已完成 | 题库 + 朱批生成；P0 起 CoachBrief 增可选 drafts 字段，但仍按来源纪律过滤，无 trace 不落库 |
 | 数据层 | `lib/db/**`、`db/schema.sql`、`lib/repo/**` | backend-agent | 已完成 | 所有查询带 ownerId，归属校验只在仓储层一处；`rules.ts` 的规则读写也遵循同一条 |
 | 动态规则库 | `lib/standard/default-rules.ts`、`lib/standard/rules.ts`、`lib/repo/rules.ts`、`app/studio/[id]/rules/**`、`scripts/check-dynamic-rules.mjs` | content-director-agent | 已完成 | 预置规则只做种子；每本书独立启停；自定义规则只认作者写下的证据 |
 | 会话与鉴权 | `lib/auth/**`、`middleware.ts` | backend-agent | 已完成 | 匿名编号 + HMAC 签名 cookie，v1 不做账号体系 |
@@ -22,6 +22,7 @@
 | 站点外壳 | `app/layout.tsx`、`app/page.tsx`、`app/standards`、`app/about`、`components/layout/**` | frontend-agent | 已完成 | 首页与标准页共用同一份规则文本 |
 | 导出接口 | `app/api/export/[id]/route.ts` | backend-agent | 已完成 | 只拼装作者已写的字，不生成内容 |
 | 安全头与 CSP | `next.config.ts` | backend-agent | 已完成 | 内联脚本必须放行，否则页面不水合（见 DEBT-003 的说明） |
+| AI 工作台地基（P0） | `lib/agent/**`、`lib/llm/**`、`lib/crypto/**`、`lib/repo/conversation.ts`、`app/studio/[id]/workbench/**`、`components/features/DriveControl.tsx`、`scripts/check-workbench.mjs`、`scripts/check-llm.mjs` | content-director-agent | P0 已完成 | 六角色契约、LLM 统一接口、凭证 AES-256-GCM 加密、新表仓储、驾驶控件；不含 LLM 实际编排（P1） |
 
 ## 2. 当前任务看板
 
@@ -41,7 +42,8 @@
 | TASK-010 | 固定八条改为数据库驱动的作者规则库（启停/自定义/人工判定） | content-director-agent | 已完成 | TASK-003 TASK-009 | 2026-12-09 16:20 |
 | TASK-011 | 从《写作是门手艺》提炼 57 条书中规则包并接入规则库 | content-director-agent | 已完成 | TASK-010 | 2026-12-10 07:10 |
 | TASK-012 | 归档两份产品方向文档，oil-explore 摸底 + oil-plan 出 L3 改造规格 | content-director-agent | 已完成 | TASK-011 | 2026-12-10 12:20 |
-| TASK-013 | 按 L3 规格 P0–P4 分阶段重构为 AI 原生思想写作工作台 | 待派发 | 待办 | TASK-012 | 2026-12-10 12:35 |
+| TASK-013 | 按 L3 规格 P0–P4 分阶段重构为 AI 原生思想写作工作台 | content-director-agent | 进行中（P0 已完成） | TASK-012 | 2026-12-10 13:05 |
+| TASK-014 | P1 智能写作闭环：主对话空间、六 Agent 编排、素材流、动态工作区三栏 | 待派发 | 待办 | TASK-013 | 2026-12-10 13:05 |
 
 ## 3. 变更记录（Append-only）
 
@@ -70,6 +72,7 @@
 | 2026-12-10 07:10 | content-director-agent | `lib/standard/book-rules.ts`（新增）、`lib/repo/rules.ts`、`lib/standard/rules.ts`、`lib/standard/audit.ts`、`app/studio/[id]/rules/page.tsx`、`scripts/check-dynamic-rules.mjs`、`README.md`、`LEDGER.md` | 阅读刘军强《写作是门手艺（修订版）》全书（十篇三十章 + 附录 36 条伴手礼），提炼 57 条规则成 `BOOK_RULES` 数据包；经 `ensureRuleLibrary` 补种进作者规则库，标记 builtIn 不可改名删除；新项目只默认启用 8 条核心规则，书中规则默认关闭、按书挑选；书中规则无机械检测器，不进门禁/朱批/追问，启用后由作者在审校页写证据判定；规则页按核心/书中/自定义分组，书中组折叠并标来源；`check:rules` 增补书中规则种子、默认关闭、显式启用、人工判定、不可改名删除场景；typecheck/构建/check(43-0-1)/guest/token/rules 全通过，生产会话抽验规则页 6 项全过 | TASK-011 |
 | 2026-12-10 12:20 | content-director-agent | `docs/01-AI写作工具的产品定位与流程设计.md`（新增）、`docs/02-AI辅助写作产品设计文档.md`（新增）、`docs/README.md`（新增）、`docs/00-改造计划-L3.md`（新增）、`LEDGER.md` | 用户拍板把问稿按两份外部产品设计文档重构为 AI 原生思想写作工作台，放弃原「不代写」定位；两份原文逐字归档为长期项目文档（链接 12-17 过期）；按 oil 规范先 oil-explore 三路只读摸底（8 表/16 Action/三栏 Grid 可复用约 60%，拆除 CoachBrief 无正文字段等约束），再 oil-plan 出 L3 规格：P0 地基→P1 写作闭环→P2 知识接入→P3 风格增长→P4 合规打磨；独立挑刺结论 NEEDS_CHANGES，5 类事实/边界/矛盾问题全部修订；11 个待拍板项进 BLK-002，未拍板不派发实现 | TASK-012 |
 | 2026-12-10 12:35 | content-director-agent | `docs/00-改造计划-L3.md`、`LEDGER.md` | 用户拍板 11 项产品决策：Q1 统一文档二 L0–L4 五级、Q2 免密钥默认+自备 Key、Q5 只保留新工作台（未采纳共存过渡推荐）、Q9 核心规则作者签字/书中与自定义规则允许 AI 按证据自判（未采纳全归作者推荐），Q3/Q4/Q6/Q7/Q8/Q10/Q11 按推荐；据 Q5 连带作废原 Q6「保留旧流程不回填」推荐，改为读取时映射+切换抽验+旧路由回退；据 Q9 拆分签字路径并写入导出标注；规格 2.2/2.3/3.4/4/8/9 节同步修订，状态改为开工就绪；BLK-002 关闭、TASK-013 解除阻塞 | TASK-013 |
+| 2026-12-10 13:05 | content-director-agent | `lib/agent/types.ts`、`lib/agent/roles.ts`、`lib/llm/client.ts`、`lib/llm/quota.ts`、`lib/repo/conversation.ts`、`lib/coach/engine.ts`、`lib/coach/questions.ts`、`lib/standard/gates.ts`、`lib/standard/audit.ts`、`lib/db/schema.ts`、`db/schema.sql`、`scripts/migrate.mjs`、`app/studio/[id]/workbench/**`、`components/features/DriveControl.tsx`、`scripts/check-workbench.mjs`、`scripts/check-llm.mjs`、`app/standards/page.tsx`、`README.md`、`package.json`、`LEDGER.md` | 按 L3 规格完成 P0 地基：①拆「不代写」约束——CoachBrief 增可选 drafts（source+trace，空 trace 剔除）、QuestionItem 增可选角色/答案字段、COACH_CONSTITUTION 改为三原则、AI 腔/禁用符号在 L3/L4 降为 warn、框架句自动挡改判部件出现；②建数据底座——纯追加 10 张新表（含 llm_quotas/project_revisions），不动 8 张旧表，新增仓储全带 ownerId 归属校验，版本比对冲突不静默覆盖；③LLM 统一接口——keyless 走环境变量网关缺配置即降级、custom 自备 Key 不限额、空正文抛错不伪装、配额按 owner 每日上限；④六角色契约 + L0–L4 驾驶控件雏形 + workbench 骨架路由；⑤Q9 双签字路径（核心作者签字、非核心 AI 自判可推翻）。所有新参数默认保持旧行为，既有回归零破；三条新回归全过，生产构建与真实会话抽验通过。经两轮独立只读审查（首轮 NEEDS_CHANGES：任务并发 CAS、Q9 签字逻辑、知识源凭证泄露；次轮 NEEDS_CHANGES：推翻优先、AI 自判 source 校验、凭证明文落库），7 项全部修复并回归：update 改 CAS 版本条件、签字改为「机械 pass 前提+作者签字」且推翻优先、凭证改服务端 AES-256-GCM 加密（密钥由 SESSION_SECRET 派生）+ 列表显式列不含 credential；复核收敛 | TASK-013 |
 
 ## 4. 接口契约
 
@@ -77,13 +80,16 @@
 |---|---|---|---|---|---|
 | `GateReport` | `lib/standard/gates.ts` | content-director-agent | 编辑器、概览、章纲、导出 | 已定稿 | 服务端与浏览器共用同一份纯函数，避免「看到的」和「存下的」不一致 |
 | `StandardAuditItem` | `lib/standard/rules.ts` | content-director-agent | 审校页、`audits.items` 落库 | 已定稿 | `pass` 必须带 `evidence`，缺失按未通过处理 |
-| `CoachBrief` | `lib/coach/engine.ts` | content-director-agent | 编辑器右栏 | 已定稿 | 只有 `verdict / marks / questions / next`，没有正文字段 |
+| `CoachBrief` | `lib/coach/engine.ts` | content-director-agent | 编辑器右栏、工作台 | 已定稿 | `verdict / marks / questions / next` + P0 新增 `drafts`（带 source+trace，空 trace 由 filterDrafts 剔除） |
 | `QuestionItem` | `lib/coach/questions.ts` | content-director-agent | 访谈页、`interviews.tag` | 已定稿 | `tag` 与八类素材一一对应 |
 | `ProjectRow` / `ChapterRow` | `lib/db/schema.ts` | backend-agent | 仓储层、页面 | 已定稿 | 迁移脚本 `db/schema.sql` 与 Drizzle 逐列对应 |
 | `ActionResult` | `app/studio/actions.ts` | backend-agent | 客户端组件 | 已定稿 | `{ ok, message }`，失败原因直接给人看 |
 | `RuleRecord` / `ProjectRule` / `RuleJudgment` | `lib/standard/rules.ts` | content-director-agent | 规则页、门禁、朱批、审校、导出 | 已定稿 | `id` 是稳定 key，`uuid` 才是表主键；人工判定按 uuid 关联；自定义规则没有机械判据 |
 | `rules` / `project_rules` / `rule_judgments` 三表 | `lib/db/schema.ts`、`db/schema.sql` | backend-agent | `lib/repo/rules.ts` 及全部规则消费方 | 已定稿 | 规则归属作者、启停归属项目、判定归属项目；三类查询均带 ownerId 校验，迁移保留旧数据 |
 | `BOOK_RULES` / `BOOK_RULE_ID_PREFIX` | `lib/standard/book-rules.ts` | content-director-agent | `lib/repo/rules.ts` 种子化、规则页分组 | 已定稿 | 57 条书中规则，key 前缀 `book-`；builtIn 不可改名删除；默认关闭、人工证据判定、无机械检测器 |
+| `DriveLevel` / `DraftSuggestion` / `RuleSignature` / `AuditOptions` | `lib/agent/types.ts` | content-director-agent | 驾驶控件、朱批、审校、Agent 编排 | 已定稿 | L0–L4 五级；草稿必带 source+trace+role；核心规则签字归作者、非核心可 AI 自判可推翻 |
+| `LLMConfig` / `chat()` / `QuotaStatus` | `lib/llm/client.ts`、`lib/llm/quota.ts` | content-director-agent | 后续 Agent 编排、设置页 | 已定稿 | keyless（环境变量网关，缺配置即降级）+ custom（自备 Key 不限额）；空正文抛错不伪装；配额按 owner 每日上限 |
+| P0 十张新表 | `lib/db/schema.ts`、`db/schema.sql` | backend-agent | `lib/repo/conversation.ts`、`lib/llm/quota.ts` | 已定稿 | messages/agent_tasks/idea_cards/knowledge_sources/style_profiles/works/work_metrics/growth_experiments/llm_quotas/project_revisions；纯追加不改 8 张旧表，凭证密文不下发 |
 
 契约变更流程：`改契约 → 台账登记 → 通知所有消费方 → 消费方同步 → 全量 tsc --noEmit 通过`
 
@@ -108,7 +114,7 @@
 |---|---|---|---|---|---|
 | BLK-001 | 是否把「AI 腔命中位置」做成正文高亮（需要行内标记渲染），还是保持现在的命中清单 | frontend-agent | 运营方 | 待决策 | — |
 | BLK-002 | 产品方向重构为 AI 原生思想写作工作台，L3 规格 `docs/00-改造计划-L3.md` 列出 11 个待拍板选择题（Q1–Q11），未拍板前不派发实现 | content-director-agent | 运营方 | 已关闭 | 2026-12-10 12:35 用户拍板：Q1 L0-L4 五级、Q2 免密钥+自备Key、Q5 只保留新工作台、Q9 核心作者签字/非核心 AI 可自判，其余按推荐。详见规格第 8 节 |
-| BLK-003 | 方向重构后原「不代写」硬约束（README/DESIGN/CoachBrief/门禁）需同步改写；当前代码仍是旧定位，文档与代码短期不一致属预期 | content-director-agent | 运营方 | 进行中 | 已随 TASK-013 P0 处理：拆除 CoachBrief 无正文字段、AI 腔正则、框架句逐字校验、COACH_CONSTITUTION；README/DESIGN 在 P4 前同步改写 |
+| BLK-003 | 方向重构后原「不代写」硬约束（README/DESIGN/CoachBrief/门禁）需同步改写；当前代码仍是旧定位，文档与代码短期不一致属预期 | content-director-agent | 运营方 | 进行中 | P0 已处理代码侧（CoachBrief 松绑+来源纪律、AI 腔/框架句分级降级、COACH_CONSTITUTION 改写）与 README 头部/标准页 caption；DESIGN.md 与 README 六阶段全文改写留 P4 |
 
 ## 6. Agent 交接记录
 

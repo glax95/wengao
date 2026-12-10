@@ -162,6 +162,217 @@ export const audits = pgTable(
   (t) => [index('audits_project_idx').on(t.projectId)],
 );
 
+/* ------------------------------------------------------------------ *
+ * P0 新工作台数据底座（纯追加：不改上面任何旧表的列）。
+ * 所有新表仍带 project_id / owner_id，查询必须带归属条件。
+ * ------------------------------------------------------------------ */
+
+/** 群聊消息流：角色、来源标签与 Agent 任务引用都在行内，便于时间线渲染。 */
+export const messages = pgTable(
+  'messages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id').notNull(),
+    ownerId: uuid('owner_id').notNull(),
+    /** user | agent | system */
+    role: text('role').notNull(),
+    /** 四类来源标签：user / knowledge / external / ai */
+    source: text('source').notNull().default('user'),
+    /** Agent 角色 id（thought-coach 等），user 消息为空 */
+    agentRole: text('agent_role'),
+    content: text('content').notNull(),
+    /** 对应的 Agent 任务 id，可空 */
+    taskId: uuid('task_id'),
+    /** 建议段落的可溯源 id 列表，JSON 数组 */
+    trace: jsonb('trace').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('messages_project_idx').on(t.projectId),
+    index('messages_owner_idx').on(t.ownerId),
+  ],
+);
+
+/** Agent 长任务状态机：running | cancelled | done | failed。 */
+export const agentTasks = pgTable(
+  'agent_tasks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id').notNull(),
+    ownerId: uuid('owner_id').notNull(),
+    agentRole: text('agent_role').notNull(),
+    /** running | cancelled | done | failed */
+    status: text('status').notNull().default('running'),
+    /** 任务输入摘要（不存密钥） */
+    input: jsonb('input').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    /** 已落盘的产出摘要；未落盘的生成片段不写这里 */
+    output: jsonb('output').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    error: text('error').notNull().default(''),
+    /** 并发版本：写入前比对，冲突保留双方 */
+    version: integer('version').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('agent_tasks_project_idx').on(t.projectId),
+    index('agent_tasks_owner_idx').on(t.ownerId),
+  ],
+);
+
+/** 思想素材卡：观点/场景/证据等，署名来源，供研究员与写作编辑引用。 */
+export const ideaCards = pgTable(
+  'idea_cards',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id').notNull(),
+    ownerId: uuid('owner_id').notNull(),
+    /** scene / mechanism / evidence / boundary / ... */
+    tag: text('tag').notNull(),
+    content: text('content').notNull(),
+    /** 来源标签：user / knowledge / external / ai */
+    source: text('source').notNull().default('user'),
+    /** 来源出处：知识源 id / URL / 访谈原话 id */
+    sourceRef: text('source_ref').notNull().default(''),
+    /** 支持哪个论点 / 规则 key */
+    supports: text('supports').notNull().default(''),
+    /** 反证，可空 */
+    counter: text('counter').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('idea_cards_project_idx').on(t.projectId),
+    index('idea_cards_owner_idx').on(t.ownerId),
+  ],
+);
+
+/** 知识源：外部知识库连接或导入文件；凭证密文存服务端，不进前端。 */
+export const knowledgeSources = pgTable(
+  'knowledge_sources',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id'),
+    name: text('name').notNull(),
+    /** paste | file | api */
+    kind: text('kind').notNull(),
+    /** 凭证密文；撤销即清空。绝不下发前端 */
+    credential: text('credential').notNull().default(''),
+    /** 导入/连接的原文内容或摘要 */
+    content: text('content').notNull().default(''),
+    /** 是否启用 */
+    enabled: boolean('enabled').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('knowledge_sources_owner_idx').on(t.ownerId),
+    index('knowledge_sources_project_idx').on(t.projectId),
+  ],
+);
+
+/** 写作 DNA 画像：五维分数 + 证据，按作者一份。 */
+export const styleProfiles = pgTable(
+  'style_profiles',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    /** 五维分数：0–100，JSON 对象 */
+    dimensions: jsonb('dimensions').$type<Record<string, number>>().notNull().default(sql`'{}'::jsonb`),
+    /** 每个维度的证据（来自作品文本） */
+    evidence: jsonb('evidence').$type<Record<string, string>>().notNull().default(sql`'{}'::jsonb`),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('style_profiles_owner_idx').on(t.ownerId)],
+);
+
+/** 作品档案：写完之后的一本书，连到原项目，带 AI 复盘。 */
+export const works = pgTable(
+  'works',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id').notNull(),
+    ownerId: uuid('owner_id').notNull(),
+    title: text('title').notNull(),
+    /** 导出快照 / 交付摘要 */
+    summary: text('summary').notNull().default(''),
+    /** AI 复盘文本，标 source=ai */
+    retrospective: text('retrospective').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('works_project_idx').on(t.projectId),
+    index('works_owner_idx').on(t.ownerId),
+  ],
+);
+
+/** 作品指标：手动补录或文件导入，禁止编造平台数据。 */
+export const workMetrics = pgTable(
+  'work_metrics',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workId: uuid('work_id').notNull(),
+    ownerId: uuid('owner_id').notNull(),
+    /** 平台名：手动补录时由用户填 */
+    platform: text('platform').notNull(),
+    /** 指标名与值 */
+    metric: text('metric').notNull(),
+    value: text('value').notNull(),
+    /** manual | file */
+    source: text('source').notNull().default('manual'),
+    capturedAt: timestamp('captured_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('work_metrics_work_idx').on(t.workId)],
+);
+
+/** 增长实验：单变量实验，记录假设/变量/结果，不编造数据。 */
+export const growthExperiments = pgTable(
+  'growth_experiments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workId: uuid('work_id').notNull(),
+    ownerId: uuid('owner_id').notNull(),
+    hypothesis: text('hypothesis').notNull(),
+    /** 单变量名 */
+    variable: text('variable').notNull(),
+    result: text('result').notNull().default(''),
+    /** planned | running | done */
+    status: text('status').notNull().default('planned'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('growth_experiments_work_idx').on(t.workId)],
+);
+
+/** LLM 配额：按 owner 统计每日用量与单次上限；自备 Key 不记配额。 */
+export const llmQuotas = pgTable(
+  'llm_quotas',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    /** 日期 YYYY-MM-DD */
+    day: text('day').notNull(),
+    /** 当日已用调用次数 */
+    used: integer('used').notNull().default(0),
+    /** 当日上限（limit 是 SQL 保留字，故列名加 daily_ 前缀） */
+    dailyLimit: integer('daily_limit').notNull().default(50),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex('llm_quotas_owner_day_unique').on(t.ownerId, t.day)],
+);
+
+/** 项目版本：并发写入比对用，按项目单调递增。 */
+export const projectRevisions = pgTable(
+  'project_revisions',
+  {
+    projectId: uuid('project_id').notNull(),
+    ownerId: uuid('owner_id').notNull(),
+    version: integer('version').notNull().default(0),
+    /** 当前驾驶等级与阶段，按 Q7 存这里；默认 L3 */
+    driveLevel: text('drive_level').notNull().default('L3'),
+    stage: text('stage').notNull().default('conversation'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.projectId] })],
+);
+
 export type ProjectRow = typeof projects.$inferSelect;
 export type ChapterRow = typeof chapters.$inferSelect;
 export type InterviewRow = typeof interviews.$inferSelect;
@@ -169,3 +380,13 @@ export type AuditRow = typeof audits.$inferSelect;
 export type RuleRow = typeof rules.$inferSelect;
 export type ProjectRuleRow = typeof projectRules.$inferSelect;
 export type RuleJudgmentRow = typeof ruleJudgments.$inferSelect;
+export type MessageRow = typeof messages.$inferSelect;
+export type AgentTaskRow = typeof agentTasks.$inferSelect;
+export type IdeaCardRow = typeof ideaCards.$inferSelect;
+export type KnowledgeSourceRow = typeof knowledgeSources.$inferSelect;
+export type StyleProfileRow = typeof styleProfiles.$inferSelect;
+export type WorkRow = typeof works.$inferSelect;
+export type WorkMetricRow = typeof workMetrics.$inferSelect;
+export type GrowthExperimentRow = typeof growthExperiments.$inferSelect;
+export type LlmQuotaRow = typeof llmQuotas.$inferSelect;
+export type ProjectRevisionRow = typeof projectRevisions.$inferSelect;

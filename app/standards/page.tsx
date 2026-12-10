@@ -185,7 +185,7 @@ export default function StandardsPage() {
             ))}
           </div>
           <p className="inst-caption">
-            这不是提示词里的君子协定：教练返回的数据结构里根本没有「正文」字段，所以它想代写也没有地方放。
+            这不是提示词里的君子协定：每条 AI 草稿都带来源与 trace，指不回你的原话、素材或规则就不落库。
           </p>
         </section>
 

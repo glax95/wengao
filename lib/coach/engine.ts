@@ -1,17 +1,20 @@
 /**
- * 教练引擎（规则版）。
+ * 教练引擎（规则版 → AI 原生工作台地基）。
  *
- * 设计前提：教练只做四件事——提问、质疑、判定、指路。
- * 它不产出任何可以粘进书稿的句子，因此不存在「AI 代写」这条路径。
- * 这不是靠提示词约束，而是靠数据结构：这里返回的类型里没有「正文」字段。
+ * P0 起，这里同时承载两条路径：
+ * - 默认路径（不传驾驶等级）：仍只做提问、质疑、判定、指路，不产出正文；
+ * - 协作/自动路径（buildBrief 传入 driveLevel ≥ L2）：可从外部 Agent 注入带
+ *   source/trace 的建议段落（DraftSuggestion），但引擎本身不凭空生成句子。
  *
- * 以后接大模型时，替换的也只是「问题怎么措辞」，不是「谁写正文」。
+ * 无论哪条路径，「无依据生成都不允许落库」由数据结构保证：建议段落的 trace 必填，
+ * 空 trace 会被 filterDrafts 剔除。这是从「不代写」到「可代写但必须可溯源」的松绑。
  */
 
 import { DEFAULT_RULES } from '@/lib/standard/default-rules';
 import { ruleById, type EditorialRule } from '@/lib/standard/rules';
 import { countHan, splitParagraphs, type GateReport } from '@/lib/standard/gates';
 import { QUESTION_BANK, type QuestionItem, type QuestionTag } from '@/lib/coach/questions';
+import { allowsDraft, type DraftSuggestion } from '@/lib/agent/types';
 
 export type CoachProject = {
   id: string;
@@ -51,20 +54,45 @@ export type CoachBrief = {
   questions: string[];
   next: string;
   focusRuleId: string;
+  /**
+   * 协作/自动挡下由 Agent 注入的建议段落。默认路径为空数组。
+   * 每条必须带非空 trace 与 source，否则由 filterDrafts 剔除。
+   */
+  drafts: DraftSuggestion[];
 };
 
-/** 教练守则：界面上原样展示，用户随时可以核对它有没有越界。 */
+/**
+ * 工作台守则：界面上原样展示，用户随时可以核对 Agent 有没有越界。
+ * 由旧「不代写」四条改写为 AI 原生三原则（思想优先 / 来源可溯 / 不伪造事实）。
+ */
 export const COACH_CONSTITUTION = [
-  '不写句子：任何一段可以直接粘进书稿的文字，都不该由教练给出。',
-  '只指位置：问题要指到具体那一句，不泛泛说「可以更好」。',
-  '只问不答：把答案留给你，因为那是你的经验。',
-  '不给分数：只报哪几条没过，不用一个总分掩盖证据。',
+  '思想优先：AI 把你的观点变成文章，不替你产生观点。',
+  '来源可溯：每段 AI 草稿都要能指回你的原话、素材或规则，指不回就不落库。',
+  '不伪造事实：没有依据就写「没有依据」，不编造案例、数字与引用。',
+  '签字归你：核心规则由你确认才算过；AI 自判可一键推翻。',
 ];
 
 function quoteOf(text: string, max = 26): string {
   const clean = text.replace(/\s+/g, ' ').trim();
   if (clean.length <= max) return clean;
   return `${clean.slice(0, max)}…`;
+}
+
+/**
+ * 过滤掉无依据的建议段落：trace 为空或 source 非法的草稿一律不进 brief。
+ * 这是「无依据生成拒绝落库」在朱批层的硬闸门，与驾驶等级无关，始终生效。
+ */
+export function filterDrafts(drafts: DraftSuggestion[] | undefined): DraftSuggestion[] {
+  if (!Array.isArray(drafts)) return [];
+  const sources = new Set(['user', 'knowledge', 'external', 'ai']);
+  return drafts.filter(
+    (d) =>
+      typeof d?.text === 'string' &&
+      d.text.trim().length > 0 &&
+      Array.isArray(d.trace) &&
+      d.trace.some((t) => typeof t === 'string' && t.trim().length > 0) &&
+      sources.has(d.source),
+  );
 }
 
 const DATE_OR_NUMBER_RE = /\d|[一二三四五六七八九十]{1,3}(?:年|月|日|岁|次|个|天|周)/;
@@ -119,8 +147,13 @@ export function buildBrief(input: {
   report: GateReport;
   chapterCount: number;
   rules?: EditorialRule[];
+  /** 驾驶等级；仅用于决定是否接纳注入草稿，不影响默认判定链路 */
+  driveLevel?: import('@/lib/agent/types').DriveLevel;
+  /** 由外部 Agent 注入的建议段落；引擎不生成，只按来源纪律过滤 */
+  drafts?: DraftSuggestion[];
 }): CoachBrief {
   const { chapter, report } = input;
+  const drafts = allowsDraft(input.driveLevel) ? filterDrafts(input.drafts) : [];
   const rules = input.rules ?? DEFAULT_RULES;
   const enabledIds = new Set(rules.map((r) => r.id));
   const marks: CoachMark[] = [];
@@ -254,6 +287,7 @@ export function buildBrief(input: {
     questions: questions.slice(0, 3),
     next,
     focusRuleId: weakRules[0] ?? rules[0]?.id ?? '',
+    drafts,
   };
 }
 
