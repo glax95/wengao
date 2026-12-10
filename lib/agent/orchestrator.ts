@@ -24,10 +24,13 @@ import {
   handleReview,
   handleResearch,
   handleDraft,
+  handleResume,
   chiefNote,
   type HandlerContext,
   type HandlerResult,
 } from '@/lib/agent/handlers';
+import { buildWritingContext, snapshotWritingContext, type ContextStage } from '@/lib/agent/writing-context';
+import { handoffFromContext, persistHandoff } from '@/lib/agent/handoffs';
 
 /**
  * 一轮群聊的编排（P1）。
@@ -48,6 +51,8 @@ const ROUTE: Record<TurnIntent, AgentRole> = {
   draft: 'writing-editor',
   review: 'critical-editor',
   research: 'researcher',
+  // P6-2：「继续刚才的文章」由主编恢复上下文，不派专业角色生成正文。
+  resume: 'editor-in-chief',
 };
 
 export type TurnInput = {
@@ -71,6 +76,8 @@ export type TurnResult = {
   degradedReason: string | null;
   /** 本轮是否被中途取消（写进 agent_tasks.status=cancelled） */
   cancelled?: boolean;
+  /** P6-2：起草前是否提示作者核对观点/结构（确认信息并入主编说明，不阻断本轮） */
+  needsConfirmation?: boolean;
 };
 
 export async function runTurn(input: TurnInput): Promise<TurnResult> {
@@ -110,12 +117,30 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     return { messages, addedIdeas, intent, level, agentRole: null, degraded: false, degradedReason: null };
   }
 
+  // P6-2：L1+ 每轮组装一次统一写作上下文并落快照。L0 早退路径不写快照、不写交接。
+  // 上下文组装失败不阻断本轮——降级为空摘要继续走确定性路由，原文与任务仍保留。
+  const stage: ContextStage = intent === 'resume' ? 'resume' : intent;
+  const context = await buildWritingContext({
+    ownerId: input.ownerId,
+    projectId: input.projectId,
+    stage,
+  }).catch(() => null);
+  let snapshotId: string | null = null;
+  if (context) {
+    const snap = await snapshotWritingContext({
+      ownerId: input.ownerId,
+      projectId: input.projectId,
+      stage,
+    }).catch(() => null);
+    snapshotId = snap?.snapshot.id ?? null;
+  }
+
   const target = ROUTE[intent];
   const task = await createAgentTask({
     ownerId: input.ownerId,
     projectId: input.projectId,
     agentRole: target,
-    taskInput: { intent, chars: text.length },
+    taskInput: { intent, chars: text.length, contextSnapshotId: snapshotId },
   });
 
   const allowed = availableAgents(level).some((a) => a.role === target);
@@ -143,6 +168,22 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     return { messages, addedIdeas, intent, level, agentRole: null, degraded: false, degradedReason: null };
   }
 
+  // P6-2 起草前确认：观点或结构为空时，主编在说明里附一条核对提示（不阻断本轮）。
+  // 不新增消息，保持 messages 顺序与既有回归断言一致。
+  let needsConfirmation = false;
+  let confirmSummary: string | undefined;
+  if (intent === 'draft' && context) {
+    // confirmedPoints 是从作者原话提取的确认信号，可能与 corePoints 重叠，不重复计数。
+    const pointCount = context.corePoints.length;
+    const chapterCount = context.structure.length;
+    needsConfirmation = pointCount === 0 || chapterCount === 0;
+    if (needsConfirmation) {
+      confirmSummary = `起草前先核对：目前记下 ${pointCount} 条观点、${chapterCount} 章结构。`
+        + (pointCount === 0 ? '还没有可用观点，建议先说一两句你的想法。' : '')
+        + (chapterCount === 0 ? '还没有章节结构，草稿可能不成篇。' : '');
+    }
+  }
+
   messages.push(
     await appendMessage({
       ownerId: input.ownerId,
@@ -150,10 +191,27 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       role: 'agent',
       source: 'ai',
       agentRole: 'editor-in-chief',
-      content: chiefNote(intent, level, AGENT_ROLE_LABELS[target]),
+      content: chiefNote(intent, level, AGENT_ROLE_LABELS[target], confirmSummary),
       taskId: task.id,
     }),
   );
+
+  // P6-2 结构化交接：L1+ 每轮写一条主编→目标角色的 handoff，含观点/结构/素材/反证/未决问题。
+  if (context) {
+    const handoff = handoffFromContext({
+      fromRole: 'editor-in-chief',
+      toRole: target,
+      intent,
+      context,
+      needsConfirmation,
+    });
+    await persistHandoff({
+      ownerId: input.ownerId,
+      projectId: input.projectId,
+      taskId: task.id,
+      handoff,
+    }).catch(() => undefined); // 交接审计失败不阻断本轮主流程
+  }
 
   const ctx: HandlerContext = {
     ownerId: input.ownerId,
@@ -163,6 +221,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     config: input.config,
     fetchImpl: input.fetchImpl,
     signal: input.signal,
+    corePointCount: context ? context.confirmedPoints.length + context.corePoints.length : undefined,
   };
   const result = await dispatch(intent, ctx);
 
@@ -242,6 +301,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     degraded: result.degraded === true,
     degradedReason: result.degradeReason ?? null,
     cancelled,
+    needsConfirmation,
   };
 }
 
@@ -252,5 +312,6 @@ async function dispatch(intent: TurnIntent, ctx: HandlerContext): Promise<Handle
     case 'draft': return handleDraft(ctx);
     case 'review': return handleReview(ctx);
     case 'research': return handleResearch(ctx);
+    case 'resume': return handleResume(ctx);
   }
 }

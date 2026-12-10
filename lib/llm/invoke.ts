@@ -1,0 +1,189 @@
+import 'server-only';
+import { createHash } from 'node:crypto';
+import {
+  chat,
+  isRetryable,
+  LLMError,
+  type ChatMessage,
+  type ChatOptions,
+  type LLMConfig,
+  type Provider,
+} from '@/lib/llm/client';
+import { consumeQuota, refundQuota } from '@/lib/llm/quota';
+import { recordLlmCall } from '@/lib/repo/agent-context';
+
+/**
+ * P6-2 统一模型调用：占用额度 → 有限重试 → 逐次审计 → 成功/失败退还。
+ * 起草、消融差异分析、复盘都走这里，避免每条路径各写一套退款与错误分类。
+ *
+ * 纪律：
+ * - 五类结果 unconfigured / call_failed / empty_content / business_invalid / success；
+ *   business_invalid 由调用方在拿到 text 后判定（如草稿 TRACE 不合格），用 refund() 退还。
+ * - 审计只写 prompt 哈希与用量，不写明文 Key、不写完整 Prompt。
+ * - 一次占用最多退一次（refundOnce）；退到 consume 当日，跨零点不退错日。
+ * - 只对 rate/server/network 重试（复用 isRetryable），最多 maxAttempts 次，短退避；
+ *   auth/config/empty/aborted 不重试。取消与超时立即停。
+ */
+
+export type InvokeKind =
+  | 'unconfigured'
+  | 'call_failed'
+  | 'empty_content'
+  | 'business_invalid'
+  | 'success';
+
+export type InvokeResult = {
+  kind: InvokeKind;
+  text: string;
+  /** 给人看的准确原因，不冒充 AI 正文 */
+  reason: string | null;
+  errorKind: string | null;
+  attempts: number;
+  /** 调用方判定业务校验失败后调用；幂等，一次占用最多退一次 */
+  refund: () => Promise<void>;
+  /**
+   * 业务校验未采纳时调用：追加一条 business_invalid 审计（原 success 行保留表示模型确有返回），
+   * 并退还额度。幂等。让 business_invalid 成为真实可观测的结果类别，而不是空枚举。
+   */
+  markBusinessInvalid: (reason: string) => Promise<void>;
+};
+
+export type InvokeInput = {
+  ownerId: string;
+  projectId: string;
+  purpose: string;
+  config: LLMConfig | null;
+  messages: ChatMessage[];
+  signal?: AbortSignal | undefined;
+  fetchImpl?: typeof fetch | undefined;
+  /** 默认 2 次（首次 + 1 次重试）；取消与不可重试错误不占用重试 */
+  maxAttempts?: number;
+  taskId?: string;
+  params?: Record<string, unknown>;
+};
+
+function promptHash(messages: ChatMessage[]): string {
+  return createHash('sha256')
+    .update(JSON.stringify(messages.map((m) => [m.role, m.content])))
+    .digest('hex');
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** 统一执行一次模型调用：占额→重试→逐次审计→失败退还，返回五类结果之一。 */
+export async function invokeModel(input: InvokeInput): Promise<InvokeResult> {
+  const hash = promptHash(input.messages);
+  const baseAudit = {
+    ownerId: input.ownerId,
+    projectId: input.projectId,
+    purpose: input.purpose,
+    provider: input.config?.provider ?? 'keyless',
+    model: input.config?.model ?? '',
+    promptHash: hash,
+    params: input.params ?? {},
+    taskId: input.taskId ?? null,
+  };
+
+  const noopRefund = async () => undefined;
+  const noopMark = async () => undefined;
+
+  if (!input.config) {
+    await recordLlmCall({ ...baseAudit, status: 'unconfigured', errorKind: 'unconfigured', latencyMs: 0, attempt: 0 }).catch(() => undefined);
+    return {
+      kind: 'unconfigured', text: '', reason: '模型未配置', errorKind: 'unconfigured',
+      attempts: 0, refund: noopRefund, markBusinessInvalid: noopMark,
+    };
+  }
+  const config = input.config;
+  const quota = await consumeQuota(input.ownerId, config.provider as Provider);
+  if (!quota.allowed) {
+    return {
+      kind: 'call_failed', text: '', reason: quota.reason ?? '额度不足', errorKind: 'rate',
+      attempts: 0, refund: noopRefund, markBusinessInvalid: noopMark,
+    };
+  }
+
+  let refunded = false;
+  const refund = async () => {
+    if (refunded) return;
+    refunded = true;
+    try {
+      await refundQuota(input.ownerId, config.provider, quota.day);
+    } catch (err) {
+      console.error('[invokeModel] 配额退还失败，需人工补退', {
+        ownerId: input.ownerId, provider: config.provider, day: quota.day, err,
+      });
+    }
+  };
+
+  const maxAttempts = Math.max(1, input.maxAttempts ?? 2);
+  let lastError: LLMError | null = null;
+  let attempt = 0;
+
+  for (attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    if (input.signal?.aborted) {
+      lastError = new LLMError('aborted', '本次调用已取消。');
+      break;
+    }
+    const started = Date.now();
+    try {
+      const options: ChatOptions = {
+        messages: input.messages,
+        config,
+      };
+      if (input.signal) options.signal = input.signal;
+      if (input.fetchImpl) options.fetchImpl = input.fetchImpl;
+      const result = await chat(options);
+      await recordLlmCall({
+        ...baseAudit,
+        status: 'success',
+        errorKind: null,
+        usage: result.usage ? (result.usage as unknown as Record<string, unknown>) : null,
+        latencyMs: Date.now() - started,
+        attempt,
+      }).catch(() => undefined);
+      let marked = false;
+      const markBusinessInvalid = async (reason: string) => {
+        if (marked) return;
+        marked = true;
+        // append-only：原 success 行表示模型确有返回，这条表示业务未采纳。
+        await recordLlmCall({
+          ...baseAudit,
+          status: 'business_invalid',
+          errorKind: 'business_invalid',
+          params: { ...baseAudit.params, reason: reason.slice(0, 300) },
+          latencyMs: Date.now() - started,
+          attempt,
+        }).catch(() => undefined);
+        await refund();
+      };
+      return { kind: 'success', text: result.text, reason: null, errorKind: null, attempts: attempt, refund, markBusinessInvalid };
+    } catch (err) {
+      const le = err instanceof LLMError ? err : new LLMError('network', err instanceof Error ? err.message : String(err));
+      lastError = le;
+      await recordLlmCall({
+        ...baseAudit,
+        status: le.kind === 'empty' ? 'empty_content' : 'call_failed',
+        errorKind: le.kind,
+        latencyMs: Date.now() - started,
+        attempt,
+      }).catch(() => undefined);
+      // 取消/超时优先停；不可重试错误也停。
+      if (input.signal?.aborted || le.kind === 'aborted' || !isRetryable(le.kind)) break;
+      if (attempt < maxAttempts) await sleep(120 * attempt);
+    }
+  }
+
+  // 走到这里没有成功正文：退额度并返回准确类别。
+  await refund();
+  const empty = lastError?.kind === 'empty';
+  return {
+    kind: empty ? 'empty_content' : 'call_failed',
+    text: '',
+    reason: lastError?.message ?? '模型调用失败',
+    errorKind: lastError?.kind ?? 'network',
+    attempts: attempt,
+    refund, // 已退；再调用幂等无副作用
+    markBusinessInvalid: noopMark, // 失败无正文，不存在业务采纳问题
+  };
+}

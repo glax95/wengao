@@ -10,7 +10,8 @@
  */
 
 import { getBookForExport } from '@/lib/repo/writing';
-import { listIdeaCards } from '@/lib/repo/conversation';
+import { listIdeaCards, ensureProjectRevision } from '@/lib/repo/conversation';
+import { latestContextSnapshot } from '@/lib/repo/agent-context';
 import { searchKnowledge } from '@/lib/agent/research';
 import { listEnabledRules } from '@/lib/repo/rules';
 import { checkChapter } from '@/lib/standard/gates';
@@ -18,8 +19,9 @@ import { buildBrief, pickInterviewQuestions, followUpFor } from '@/lib/coach/eng
 import { QUESTION_BANK, type QuestionTag } from '@/lib/coach/questions';
 import { systemPromptFor } from '@/lib/agent/roles';
 import { detectIntent, inferTag, type TurnIntent } from '@/lib/agent/intents';
-import { chat, isConfigured, LLMError, type LLMConfig } from '@/lib/llm/client';
-import { consumeQuota, quotaStatus, refundQuota } from '@/lib/llm/quota';
+import { isConfigured, type LLMConfig } from '@/lib/llm/client';
+import { quotaStatus } from '@/lib/llm/quota';
+import { invokeModel } from '@/lib/llm/invoke';
 import { SOURCE_LABELS, type DriveLevel, type SourceKind } from '@/lib/agent/types';
 import type { IdeaCardRow } from '@/lib/db/schema';
 
@@ -52,6 +54,8 @@ export type HandlerContext = {
   config: LLMConfig | null;
   fetchImpl?: typeof fetch | undefined;
   signal?: AbortSignal | undefined;
+  /** P6-2：本轮上下文里作者自己的观点数（source=user 卡）；起草门禁用，undefined 表示未组装上下文（兼容旧调用） */
+  corePointCount?: number | undefined;
 };
 
 const TAG_LABELS: Record<string, string> = {
@@ -266,11 +270,16 @@ function parseDraft(text: string, validIds: Set<string>): { text: string; trace:
  */
 export async function handleDraft(ctx: HandlerContext): Promise<HandlerResult> {
   const cards = await listIdeaCards(ctx.ownerId, ctx.projectId);
-  if (cards.length === 0) {
+  // P6-2 起草门禁：核心观点不明确时先追问，不擅自补全、不调用模型。
+  // corePointCount 由统一上下文提供（只数 source=user 的卡）；旧调用方没传则退回按 user 素材卡判断。
+  const authorPoints = ctx.corePointCount ?? cards.filter((c) => c.source === 'user').length;
+  if (cards.length === 0 || authorPoints === 0) {
     return {
-      content: '没有可引用的观点。先说一两句你的想法，我记成素材后就能起草。',
+      content: '还没有你自己的观点可以起草。先说一两句你的想法，我记下来再写成段落。',
       source: 'ai',
       trace: [],
+      degraded: true,
+      degradeReason: '核心观点未确认',
     };
   }
   if (!isConfigured(ctx.config)) {
@@ -286,80 +295,109 @@ export async function handleDraft(ctx: HandlerContext): Promise<HandlerResult> {
   if (!config) {
     return { content: '模型未配置。', source: 'ai', trace: [], degraded: true, degradeReason: '模型未配置' };
   }
-  const quota = await consumeQuota(ctx.ownerId, config.provider);
-  // 一次占用只退一次，且退还到扣款当天：防跨零点退错日、防异常分支二次退款。
-  let refunded = false;
-  const refundOnce = async () => {
-    if (refunded || !quota.allowed) return;
-    refunded = true;
-    // 退款失败只影响额度统计，不能盖掉本轮真正的降级原因。
-    await refundQuota(ctx.ownerId, config.provider, quota.day).catch(() => undefined);
-  };
-  if (!quota.allowed) {
-    return {
-      content: quota.reason ?? '今日额度已用完，请用自备 Key 或明天再试。',
-      source: 'ai',
-      trace: [], // 同上：降级说明不是草稿
-      degraded: true,
-      degradeReason: '额度不足',
-    };
-  }
   const sources = cards
     .map((c, idx) => `[${idx + 1}] id=${c.id} (${c.source}) ${c.content.replace(/\s+/g, ' ').slice(0, 120)}`)
     .join('\n');
   const userPrompt = `下面是作者亲口说的素材，按编号引用。请把它们连成一段 300–600 字的文章草稿。\n规则：只使用素材里出现的事实，不新增案例、数字、引用；写明哪一节用了哪条素材。\n末尾另起一行写 TRACE: 素材id,素材id（只填真正用到的）。\n\n${sources}\n\n本轮作者的话：${ctx.text}`;
-  try {
-    const options: import('@/lib/llm/client').ChatOptions = {
-      messages: [
-        { role: 'system', content: systemPromptFor('writing-editor', ctx.level) },
-        { role: 'user', content: userPrompt },
-      ],
-      config,
-    };
-    if (ctx.signal) options.signal = ctx.signal;
-    if (ctx.fetchImpl) options.fetchImpl = ctx.fetchImpl;
-    const result = await chat(options);
-    const parsed = parseDraft(result.text, new Set(cards.map((c) => c.id)));
-    if (!parsed) {
-      // 模型返回了但不可溯源：没有产出可用草稿，退额度（DEBT-006）。
-      await refundOnce();
-      return {
-        content: '模型这次没有给出可溯源的草稿（缺 TRACE 行或引用了不存在的素材），本轮不落库。请重试或人工写。',
-        source: 'ai',
-        trace: [],
-        degraded: true,
-        degradeReason: '草稿无有效 trace',
-      };
-    }
-    return { content: parsed.text, source: 'ai', trace: parsed.trace, isDraft: true };
-  } catch (err) {
-    // 取消或模型失败都没拿到正文，刚才占的额度还回去（DEBT-006）；refundOnce 防重复。
-    await refundOnce();
-    const reason = err instanceof LLMError ? err.message : '模型调用失败';
+
+  // P6-2：统一走 invokeModel（占用→有限重试→逐次审计→失败退还），不再各写一套退款。
+  const invoked = await invokeModel({
+    ownerId: ctx.ownerId,
+    projectId: ctx.projectId,
+    purpose: 'draft',
+    config,
+    messages: [
+      { role: 'system', content: systemPromptFor('writing-editor', ctx.level) },
+      { role: 'user', content: userPrompt },
+    ],
+    signal: ctx.signal,
+    fetchImpl: ctx.fetchImpl,
+  });
+
+  if (invoked.kind !== 'success') {
+    const reason = invoked.reason ?? '模型调用失败';
+    const degradeReason = invoked.errorKind === 'rate' ? '额度不足' : reason;
     return {
       content: `草稿没写成：${reason}。本轮不落库，可以人工写或稍后重试。`,
       source: 'ai',
       trace: [],
       degraded: true,
-      degradeReason: reason,
+      degradeReason,
     };
   }
+
+  const parsed = parseDraft(invoked.text, new Set(cards.map((c) => c.id)));
+  if (!parsed) {
+    // 模型返回了但不可溯源：业务校验不通过，追加 business_invalid 审计并退还额度（幂等）。
+    await invoked.markBusinessInvalid('草稿缺有效 TRACE 或引用了不存在的素材');
+    return {
+      content: '模型这次没有给出可溯源的草稿（缺 TRACE 行或引用了不存在的素材），本轮不落库。请重试或人工写。',
+      source: 'ai',
+      trace: [],
+      degraded: true,
+      degradeReason: '草稿无有效 trace',
+    };
+  }
+  return { content: parsed.text, source: 'ai', trace: parsed.trace, isDraft: true };
+}
+
+/* --------------------------- 继续刚才 --------------------------- */
+
+/**
+ * P6-2「继续刚才的文章」：由主编恢复上下文，不调用模型、不生成正文。
+ * 读最近写作上下文快照与项目版本行阶段，如实说明恢复到哪里；无快照就说没有，不编造。
+ */
+export async function handleResume(ctx: HandlerContext): Promise<HandlerResult> {
+  const snap = await latestContextSnapshot(ctx.ownerId, ctx.projectId).catch(() => null);
+  const revision = await ensureProjectRevision(ctx.ownerId, ctx.projectId).catch(() => null);
+  if (!snap) {
+    return {
+      content: '这里还没有可恢复的写作记录。你先说一两句想法，我来接着整理。',
+      source: 'ai',
+      trace: [],
+    };
+  }
+  const payload = snap.payload as { goal?: { title?: string }; structure?: unknown[]; corePoints?: unknown[] };
+  const title = payload.goal?.title ?? '这本书';
+  const stageName = revision?.stage ?? '写作';
+  const pointCount = Array.isArray(payload.corePoints) ? payload.corePoints.length : 0;
+  return {
+    content: `接回《${title}》：上次停在第 ${stageName} 阶段，已记下 ${pointCount} 条观点，最近一条上下文在 ${snap.createdAt.toISOString().slice(0, 10)}。继续说你的想法，我接着整理。`,
+    source: 'ai',
+    trace: [],
+  };
 }
 
 /* --------------------------- 主编路由 --------------------------- */
 
-/** 主编一句话说明本轮派给谁；不替专业角色产出内容。 */
-export function chiefNote(intent: TurnIntent, level: DriveLevel, agentLabel: string | null): string {
+const ROUTE_ACTION: Record<TurnIntent, string> = {
+  capture: '把这句记成观点',
+  outline: '按已有观点排框架',
+  draft: '起草一段正文',
+  review: '逐章挑问题',
+  research: '找素材',
+  resume: '接回刚才的写作',
+};
+
+function whatNote(intent: TurnIntent): string {
+  return ROUTE_ACTION[intent];
+}
+
+/**
+ * 主编一句话说明本轮派给谁；不替专业角色产出内容。
+ * P6-2：draft 时在说明里附一条「已整理的观点/结构摘要」供作者扫一眼确认，
+ * 不新增消息、不拦截本轮起草（避免把确认做成阻断式弹窗）；标志由编排层单独返回。
+ */
+export function chiefNote(
+  intent: TurnIntent,
+  level: DriveLevel,
+  agentLabel: string | null,
+  confirmSummary?: string,
+): string {
   if (level === 'L0') return 'L0 纯手动：我不介入，工具只做门禁与归档。';
   if (!agentLabel) return `当前等级（${level}）没有可介入的角色，请调高驾驶等级。`;
-  const what: Record<TurnIntent, string> = {
-    capture: '把这句记成观点',
-    outline: '按已有观点排框架',
-    draft: '起草一段正文',
-    review: '逐章挑问题',
-    research: '找素材',
-  };
-  return `收到，交给${agentLabel}${what[intent]}。`;
+  if (confirmSummary) return `${confirmSummary}\n收到，交给${agentLabel}${whatNote(intent)}。`;
+  return `收到，交给${agentLabel}${whatNote(intent)}。`;
 }
 
 /** 供路由/界面显示配额状态，不暴露 Key。 */

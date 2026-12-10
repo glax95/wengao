@@ -490,6 +490,83 @@ export const rulePreferences = pgTable(
   (t) => [primaryKey({ columns: [t.projectId, t.ruleId, t.ownerId] })],
 );
 
+/**
+ * P6-2 写作上下文快照：append-only。用户纠正后新增快照并用 supersedes_id 指向旧快照，
+ * 旧快照与原话都保留，绝不物理覆盖。payload 存确定性组装的上下文，不存明文 Key。
+ */
+export const writingContextSnapshots = pgTable(
+  'writing_context_snapshots',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    /** capture/draft/review/outline/resume 等任务类型 */
+    stage: text('stage').notNull(),
+    /** payload 的确定性哈希，便于去重与溯源 */
+    contextHash: text('context_hash').notNull(),
+    /** 纠正/覆盖时指向上一版快照；空表示首版 */
+    supersedesId: uuid('supersedes_id'),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('writing_context_snapshots_owner_project_idx').on(t.ownerId, t.projectId),
+    index('writing_context_snapshots_supersedes_idx').on(t.supersedesId),
+  ],
+);
+
+/** P6-2 角色间结构化交接：append-only，只读前序，不改历史。 */
+export const agentHandoffs = pgTable(
+  'agent_handoffs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    taskId: uuid('task_id').notNull(),
+    fromRole: text('from_role').notNull(),
+    toRole: text('to_role').notNull(),
+    intent: text('intent').notNull(),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('agent_handoffs_owner_project_idx').on(t.ownerId, t.projectId),
+    index('agent_handoffs_task_idx').on(t.taskId),
+  ],
+);
+
+/**
+ * P6-2 模型调用审计：只记哈希与用量，不存明文 Key、不存完整 Prompt。
+ * 一次逻辑调用可能因重试产生多行，用 attempt 序号标识。
+ */
+export const llmCalls = pgTable(
+  'llm_calls',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    /** draft / ablation-diff / retrospective 等用途 */
+    purpose: text('purpose').notNull(),
+    provider: text('provider').notNull(),
+    model: text('model').notNull(),
+    /** 对 messages 的确定性哈希，不存明文 */
+    promptHash: text('prompt_hash').notNull(),
+    params: jsonb('params').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    /** success / call_failed / empty_content / business_invalid / unconfigured */
+    status: text('status').notNull(),
+    errorKind: text('error_kind'),
+    usage: jsonb('usage').$type<Record<string, unknown>>(),
+    latencyMs: integer('latency_ms').notNull().default(0),
+    attempt: integer('attempt').notNull().default(1),
+    taskId: uuid('task_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('llm_calls_owner_project_idx').on(t.ownerId, t.projectId),
+    index('llm_calls_task_idx').on(t.taskId),
+  ],
+);
+
 export type ProjectRow = typeof projects.$inferSelect;
 export type ChapterRow = typeof chapters.$inferSelect;
 export type InterviewRow = typeof interviews.$inferSelect;
@@ -513,3 +590,6 @@ export type AblationExperimentRow = typeof ablationExperiments.$inferSelect;
 export type AblationVersionRow = typeof ablationVersions.$inferSelect;
 export type AblationEvaluationRow = typeof ablationEvaluations.$inferSelect;
 export type RulePreferenceRow = typeof rulePreferences.$inferSelect;
+export type WritingContextSnapshotRow = typeof writingContextSnapshots.$inferSelect;
+export type AgentHandoffRow = typeof agentHandoffs.$inferSelect;
+export type LlmCallRow = typeof llmCalls.$inferSelect;
