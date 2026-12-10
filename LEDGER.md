@@ -58,7 +58,7 @@
 | TASK-023 | P6-2 打通真实 AI 写作流程与上下文连续性（WritingContext + AgentHandoff + llm_calls 审计） | content-director-agent | 已完成（check:p6-2 全绿 + 深审两轮 PASS，真实模型待配置） | TASK-022 | 2026-12-10 22:53 |
 | TASK-024 | P6-3 提高消融实验可信度（provenance + 结论状态 + 控制变量） | content-director-agent | 已完成（check:p6-3 全绿 + 深审两轮 PASS，真实模型待配置） | TASK-023 | 2026-12-10 23:36 |
 | TASK-025 | P6-4 工程质量与安全补强（同源/CSP nonce/请求体上限/CI/备份恢复） | content-director-agent | 已完成（check:p6-4 全绿 + 深审修复后复审，备份恢复演练通过） | TASK-024 | 2026-12-10 23:53 |
-| TASK-026 | P6-5 产品体验验收 + 生成 `docs/P6-ITERATION-REPORT.md` | content-director-agent | 待办 | TASK-025 | 2026-12-10 22:26 |
+| TASK-026 | P6-5 产品体验验收 + 生成 `docs/P6-ITERATION-REPORT.md` | content-director-agent | 进行中（P6-5 验收通过，报告撰写中） | TASK-025 | 2026-12-11 00:17 |
 
 ## 3. 变更记录（Append-only）
 
@@ -113,6 +113,8 @@
 | 2026-12-10 23:53 | content-director-agent | `middleware.ts`、`next.config.ts`、`app/layout.tsx`、`scripts/backup.mjs`（新增）、`scripts/restore.mjs`（新增）、`scripts/check-p6-4.mjs`（新增）、`.github/workflows/p6.yml`（新增）、`.gitignore`、`package.json`、`LEDGER.md` | P6-4 工程与安全补强：①中间件对 `/api/` 写请求做同源校验（只信 Next 解析出的 host，拒绝伪造 X-Forwarded-Host）与 2MB content-length 上限；②CSP 改为每请求 nonce，去掉生产 `script-src 'unsafe-inline'`，nonce 同时写请求头供 SSR 打标、写响应头供浏览器校验；首屏偏好脚本显式带 nonce，全站 force-dynamic；③SSE 断连吞错与已落库消息保留纳入回归；④新增逻辑备份/恢复脚本：全表 JSON + 逐字节 SHA-256、表与列结构比对、外键拓扑排序、单事务恢复、生产库二次确认、`backups/` 进 `.gitignore`；本机临时库演练备份→迁移→恢复 30 表 / 2541 行一致，篡改备份被拒；⑤CI 新增 p6.yml：embedded-postgres → migrate → build → 起 3100 → 14 套回归，YAML 语法实检。回归：`check:p6-4` 真 HTTP 验证 CSP/nonce/跨站 403/超大 413/404 + 备份篡改拒绝；typecheck / build / check(42-0-2) / guest / token / rules / workbench / llm / pipeline / research / growth / polish / ablation / p6-1 / p6-2 / p6-3 全过。oil-code-review 深审首轮 1 Must（backups 未忽略）+6 Should 全修后复审 | TASK-025 |
 
 | 2026-12-11 00:01 | content-director-agent | `middleware.ts`、`scripts/restore.mjs`、`scripts/check-p6-4.mjs`、`LEDGER.md` | P6-4 复审补强：同源判定补充「代理改写 Host 时需可信代理层处理」边界说明；restore 改为先逐字节校验再解析 JSON，校验用 Buffer 而非 utf8 字符串；`check:p6-4` 补非本机库恢复需二次确认的运行时断言；临时库再次完成 30 表 / 2541 行恢复演练。复审 PASS，无 Must Fix | TASK-025 |
+
+| 2026-12-11 00:17 | content-director-agent | `lib/agent/intents.ts`、`scripts/check-p6-5.mjs`（新增）、`.github/workflows/p6.yml`、`package.json`、`LEDGER.md` | P6-5 产品体验验收：①真实签名会话走「起步→想法→追问→检索→框架→改观点→起草→审查→恢复→审校→导出」11 段，解析 SSE done 事件断言意图/角色/降级原因，检查观点卡、知识源命中与出处、章节正文导出；②桌面与移动端分别以 UA 访问工作台并做响应式 CSS 断言，明确标注为 UA+CSS 验收而非真机；③验收发现「找素材」在标签里有但意图正则未收录，已补进 research 模式（优先级仍在 review/outline/draft 之后）；④脚本清理 20 张项目表 + 7 张作者表，单表失败不中断且始终关连接。回归：`check:p6-5` 全绿（起草如实标记「模型未配置」降级，不宣称真实 AI 通过），typecheck / build / check(42-0-2) / pipeline / p6-1~p6-4 全过。深审首轮 3 P1+2 P2 全修，复审 PASS | TASK-026 |
 
 ## 4. 接口契约
 

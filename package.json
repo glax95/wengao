@@ -35,7 +35,8 @@
     "check:p6-3": "node scripts/check-p6-3.mjs",
     "db:backup": "node --env-file=.env.local scripts/backup.mjs",
     "db:restore": "node --env-file=.env.local scripts/restore.mjs",
-    "check:p6-4": "node scripts/check-p6-4.mjs"
+    "check:p6-4": "node scripts/check-p6-4.mjs",
+    "check:p6-5": "node scripts/check-p6-5.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",
