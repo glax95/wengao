@@ -1,13 +1,16 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { requireOwnerId } from '@/lib/auth/session';
-import { getProject } from '@/lib/repo/writing';
-import { ensureProjectRevision } from '@/lib/repo/conversation';
-import { availableAgents } from '@/lib/agent/roles';
-import { AGENT_ROLE_LABELS, type DriveLevel } from '@/lib/agent/types';
-import { DRIVE_LEVELS } from '@/lib/agent/types';
+import { getProject, getBookForExport } from '@/lib/repo/writing';
+import { ensureProjectRevision, listMessages, listIdeaCards } from '@/lib/repo/conversation';
+import { DRIVE_LEVELS, type DriveLevel } from '@/lib/agent/types';
 import { DriveControl } from '@/components/features/DriveControl';
+import { WorkbenchShell } from '@/components/features/WorkbenchShell';
+import type {
+  ViewMessage,
+  ViewIdea,
+  ViewChapter,
+} from '@/components/features/workbench-view';
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -18,45 +21,62 @@ export default async function WorkbenchPage({ params }: Props) {
   const ownerId = await requireOwnerId();
   const project = await getProject(ownerId, id);
   if (!project) notFound();
+
   const revision = await ensureProjectRevision(ownerId, id);
   const level: DriveLevel = DRIVE_LEVELS.includes(revision.driveLevel as DriveLevel)
     ? (revision.driveLevel as DriveLevel)
     : 'L3';
-  const agents = availableAgents(level);
+
+  // Q5：旧数据读取时映射、不物理回填。章节直接读旧表，新表只存对话与新增素材。
+  const book = await getBookForExport(ownerId, id);
+  const [rawMessages, rawIdeas] = await Promise.all([
+    listMessages(ownerId, id),
+    listIdeaCards(ownerId, id),
+  ]);
+
+  const messages: ViewMessage[] = rawMessages.map((m) => ({
+    id: m.id,
+    role: m.role as ViewMessage['role'],
+    source: m.source,
+    agentRole: m.agentRole,
+    content: m.content,
+    trace: m.trace,
+    createdAt: m.createdAt.toISOString(),
+  }));
+  const ideas: ViewIdea[] = rawIdeas.map((c) => ({
+    id: c.id,
+    tag: c.tag,
+    content: c.content,
+    source: c.source,
+    sourceRef: c.sourceRef,
+    supports: c.supports,
+    counter: c.counter,
+    createdAt: c.createdAt.toISOString(),
+  }));
+  const chapters: ViewChapter[] = (book?.chapters ?? []).map((c) => ({
+    idx: c.idx,
+    title: c.title,
+    claim: c.claim,
+    body: c.body,
+    gap: c.gap,
+  }));
 
   return (
-    <section style={{ marginTop: 18, display: 'grid', gap: 16 }}>
+    <section style={{ marginTop: 18, display: 'grid', gap: 14 }}>
       <div className="inst-section-head">
         <span className="inst-k">WORKBENCH / AI 原生思想写作工作台</span>
-        <h2 className="display-sm" style={{ fontSize: 22 }}>先把想法说出来，再决定谁来接手。</h2>
+        <h2 className="display-sm" style={{ fontSize: 22 }}>{project.title}</h2>
+        <p className="small muted">先把想法说出来，再决定谁来接手。四类来源分标签，每段草稿都能指回依据。</p>
       </div>
 
       <DriveControl projectId={id} level={level} />
 
-      <div className="inst-panel" style={{ padding: '14px 16px' }}>
-        <span className="inst-k">AGENTS ON DUTY / 当前等级可介入的角色</span>
-        {agents.length === 0 ? (
-          <p className="small muted" style={{ marginTop: 10 }}>
-            L0 纯手动：没有 Agent 介入，工具只做门禁与归档。调高驾驶等级即可启用角色。
-          </p>
-        ) : (
-          <ul style={{ marginTop: 10, display: 'grid', gap: 8, paddingLeft: 18 }}>
-            {agents.map((agent) => (
-              <li key={agent.role} className="small">
-                <strong style={{ fontFamily: 'var(--font-mono)', color: 'var(--inst-green)' }}>
-                  {AGENT_ROLE_LABELS[agent.role]}
-                </strong>
-                <span className="muted" style={{ marginLeft: 10 }}>{agent.duty}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      <p className="small muted">
-        当前为 P0 地基：驾驶等级与角色编排已就位，主对话空间与素材流将在下一阶段接入。
-        想继续用原有流程，可到 <Link href={`/studio/${id}`}>概览</Link>。
-      </p>
+      <WorkbenchShell
+        projectId={id}
+        initialMessages={messages}
+        initialIdeas={ideas}
+        chapters={chapters}
+      />
     </section>
   );
 }

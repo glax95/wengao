@@ -5,7 +5,7 @@
 > 七章：模块所有权 / 任务看板 / 变更记录 / 接口契约 / 请求与阻塞 / 交接 / 技术债。
 
 - 项目名称：问稿（wengao）
-- 最后更新：`2026-12-10 13:05` by `content-director-agent`
+- 最后更新：`2026-12-10 14:15` by `content-director-agent`
 - 自检命令：macOS/Linux `python3 scripts/check_standards.py . --multi-agent`；Windows `python scripts\check_standards.py . --multi-agent`（或 `py -3`）
 - 当前自检：43 通过 / 0 失败 / 1 警告（WARN 见第 7 章 DEBT-001）
 
@@ -23,6 +23,7 @@
 | 导出接口 | `app/api/export/[id]/route.ts` | backend-agent | 已完成 | 只拼装作者已写的字，不生成内容 |
 | 安全头与 CSP | `next.config.ts` | backend-agent | 已完成 | 内联脚本必须放行，否则页面不水合（见 DEBT-003 的说明） |
 | AI 工作台地基（P0） | `lib/agent/**`、`lib/llm/**`、`lib/crypto/**`、`lib/repo/conversation.ts`、`app/studio/[id]/workbench/**`、`components/features/DriveControl.tsx`、`scripts/check-workbench.mjs`、`scripts/check-llm.mjs` | content-director-agent | P0 已完成 | 六角色契约、LLM 统一接口、凭证 AES-256-GCM 加密、新表仓储、驾驶控件；不含 LLM 实际编排（P1） |
+| P1 智能写作闭环 | `lib/agent/intents.ts`、`lib/agent/handlers.ts`、`lib/agent/orchestrator.ts`、`app/api/chat/**`、`components/features/ChatWorkspace.tsx`、`ChatComposer.tsx`、`ChatMessageCard.tsx`、`WorkPanel.tsx`、`WorkbenchShell.tsx`、`workbench-view.ts`、`app/studio/[id]/workbench/page.tsx`、`scripts/check-pipeline.mjs`、`scripts/check-pipeline-live.mjs` | content-director-agent | P1 已完成 | 意图路由 + 六角色后台协作 + 素材捕捉 + 草稿 trace 闸门 + 逐章审查 + 三栏界面 + SSE；取消写 status=cancelled；降级不伪造；知识库检索 P2 再接 |
 
 ## 2. 当前任务看板
 
@@ -42,8 +43,9 @@
 | TASK-010 | 固定八条改为数据库驱动的作者规则库（启停/自定义/人工判定） | content-director-agent | 已完成 | TASK-003 TASK-009 | 2026-12-09 16:20 |
 | TASK-011 | 从《写作是门手艺》提炼 57 条书中规则包并接入规则库 | content-director-agent | 已完成 | TASK-010 | 2026-12-10 07:10 |
 | TASK-012 | 归档两份产品方向文档，oil-explore 摸底 + oil-plan 出 L3 改造规格 | content-director-agent | 已完成 | TASK-011 | 2026-12-10 12:20 |
-| TASK-013 | 按 L3 规格 P0–P4 分阶段重构为 AI 原生思想写作工作台 | content-director-agent | 进行中（P0 已完成） | TASK-012 | 2026-12-10 13:05 |
-| TASK-014 | P1 智能写作闭环：主对话空间、六 Agent 编排、素材流、动态工作区三栏 | 待派发 | 待办 | TASK-013 | 2026-12-10 13:05 |
+| TASK-013 | 按 L3 规格 P0–P4 分阶段重构为 AI 原生思想写作工作台 | content-director-agent | 进行中（P0/P1 已完成） | TASK-012 | 2026-12-10 14:15 |
+| TASK-014 | P1 智能写作闭环：主对话空间、六 Agent 编排、素材流、动态工作区三栏 | content-director-agent | 已完成 | TASK-013 | 2026-12-10 14:15 |
+| TASK-015 | P2 个人知识接入：知识库连接、研究员检索带来源与反证、四类来源标签落地 | 待派发 | 待办 | TASK-014 | 2026-12-10 14:15 |
 
 ## 3. 变更记录（Append-only）
 
@@ -73,6 +75,7 @@
 | 2026-12-10 12:20 | content-director-agent | `docs/01-AI写作工具的产品定位与流程设计.md`（新增）、`docs/02-AI辅助写作产品设计文档.md`（新增）、`docs/README.md`（新增）、`docs/00-改造计划-L3.md`（新增）、`LEDGER.md` | 用户拍板把问稿按两份外部产品设计文档重构为 AI 原生思想写作工作台，放弃原「不代写」定位；两份原文逐字归档为长期项目文档（链接 12-17 过期）；按 oil 规范先 oil-explore 三路只读摸底（8 表/16 Action/三栏 Grid 可复用约 60%，拆除 CoachBrief 无正文字段等约束），再 oil-plan 出 L3 规格：P0 地基→P1 写作闭环→P2 知识接入→P3 风格增长→P4 合规打磨；独立挑刺结论 NEEDS_CHANGES，5 类事实/边界/矛盾问题全部修订；11 个待拍板项进 BLK-002，未拍板不派发实现 | TASK-012 |
 | 2026-12-10 12:35 | content-director-agent | `docs/00-改造计划-L3.md`、`LEDGER.md` | 用户拍板 11 项产品决策：Q1 统一文档二 L0–L4 五级、Q2 免密钥默认+自备 Key、Q5 只保留新工作台（未采纳共存过渡推荐）、Q9 核心规则作者签字/书中与自定义规则允许 AI 按证据自判（未采纳全归作者推荐），Q3/Q4/Q6/Q7/Q8/Q10/Q11 按推荐；据 Q5 连带作废原 Q6「保留旧流程不回填」推荐，改为读取时映射+切换抽验+旧路由回退；据 Q9 拆分签字路径并写入导出标注；规格 2.2/2.3/3.4/4/8/9 节同步修订，状态改为开工就绪；BLK-002 关闭、TASK-013 解除阻塞 | TASK-013 |
 | 2026-12-10 13:05 | content-director-agent | `lib/agent/types.ts`、`lib/agent/roles.ts`、`lib/llm/client.ts`、`lib/llm/quota.ts`、`lib/repo/conversation.ts`、`lib/coach/engine.ts`、`lib/coach/questions.ts`、`lib/standard/gates.ts`、`lib/standard/audit.ts`、`lib/db/schema.ts`、`db/schema.sql`、`scripts/migrate.mjs`、`app/studio/[id]/workbench/**`、`components/features/DriveControl.tsx`、`scripts/check-workbench.mjs`、`scripts/check-llm.mjs`、`app/standards/page.tsx`、`README.md`、`package.json`、`LEDGER.md` | 按 L3 规格完成 P0 地基：①拆「不代写」约束——CoachBrief 增可选 drafts（source+trace，空 trace 剔除）、QuestionItem 增可选角色/答案字段、COACH_CONSTITUTION 改为三原则、AI 腔/禁用符号在 L3/L4 降为 warn、框架句自动挡改判部件出现；②建数据底座——纯追加 10 张新表（含 llm_quotas/project_revisions），不动 8 张旧表，新增仓储全带 ownerId 归属校验，版本比对冲突不静默覆盖；③LLM 统一接口——keyless 走环境变量网关缺配置即降级、custom 自备 Key 不限额、空正文抛错不伪装、配额按 owner 每日上限；④六角色契约 + L0–L4 驾驶控件雏形 + workbench 骨架路由；⑤Q9 双签字路径（核心作者签字、非核心 AI 自判可推翻）。所有新参数默认保持旧行为，既有回归零破；三条新回归全过，生产构建与真实会话抽验通过。经两轮独立只读审查（首轮 NEEDS_CHANGES：任务并发 CAS、Q9 签字逻辑、知识源凭证泄露；次轮 NEEDS_CHANGES：推翻优先、AI 自判 source 校验、凭证明文落库），7 项全部修复并回归：update 改 CAS 版本条件、签字改为「机械 pass 前提+作者签字」且推翻优先、凭证改服务端 AES-256-GCM 加密（密钥由 SESSION_SECRET 派生）+ 列表显式列不含 credential；复核收敛 | TASK-013 |
+| 2026-12-10 14:15 | content-director-agent | `lib/agent/intents.ts`、`lib/agent/handlers.ts`、`lib/agent/orchestrator.ts`（新增）、`app/api/chat/route.ts`（新增）、`components/features/ChatWorkspace.tsx`、`ChatComposer.tsx`、`ChatMessageCard.tsx`、`WorkPanel.tsx`、`WorkbenchShell.tsx`、`workbench-view.ts`（新增）、`app/studio/[id]/workbench/page.tsx`（改写）、`scripts/check-pipeline.mjs`、`scripts/check-pipeline-live.mjs`（新增）、`package.json`、`LEDGER.md` | 按 L3 规格完成 P1 智能写作闭环：①编排层——本地意图识别（审查/框架/起草/检索/默认捕捉）路由六角色，主编唯一默认对话对象、专业角色后台产出；作者原话先落库，素材卡 id 回填 trace；草稿只有 isDraft 成功段落才过 filterDrafts，缺 TRACE/引用不存在素材一律拒绝落库；②角色处理——思想教练从本工作台 idea_cards 轮转题库追问（不再错读旧 interviews）、结构编辑按素材 tag 排框架并落位、批判编辑用 checkChapter+buildBrief 逐章报未过项（证据落章节/规则 id、不给总分、不自判 pass）、写作编辑无模型/额度不足即降级人工草稿模式不伪造正文；③接口——POST /api/chat 路由内 requireOwnerId，SSE 逐条推消息 + done，断连吞错无未处理 rejection；④界面——三栏（创作导航/主对话/动态工作区）+ L0–L4 驾驶控件顶栏，四类来源分标签，消息与素材前后端联动；⑤Q5 旧章节直接读旧表映射不回填；⑥取消写 agent_tasks.status=cancelled、已落盘消息保留、未落盘生成丢弃。独立深审首轮 NEEDS_CHANGES 4 条 Must Fix（任务状态恒 done、SSE 断连未处理、思想教练读写表错配、降级说明带 trace 被当草稿）全部修复并二次只读复审 PASS，另修审查漏传 frameworkParts 与零规则误报。回归：typecheck / build / check(43-0-1) / rules / workbench / llm / pipeline(11 项) / guest / token / pipeline-live（真实签名会话建书→工作台→群聊 SSE→落库角色链）全过，测试数据已清理 | TASK-014 |
 
 ## 4. 接口契约
 
@@ -90,6 +93,10 @@
 | `DriveLevel` / `DraftSuggestion` / `RuleSignature` / `AuditOptions` | `lib/agent/types.ts` | content-director-agent | 驾驶控件、朱批、审校、Agent 编排 | 已定稿 | L0–L4 五级；草稿必带 source+trace+role；核心规则签字归作者、非核心可 AI 自判可推翻 |
 | `LLMConfig` / `chat()` / `QuotaStatus` | `lib/llm/client.ts`、`lib/llm/quota.ts` | content-director-agent | 后续 Agent 编排、设置页 | 已定稿 | keyless（环境变量网关，缺配置即降级）+ custom（自备 Key 不限额）；空正文抛错不伪装；配额按 owner 每日上限 |
 | P0 十张新表 | `lib/db/schema.ts`、`db/schema.sql` | backend-agent | `lib/repo/conversation.ts`、`lib/llm/quota.ts` | 已定稿 | messages/agent_tasks/idea_cards/knowledge_sources/style_profiles/works/work_metrics/growth_experiments/llm_quotas/project_revisions；纯追加不改 8 张旧表，凭证密文不下发 |
+| `TurnIntent` / `runTurn` / `TurnResult` | `lib/agent/intents.ts`、`lib/agent/orchestrator.ts` | content-director-agent | `/api/chat`、工作台前端 | 已定稿 | 意图 5 类；一轮返回 messages + addedIdeas + degraded + cancelled；取消写 status=cancelled；作者原话先落库 |
+| `HandlerResult` / `HandlerContext` | `lib/agent/handlers.ts` | content-director-agent | `lib/agent/orchestrator.ts` | 已定稿 | 六角色结构化产出；仅 isDraft=true 的段落套 trace 闸门；降级说明 trace 为空、不冒充正文 |
+| `POST /api/chat`（SSE） | `app/api/chat/route.ts` | content-director-agent | `components/features/ChatWorkspace.tsx` | 已定稿 | 路由内 requireOwnerId；event: message/done/error；断连吞错、已落库消息不受影响；Key 只从服务端 env 读 |
+| `ViewMessage` / `ViewIdea` / `ViewChapter` / `WorkbenchView` | `components/features/workbench-view.ts` | content-director-agent | workbench 页面、ChatWorkspace、WorkPanel | 已定稿 | 日期序列化成字符串；四类来源标签在前端分列，不混写 |
 
 契约变更流程：`改契约 → 台账登记 → 通知所有消费方 → 消费方同步 → 全量 tsc --noEmit 通过`
 
@@ -135,3 +142,6 @@
 | DEBT-002 | 缺 `apple-touch-icon.png` / `icon-192.png` / `icon-512.png`，目前只有矢量 logo | 自检「全套 PNG 图标」 | iOS 添加到主屏时图标可能回退 | 2026-12-06 已跑 `scripts/branding/make_icons.py` 与 `make_sw.py` | 已清偿 |
 | DEBT-003 | 本地开发用 `embedded-postgres`（`npm run db:dev`），不是 Neon | 架构说明（非自检项） | 仅影响本机开发；生产必须用 `DATABASE_URL` 指向 Neon | 部署时切换 | 已说明，非缺陷 |
 | DEBT-004 | 构建时若 `NODE_OPTIONS` 注入了文件系统沙箱 shim，webpack 缓存写入会失败 | 本机验证时发现（`Caching failed for pack`） | 只影响特定沙箱环境，不影响普通机器 | 用 `NODE_OPTIONS= npx next build` 绕过 | 已说明，非缺陷 |
+| DEBT-005 | P1 群聊的 `/api/chat` 只从服务端 env 读 keyless 配置，未接设置页自备 Key（Q2 自备优先） | P1 独立深审 Should Fix | 自备 Key 用户在设置页填 Key 前，起草会走「模型未接入」降级；不影响闭环与既有回归 | P4 打磨阶段接设置页；P0 的 `resolveConfig()` 已支持 custom，接线即可 | 待处理 |
+| DEBT-006 | 起草调用 `consumeQuota` 在 `chat` 之前，取消/模型失败时该次额度不退还 | P1 独立深审 Should Fix | keyless 用户取消或失败会多扣 1 次/天；配额上限 50/天，影响有限且提示可见 | P2/P4 补 `refundQuota` 或在 chat 成功后扣；当前不伪造输出、状态诚实 | 待处理 |
+| DEBT-007 | `setDriveLevel` 走 blind update 无版本 CAS，stage 恒为 `conversation`；Q7「按阶段切换驾驶等级」未落地 | P1 独立深审 Should Fix | 多 Agent 同时切等级可能覆盖；当前工作台单人使用、任务层已有 CAS，风险低 | P2/P3 按阶段持久化时补 CAS 与 stage 写入 | 待处理 |
