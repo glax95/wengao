@@ -65,7 +65,8 @@ export async function createProjectAction(formData: FormData): Promise<void> {
   const project = await createProject(ownerId, parsed.data);
   await initializeProjectRules(ownerId, project.id);
   revalidatePath('/studio');
-  redirect(`/studio/${project.id}/setup`);
+  // 新流程：开题只起工作名，接着进工作台对话；完整立项表单留在 /setup 随时补。
+  redirect(`/studio/${project.id}/workbench`);
 }
 
 /** 立项页的保存：允许分次填，不强制一次填完。 */

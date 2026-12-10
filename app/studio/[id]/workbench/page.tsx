@@ -1,9 +1,11 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { requireOwnerId } from '@/lib/auth/session';
 import { getProject, getBookForExport } from '@/lib/repo/writing';
 import { ensureProjectRevision, listMessages, listIdeaCards } from '@/lib/repo/conversation';
 import { DRIVE_LEVELS, type DriveLevel } from '@/lib/agent/types';
+import { projectGaps } from '@/lib/coach/engine';
 import { DriveControl } from '@/components/features/DriveControl';
 import { WorkbenchShell } from '@/components/features/WorkbenchShell';
 import type {
@@ -22,6 +24,7 @@ export default async function WorkbenchPage({ params }: Props) {
   const project = await getProject(ownerId, id);
   if (!project) notFound();
 
+  const gaps = projectGaps(project);
   const revision = await ensureProjectRevision(ownerId, id);
   const level: DriveLevel = DRIVE_LEVELS.includes(revision.driveLevel as DriveLevel)
     ? (revision.driveLevel as DriveLevel)
@@ -68,6 +71,19 @@ export default async function WorkbenchPage({ params }: Props) {
         <h2 className="display-sm" style={{ fontSize: 22 }}>{project.title}</h2>
         <p className="small muted">先把想法说出来，再决定谁来接手。四类来源分标签，每段草稿都能指回依据。</p>
       </div>
+
+      {gaps.length > 0 && (
+        <div className="coach-next" style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+          <span style={{ flex: 1, minWidth: 240 }}>
+            <strong>地基还缺 {gaps.length} 项：</strong>
+            {gaps.slice(0, 2).join('；')}
+            {gaps.length > 2 ? ' 等' : ''}。不急着现在填。
+          </span>
+          <Link href={`/studio/${id}/setup`} className="btn btn-quiet">
+            去补地基 →
+          </Link>
+        </div>
+      )}
 
       <DriveControl projectId={id} level={level} />
 

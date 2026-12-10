@@ -1,11 +1,10 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { createProjectAction } from '@/app/studio/actions';
-import { ProjectForm } from '@/components/features/ProjectForm';
 
 export const metadata: Metadata = {
-  title: '立项',
-  description: '定命题、读者、承诺、模型类型与框架名。',
+  title: '开始一本新稿子',
+  description: '起个工作名就进工作台，命题、读者和框架以后再补。',
 };
 
 export default function NewProjectPage() {
@@ -15,7 +14,7 @@ export default function NewProjectPage() {
         <span className="inst-topbar-id">WENGAO / NEW PROJECT</span>
         <span className="inst-topbar-status">
           <i className="inst-dot" aria-hidden="true" />
-          SETUP · 07 FIELDS
+          START · JUST A NAME
         </span>
       </div>
 
@@ -23,15 +22,46 @@ export default function NewProjectPage() {
         ← 我的稿子
       </Link>
 
-      <section className="inst-section-head" style={{ marginTop: 18, marginBottom: 28 }}>
-        <span className="inst-k">STAGE 01 / SETUP</span>
-        <h2 style={{ fontSize: 26, margin: '10px 0 8px' }}>先把地基定下来。</h2>
+      <section className="inst-section-head" style={{ marginTop: 18, marginBottom: 24 }}>
+        <span className="inst-k">STAGE 00 / START</span>
+        <h2 style={{ fontSize: 26, margin: '10px 0 8px' }}>先起个名，剩下的边写边想。</h2>
         <p>
-          这一步不写正文，只回答四件事：这本书解决什么问题、写给谁、读完能做什么、用哪一类模型来讲。填不完也没关系，工作台会一直提醒缺哪一项。
+          不用在开题时回答命题、读者、框架和边界。先给稿子一个工作名，进工作台把想法说出来；
+          缺的东西以后在「立项」里一项项补。
         </p>
       </section>
 
-      <ProjectForm action={createProjectAction} submitLabel="建好，去写第一章 →" />
+      <section className="card" style={{ padding: 22 }}>
+        <form action={createProjectAction} style={{ display: 'grid', gap: 16 }}>
+          <div className="field">
+            <label className="label" htmlFor="title">
+              工作名
+              <span className="label-note">随便起，随时能改</span>
+            </label>
+            <input
+              id="title"
+              name="title"
+              className="input"
+              defaultValue="未命名稿子"
+              maxLength={60}
+              required
+              autoFocus
+            />
+          </div>
+          <p className="hint">
+            默认叫「未命名稿子」也行。AI 会先问你问题，不会让你一上来填七项。
+          </p>
+          <div>
+            <button type="submit" className="btn btn-primary btn-lg">
+              开始写起来 →
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <p className="small muted" style={{ marginTop: 16 }}>
+        想先把地基填清楚？创建后从「立项」进入，完整表单还在。
+      </p>
     </main>
   );
 }
