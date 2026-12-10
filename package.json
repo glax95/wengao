@@ -32,7 +32,10 @@
     "check:ablation:live": "node scripts/check-ablation-live.mjs",
     "check:p6-1": "node scripts/check-p6-1.mjs",
     "check:p6-2": "node scripts/check-p6-2.mjs",
-    "check:p6-3": "node scripts/check-p6-3.mjs"
+    "check:p6-3": "node scripts/check-p6-3.mjs",
+    "db:backup": "node --env-file=.env.local scripts/backup.mjs",
+    "db:restore": "node --env-file=.env.local scripts/restore.mjs",
+    "check:p6-4": "node scripts/check-p6-4.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",

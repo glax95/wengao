@@ -11,9 +11,67 @@ import { SESSION_COOKIE, newOwnerId, signOwnerId, verifyOwnerId } from '@/lib/au
  */
 
 const PROTECTED_PREFIXES = ['/studio'];
+const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const MAX_API_BODY = 2 * 1024 * 1024;
+
+/**
+ * 生成一次性 nonce 并同时写入请求头与响应头。
+ * Next.js 在 SSR 时只读请求里的 CSP，自动给框架脚本打上 nonce；
+ * 浏览器只认响应里的 CSP。两边必须是同一个值。
+ */
+function buildCsp(): { nonce: string; header: string } {
+  const nonce = btoa(crypto.randomUUID());
+  const isDev = process.env.NODE_ENV !== 'production';
+  const header = [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ''}`,
+    // 界面大量使用 React inline style；style-src 暂保留 unsafe-inline（登记技术债）。
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    "font-src 'self' data:",
+    "connect-src 'self' https:",
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+  ].join('; ');
+  return { nonce, header };
+}
+
+/** 同源校验：只拦浏览器带 Origin 的跨站写请求；命令行/服务端调用没有 Origin 时按既有鉴权处理。 */
+function isSameOrigin(request: NextRequest): boolean {
+  const origin = request.headers.get('origin');
+  if (!origin) return true;
+  try {
+    const from = new URL(origin);
+    // 只信浏览器/代理设定的 Host（JS 无法改写）或 Next 解析出的 host；
+    // X-Forwarded-Host 是客户端可伪造的普通请求头，绝不参与判断。
+    // 若将来反向代理把 Host 改写成内部地址，需在可信代理层单独处理同源判定。
+    const hosts = [request.headers.get('host'), request.nextUrl.host].filter(Boolean);
+    return hosts.includes(from.host);
+  } catch {
+    return false;
+  }
+}
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  // API 写请求的通用护栏：跨站 Origin 拒绝，请求体超过 2MB 直接 413。
+  // 字段级上限仍在各路由的 Zod schema 里，这里只挡明显滥用。
+  if (pathname.startsWith('/api/') && MUTATION_METHODS.has(request.method)) {
+    if (!isSameOrigin(request)) {
+      return NextResponse.json({ error: '跨站请求已拒绝' }, { status: 403 });
+    }
+    const length = Number(request.headers.get('content-length') ?? 0);
+    if (Number.isFinite(length) && length > MAX_API_BODY) {
+      return NextResponse.json({ error: '请求体过大（上限 2MB）' }, { status: 413 });
+    }
+  }
+
+  const csp = buildCsp();
+  request.headers.set('x-nonce', csp.nonce);
+  request.headers.set('content-security-policy', csp.header);
+
   const secret = process.env.SESSION_SECRET;
   const existing = request.cookies.get(SESSION_COOKIE)?.value;
   const verified = existing ? await verifyOwnerId(existing, secret) : null;
@@ -22,7 +80,9 @@ export async function middleware(request: NextRequest) {
     const url = request.nextUrl.clone();
     url.pathname = '/';
     url.searchParams.set('next', pathname);
-    return NextResponse.redirect(url);
+    const redirect = NextResponse.redirect(url);
+    redirect.headers.set('content-security-policy', csp.header);
+    return redirect;
   }
 
   let issuedToken: string | null = null;
@@ -38,6 +98,7 @@ export async function middleware(request: NextRequest) {
   // 那是另一个响应对象，Set-Cookie 会被丢掉。
   const response = NextResponse.next({ request });
   response.headers.set('x-pathname', pathname);
+  response.headers.set('content-security-policy', csp.header);
 
   if (issuedToken) {
     response.cookies.set(SESSION_COOKIE, issuedToken, {

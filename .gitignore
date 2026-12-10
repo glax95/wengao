@@ -23,5 +23,8 @@ Thumbs.db
 .vscode/
 .pgdata/
 
+# 数据库备份可能含作者数据与凭证密文，绝不进仓库
+backups/
+
 # TypeScript 增量缓存
 tsconfig.tsbuildinfo

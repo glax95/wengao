@@ -1,0 +1,73 @@
+name: p6-regressions
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  regressions:
+    runs-on: ubuntu-latest
+    env:
+      TEST_BASE_URL: http://127.0.0.1:3100
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 准备 CI YAML 校验器
+        run: python3 -m pip install --quiet pyyaml
+
+      - name: 写本地测试环境（非生产密钥）
+        run: |
+          cat > .env.local <<'EOF'
+          DATABASE_URL=postgres://devuser:devuser@127.0.0.1:55432/wengao
+          SESSION_SECRET=ci-only-not-a-production-secret
+          NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3100
+          TEST_BASE_URL=http://127.0.0.1:3100
+          EOF
+
+      - name: 迁移、构建、启动并执行回归
+        run: |
+          set -euo pipefail
+          npm run db:dev > /tmp/wengao-pg.log 2>&1 &
+          for i in $(seq 1 40); do
+            if (echo > /dev/tcp/127.0.0.1/55432) 2>/dev/null; then break; fi
+            sleep 2
+          done
+          if ! (echo > /dev/tcp/127.0.0.1/55432) 2>/dev/null; then cat /tmp/wengao-pg.log; exit 1; fi
+
+          npm run db:migrate
+          npm run build
+          PORT=3100 npm run start > /tmp/wengao-app.log 2>&1 &
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/ || true)
+            if [ "$code" = "200" ]; then break; fi
+            sleep 2
+          done
+          if [ "$code" != "200" ]; then cat /tmp/wengao-app.log; exit 1; fi
+
+          npm run check:p6-4
+          npm run check:guest
+          npm run check:token
+          npm run check:rules
+          npm run check:workbench
+          npm run check:llm
+          npm run check:pipeline
+          npm run check:research
+          npm run check:growth
+          npm run check:polish
+          npm run check:ablation
+          npm run check:p6-1
+          npm run check:p6-2
+          npm run check:p6-3

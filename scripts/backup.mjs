@@ -1,0 +1,61 @@
+/**
+ * 逻辑备份：把 public schema 所有表的行导出为带校验和的 JSON。
+ *
+ * 不依赖本机是否安装 pg_dump（本机 embedded-postgres 就不带它）；
+ * 真实数据来自 DATABASE_URL，空表也会记录列信息，便于 restore.mjs 精确重建。
+ *
+ *   npm run db:backup
+ */
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+import pg from 'pg';
+
+const url = process.env.DATABASE_URL;
+if (!url) {
+  console.error('DATABASE_URL 未配置：先 npm run db:dev，并把它写进 .env.local');
+  process.exit(1);
+}
+
+const client = new pg.Client({ connectionString: url });
+const quote = (name) => `"${String(name).replace(/"/g, '""')}"`;
+
+try {
+  await client.connect();
+  const { rows: tableRows } = await client.query(
+    `select table_name from information_schema.tables
+     where table_schema='public' and table_type='BASE TABLE' order by table_name`,
+  );
+  const tables = {};
+  let total = 0;
+  for (const { table_name: table } of tableRows) {
+    const { rows } = await client.query(`select * from ${quote(table)}`);
+    const { rows: cols } = await client.query(
+      `select column_name, data_type from information_schema.columns
+       where table_schema='public' and table_name=$1 order by ordinal_position`,
+      [table],
+    );
+    tables[table] = {
+      columns: cols.map((c) => ({ name: c.column_name, type: c.data_type })),
+      rows,
+    };
+    total += rows.length;
+  }
+
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-');
+  const dir = path.resolve(process.cwd(), 'backups');
+  await mkdir(dir, { recursive: true });
+  const file = path.join(dir, `wengao-${stamp}.json`);
+  const body = JSON.stringify(
+    { format: 'wengao-backup-v1', createdAt: new Date().toISOString(), tableCount: tableRows.length, rowCount: total, tables },
+    null,
+    2,
+  );
+  await writeFile(file, body + '\n', 'utf8');
+  const checksum = createHash('sha256').update(body + '\n').digest('hex');
+  await writeFile(`${file}.sha256`, `${checksum}  ${path.basename(file)}\n`, 'utf8');
+  console.log(`[backup] ${path.relative(process.cwd(), file)}（${tableRows.length} 表 / ${total} 行）`);
+  console.log(`[backup] SHA-256 ${checksum}`);
+} finally {
+  await client.end();
+}

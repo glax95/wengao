@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import { headers } from 'next/headers';
 import type { ReactNode } from 'react';
 import { Header } from '@/components/layout/Header';
 import { Footer } from '@/components/layout/Footer';
@@ -7,6 +8,9 @@ import { PREFERENCE_BOOTSTRAP } from '@/lib/preferences';
 import './globals.css';
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3000';
+
+// nonce CSP 要求页面在请求时渲染，静态生成时拿不到每请求的 nonce，脚本会被浏览器拦下。
+export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
@@ -54,12 +58,14 @@ export const viewport: Viewport = {
   ],
 };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  // middleware 生成的 nonce 同时写进请求头；首屏这段内联脚本必须显式带上，否则被 CSP 拦截。
+  const nonce = (await headers()).get('x-nonce') ?? undefined;
   return (
     <html lang="zh-CN" suppressHydrationWarning>
       <head>
         {/* hydration 前同步落主题与字号，避免首屏闪白/闪黑。纯本地，不联网。 */}
-        <script dangerouslySetInnerHTML={{ __html: PREFERENCE_BOOTSTRAP }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: PREFERENCE_BOOTSTRAP }} />
       </head>
       <body>
         <Header />

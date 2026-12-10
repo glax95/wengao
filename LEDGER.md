@@ -57,7 +57,7 @@
 | TASK-022 | P6-1 修复现有确定性问题：章节错链、旧文案、复盘退款、env 说明、404、Action 反馈、DNA 错误色、移动端导航 | content-director-agent | 已完成（check:p6-1 加强版全绿 + 深审两轮 PASS） | TASK-021 | 2026-12-10 22:26 |
 | TASK-023 | P6-2 打通真实 AI 写作流程与上下文连续性（WritingContext + AgentHandoff + llm_calls 审计） | content-director-agent | 已完成（check:p6-2 全绿 + 深审两轮 PASS，真实模型待配置） | TASK-022 | 2026-12-10 22:53 |
 | TASK-024 | P6-3 提高消融实验可信度（provenance + 结论状态 + 控制变量） | content-director-agent | 已完成（check:p6-3 全绿 + 深审两轮 PASS，真实模型待配置） | TASK-023 | 2026-12-10 23:36 |
-| TASK-025 | P6-4 工程质量与安全补强（迁移版本化、SSE/CSP、CSRF/限流） | content-director-agent | 待办 | TASK-024 | 2026-12-10 22:26 |
+| TASK-025 | P6-4 工程质量与安全补强（同源/CSP nonce/请求体上限/CI/备份恢复） | content-director-agent | 已完成（check:p6-4 全绿 + 深审修复后复审，备份恢复演练通过） | TASK-024 | 2026-12-10 23:53 |
 | TASK-026 | P6-5 产品体验验收 + 生成 `docs/P6-ITERATION-REPORT.md` | content-director-agent | 待办 | TASK-025 | 2026-12-10 22:26 |
 
 ## 3. 变更记录（Append-only）
@@ -110,7 +110,19 @@
 
 | 2026-12-10 23:36 | content-director-agent | `lib/db/schema.ts`、`db/migrations/0002_p6.sql`（新增）、`lib/repo/ablation-evidence.ts`（新增）、`lib/agent/ablation.ts`、`app/api/ablation/route.ts`、`app/api/ablation/[experimentId]/route.ts`、`app/studio/[id]/ablation/[experimentId]/page.tsx`、`scripts/check-p6-3.mjs`（新增）、`scripts/migrate.mjs`、`package.json`、`LEDGER.md` | P6-3 消融实验可信度：①新增两张纯追加表 ablation_provenance（一实验一条）与 ablation_conclusions（owner+project+rule 主键，状态只前进 pending→preliminary→supported→long_term）走版本化迁移 0002；②`generateVariant` 返回 provenance（model/provider/promptHash/conditions/generationStatus，只存哈希与条件、不存完整 Prompt/Key），建实验路由写溯源，降级/失败如实标记且 ruleAfter.changes 不谎称规则已改；③结论由真实证据推进（非多变量完成实验+明确偏好），只升不降且不污染 P5 的 decidedVariant/rule_preferences；④实验详情展示本次生成条件、Prompt 哈希、规则改前改后、四维评价来源标签（AI 标 model-opinion）与结论状态；⑤溯源/结论审计查询失败不伪装 404，只有明确 NOT_FOUND 才 404。回归：`check:p6-3` 真调仓储/引擎 5 组全绿（迁移表存在、一实验一条+三元组归属+跨项目伪造拒绝+无明文、生成带溯源且降级如实、结论状态机只前进+阈值+证据不回退+并发安全、结论不污染 P5 偏好/decidedVariant）；typecheck / build / check(42-0-2) / workbench / llm / pipeline / research / growth / polish / ablation / p6-1 / p6-2 全过。oil-code-review 深审首轮 2 Must Fix（溯源 experimentId 未三元组校验、结论并发可倒退）+4 Should/Nit 全修，复审 PASS 后补真实跨项目实验 ID 断言与详情页错误分流。**真实模型未配置，消融 B 版生成仍走已有 chat 路径，未在报告宣称真实 AI 通过** | TASK-024 |
 
+| 2026-12-10 23:53 | content-director-agent | `middleware.ts`、`next.config.ts`、`app/layout.tsx`、`scripts/backup.mjs`（新增）、`scripts/restore.mjs`（新增）、`scripts/check-p6-4.mjs`（新增）、`.github/workflows/p6.yml`（新增）、`.gitignore`、`package.json`、`LEDGER.md` | P6-4 工程与安全补强：①中间件对 `/api/` 写请求做同源校验（只信 Next 解析出的 host，拒绝伪造 X-Forwarded-Host）与 2MB content-length 上限；②CSP 改为每请求 nonce，去掉生产 `script-src 'unsafe-inline'`，nonce 同时写请求头供 SSR 打标、写响应头供浏览器校验；首屏偏好脚本显式带 nonce，全站 force-dynamic；③SSE 断连吞错与已落库消息保留纳入回归；④新增逻辑备份/恢复脚本：全表 JSON + 逐字节 SHA-256、表与列结构比对、外键拓扑排序、单事务恢复、生产库二次确认、`backups/` 进 `.gitignore`；本机临时库演练备份→迁移→恢复 30 表 / 2541 行一致，篡改备份被拒；⑤CI 新增 p6.yml：embedded-postgres → migrate → build → 起 3100 → 14 套回归，YAML 语法实检。回归：`check:p6-4` 真 HTTP 验证 CSP/nonce/跨站 403/超大 413/404 + 备份篡改拒绝；typecheck / build / check(42-0-2) / guest / token / rules / workbench / llm / pipeline / research / growth / polish / ablation / p6-1 / p6-2 / p6-3 全过。oil-code-review 深审首轮 1 Must（backups 未忽略）+6 Should 全修后复审 | TASK-025 |
+
+| 2026-12-11 00:01 | content-director-agent | `middleware.ts`、`scripts/restore.mjs`、`scripts/check-p6-4.mjs`、`LEDGER.md` | P6-4 复审补强：同源判定补充「代理改写 Host 时需可信代理层处理」边界说明；restore 改为先逐字节校验再解析 JSON，校验用 Buffer 而非 utf8 字符串；`check:p6-4` 补非本机库恢复需二次确认的运行时断言；临时库再次完成 30 表 / 2541 行恢复演练。复审 PASS，无 Must Fix | TASK-025 |
+
 ## 4. 接口契约
+
+### 备份与恢复（P6-4）
+
+- 备份：`npm run db:backup` → `backups/wengao-<时间戳>.json` + 同名 `.sha256`。导出 public schema 全部表的行与列类型，不依赖本机 `pg_dump`；`backups/` 已加入 `.gitignore`，凭证密文绝不进仓库。
+- 恢复：`node --env-file=.env.local scripts/restore.mjs --file backups/<备份>.json --i-know-this-overwrites`。先逐字节校验 checksum、比对表名与列名、按外键拓扑排序，再在单事务内 `TRUNCATE` + 插入；任一步失败 `ROLLBACK`。
+- 生产恢复：目标库非本机回环地址时，还须显式 `ALLOW_PRODUCTION_RESTORE=1`，防止误操作打到线上。
+- 迁移前顺序：**先备份 → 再迁移 → 最后验证行数**。迁移脚本本身在生产路径拒绝 `db:reset`。
+- 本机演练结果（2026-12-10）：备份 30 表 / 2541 行；在临时库 `wengao_restore_test` 完成迁移 + 恢复，行数一致；篡改备份（尾部加空格）被校验和拒绝。
 
 | 契约名 | 类型 / 定义位置 | 提供方 | 消费方 | 状态 | 备注 |
 |---|---|---|---|---|---|
@@ -194,3 +206,6 @@
 | DEBT-011 | `globals.css` 字号调节用 `zoom: var(--font-scale)` 作用于 body：zoom 会新建包含块，可能影响 `position: fixed` 底栏与 `position: sticky` 粘性元素的定位基准；双主题 headless 截图（1440×1000）未见错位 | P4 独立深审 Should Fix #7 | 极端字号档位与窄屏固定底栏可能有视觉偏移；不影响数据、鉴权与内容纪律 | 后续改字号实现为根字号/em 体系并做窄屏真机回归 | 待处理（用户验收通过，P4 登记不修） |
 | DEBT-012 | P6-2 的统一调用层 `invokeModel` 已接起草路径；P6-3 消融只新增 provenance 审计，生成仍走自身 chat+配额路径；复盘（retrospective.ts）亦未统一走 invokeModel | P6-2 规格 3.1「起草/消融/复盘统一 helper」 vs P6-3 实际实现 | 退款与审计口径在三条路径可能分化；P6-1 复盘退款与 P6-3 消融 provenance/退款均已验证，暂无线上数据风险 | 后续单独收敛复盘与消融到 invokeModel，不推倒已验证路径；收敛前报告中不宣称「三路径统一」 | 待处理（P6-3 登记延期，不影响本阶段交付） |
 | DEBT-013 | 真实模型凭证未配置（LLM_KEYLESS_ENDPOINT/TOKEN 缺失，llm_settings 空），所有 AI 能力只验证到调用链/降级/重试，未做真实模型冒烟 | P6 规格「真实 AI」验收项 | 无法证明真实模型输出质量与端到端可用；界面与报告须标 PENDING，不得宣称「真实 AI 已通过」 | 待 REQ-002（Neon 连接串与域名）+ 真实凭证配置后补冒烟 | 待处理（持续阻塞，非代码缺陷） |
+| DEBT-014 | nonce CSP 的 `style-src` 仍保留 `'unsafe-inline'` | 界面大量 React inline `style={{}}`，改用 nonce/哈希需逐处改 class | 样式注入面仍存在；脚本注入已由 nonce 收敛 | 后续把 inline style 收口到 CSS 变量/类名，再上 style nonce | 待处理（P6-4 深审登记，不影响脚本安全） |
+| DEBT-015 | API 写请求只按 `content-length` 挡超大 body；chunked/缺失长度可绕过中间件，API 仍无全局频率限制 | P6-4 同源与体积护栏的实现边界 | 滥用者可用流式请求绕过 2MB 护栏；字段级 Zod 上限仍在 | 部署层（网关/账号体系）加请求体与频率限制；不要把当前护栏当成完整限流 | 待处理（P6-4 深审登记，需部署层配合） |
+| DEBT-016 | nonce CSP 要求 `force-dynamic`，静态页优化与 CDN 缓存收益让出 | P6-4 全站动态渲染 | 首屏每次请求现渲染，吞吐与缓存效率低于静态生成 | 后续若上 CDN，评估 SRI 哈希 CSP 或按路由拆分静态/动态策略 | 待处理（P6-4 深审登记，功能与安全优先） |
