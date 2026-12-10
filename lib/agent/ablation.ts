@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { chat, isConfigured, LLMError, type LLMConfig } from '@/lib/llm/client';
 import { consumeQuota, refundQuota } from '@/lib/llm/quota';
 import { checkChapter } from '@/lib/standard/gates';
@@ -91,7 +92,21 @@ export type VariantResult = {
   multiVariable: boolean;
   degraded: boolean;
   reason: string;
+  /** P6-3 溯源：只含模型名/哈希/摘要，不含完整 Prompt 与明文 Key */
+  provenance?: {
+    model: string;
+    provider: string;
+    promptHash: string;
+    params: Record<string, unknown>;
+    conditions: Record<string, unknown>;
+    generationStatus: string;
+  };
 };
+
+/** 对 Prompt 做稳定哈希，只存摘要不存全文。 */
+function promptFingerprint(system: string, user: string): string {
+  return createHash('sha256').update(JSON.stringify([system, user])).digest('hex');
+}
 
 /**
  * 生成实验版本 B：基于原章内容、结构与素材，只关目标规则。
@@ -106,16 +121,24 @@ export async function generateVariant(input: {
   fetchImpl?: typeof fetch | undefined;
   signal?: AbortSignal | undefined;
 }): Promise<VariantResult> {
-  const fail = (reason: string, degraded = true): VariantResult => ({
+  const fail = (reason: string, degraded = true, status = 'failed', promptHash = ''): VariantResult => ({
     ok: false,
     body: '',
     trace: [],
     multiVariable: false,
     degraded,
     reason,
+    provenance: {
+      model: input.config?.model ?? '',
+      provider: input.config?.provider ?? '',
+      promptHash,
+      params: {},
+      conditions: { ideaCount: input.ideaIds.length, chapterIdx: input.chapter.idx },
+      generationStatus: status,
+    },
   });
-  if (!isConfigured(input.config)) return fail('模型未接入，本次只能手动对照');
-  if (input.ideaIds.length === 0) return fail('没有可引用的素材，先存几条观点再实验');
+  if (!isConfigured(input.config)) return fail('模型未接入，本次只能手动对照', true, 'degraded');
+  if (input.ideaIds.length === 0) return fail('没有可引用的素材，先存几条观点再实验', true, 'degraded');
 
   const sources = input.ideaIds.map((id, i) => `[${i + 1}] ${id}`).join('\n');
   const system = [
@@ -134,13 +157,23 @@ export async function generateVariant(input: {
     sources,
   ].join('\n');
 
+  const promptHash = promptFingerprint(system, user);
+  const successProv = {
+    model: input.config!.model,
+    provider: input.config!.provider,
+    promptHash,
+    params: { temperature: input.config!.temperature, maxTokens: input.config!.maxTokens },
+    conditions: { ideaCount: input.ideaIds.length, chapterIdx: input.chapter.idx, targetRule: input.design.ruleId },
+    generationStatus: 'ok',
+  };
+
   let charged = false;
   let refunded = false;
   let quotaDay = '';
   try {
     if (input.config!.provider === 'keyless') {
       const quota = await consumeQuota(input.ownerId, input.config!.provider);
-      if (!quota.allowed) return fail('今天的免密钥额度已用完，可稍后重试或改用自备 Key');
+      if (!quota.allowed) return fail('今天的免密钥额度已用完，可稍后重试或改用自备 Key', true, 'degraded', promptHash);
       charged = quota.allowed;
       quotaDay = quota.day;
     }
@@ -167,17 +200,17 @@ export async function generateVariant(input: {
     const body = (marker ? result.text.slice(0, marker.index) : result.text).trim();
     if (!body) {
       await refundOnce();
-      return fail('模型这次没有给出可用正文，本次不落库');
+      return fail('模型这次没有给出可用正文，本次不落库', true, 'failed', promptHash);
     }
     if (!marker || rawIds === '无' || rawIds === '无。') {
       await refundOnce();
-      return fail('模型没有给出可溯源的 TRACE，本次不落库');
+      return fail('模型没有给出可溯源的 TRACE，本次不落库', true, 'failed', promptHash);
     }
     const valid = new Set(input.ideaIds);
     const trace = [...new Set(rawIds.split(/[,，\s]+/).filter((id) => valid.has(id)))];
     if (trace.length === 0) {
       await refundOnce();
-      return fail('TRACE 引用的素材不存在，本次不落库');
+      return fail('TRACE 引用的素材不存在，本次不落库', true, 'failed', promptHash);
     }
     // 独立闸门：草稿必须带有效 trace，且不能因驾驶等级放宽。
     const safe = filterDrafts([
@@ -185,7 +218,7 @@ export async function generateVariant(input: {
     ]);
     if (safe.length === 0) {
       await refundOnce();
-      return fail('草稿未通过来源闸门，本次不落库');
+      return fail('草稿未通过来源闸门，本次不落库', true, 'failed', promptHash);
     }
     // 多变量检测：对照版本里出现别的规则强迹象即标不可归因。
     const multiVariable = detectMultiVariable(body, input.design.ruleId, input.ideaIds);
@@ -196,6 +229,7 @@ export async function generateVariant(input: {
       multiVariable,
       degraded: false,
       reason: '',
+      provenance: successProv,
     };
   } catch (err) {
     const reason =
@@ -208,7 +242,7 @@ export async function generateVariant(input: {
         /* 同上 */
       }
     }
-    return fail(reason);
+    return fail(reason, true, 'failed', promptHash);
   }
 }
 

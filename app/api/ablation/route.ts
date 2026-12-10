@@ -13,6 +13,7 @@ import {
   setExperimentStatus,
 } from '@/lib/repo/ablation';
 import { designExperiment, generateVariant, type ChapterSource } from '@/lib/agent/ablation';
+import { putProvenance } from '@/lib/repo/ablation-evidence';
 
 /**
  * 消融实验入口（P5，Q12=A 用户主动触发、Q14=A 确定性提示）。
@@ -122,6 +123,34 @@ export async function POST(request: Request) {
       design,
       chapter: source,
       ideaIds,
+    });
+
+    // P6-3 溯源：无论成败都记录本次模型/Prompt哈希/生成条件/规则前后状态；
+    // 只写审计表，不改变 P5 apply/restore 的 CAS 与偏好语义。
+    const prov = result.provenance;
+    await putProvenance({
+      ownerId,
+      projectId,
+      experimentId: exp.id,
+      ruleId: rule.uuid ?? rule.id,
+      model: prov?.model ?? config?.model ?? '',
+      provider: prov?.provider ?? config?.provider ?? '',
+      promptHash: prov?.promptHash ?? '',
+      params: prov?.params ?? {},
+      ruleBefore: { ruleId: rule.uuid ?? rule.id, name: rule.name, enabled: true },
+      // 只有真正生成了 B 版才记录「规则已关闭」；降级/失败不谎称改动。
+      ruleAfter: result.ok
+        ? { ruleId: rule.uuid ?? rule.id, name: rule.name, enabledForVariant: false, changes: [rule.name] }
+        : { ruleId: rule.uuid ?? rule.id, name: rule.name, enabledForVariant: true, changes: [] },
+      conditions: {
+        ...(prov?.conditions ?? {}),
+        multiVariable: result.multiVariable,
+        chapterIdx: chapter.idx,
+      },
+      generationStatus: prov?.generationStatus ?? (result.ok ? 'ok' : 'failed'),
+    }).catch((err) => {
+      // 溯源失败不阻断实验主流程，但必须留痕，避免审计静默缺失。
+      console.error('[ablation] 写溯源失败', { experimentId: exp.id, err });
     });
 
     if (!result.ok) {

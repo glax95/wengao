@@ -567,6 +567,57 @@ export const llmCalls = pgTable(
   ],
 );
 
+/**
+ * P6-3 消融实验溯源：一实验一条，只读审计。
+ * 不参与也不改变 P5 apply/restore 的 CAS 与快照路径。
+ */
+export const ablationProvenance = pgTable(
+  'ablation_provenance',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    experimentId: uuid('experiment_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    ownerId: uuid('owner_id').notNull(),
+    ruleId: uuid('rule_id').notNull(),
+    /** 生成版本 B 时用的模型与提示哈希；不存完整 Prompt 与明文 Key */
+    model: text('model').notNull().default(''),
+    provider: text('provider').notNull().default(''),
+    promptHash: text('prompt_hash').notNull().default(''),
+    params: jsonb('params').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    /** 目标规则改前/改后状态，用于核对是否只动一条 */
+    ruleBefore: jsonb('rule_before').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    ruleAfter: jsonb('rule_after').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    /** 上下文哈希与生成条件摘要 */
+    conditions: jsonb('conditions').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    /** ok / degraded / failed */
+    generationStatus: text('generation_status').notNull().default('pending'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('ablation_provenance_experiment_unique').on(t.experimentId, t.ownerId),
+    index('ablation_provenance_owner_project_idx').on(t.ownerId, t.projectId),
+  ],
+);
+
+/**
+ * P6-3 规则结论状态：独立证据状态，只前进不后退。
+ * 不写 decidedVariant、不写 rule_preferences——不改变 P5「偏好只由 preference 写、complete 只标完成」语义。
+ */
+export const ablationConclusions = pgTable(
+  'ablation_conclusions',
+  {
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    ruleId: uuid('rule_id').notNull(),
+    /** pending → preliminary → supported → long_term */
+    status: text('status').notNull().default('pending'),
+    evidenceCount: integer('evidence_count').notNull().default(0),
+    summary: text('summary').notNull().default(''),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.ownerId, t.projectId, t.ruleId] })],
+);
+
 export type ProjectRow = typeof projects.$inferSelect;
 export type ChapterRow = typeof chapters.$inferSelect;
 export type InterviewRow = typeof interviews.$inferSelect;
@@ -593,3 +644,5 @@ export type RulePreferenceRow = typeof rulePreferences.$inferSelect;
 export type WritingContextSnapshotRow = typeof writingContextSnapshots.$inferSelect;
 export type AgentHandoffRow = typeof agentHandoffs.$inferSelect;
 export type LlmCallRow = typeof llmCalls.$inferSelect;
+export type AblationProvenanceRow = typeof ablationProvenance.$inferSelect;
+export type AblationConclusionRow = typeof ablationConclusions.$inferSelect;

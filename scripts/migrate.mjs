@@ -59,7 +59,7 @@ try {
   if (reset) {
     console.log('[migrate] 本地 reset：删除旧表 …');
     await client.query(
-      'DROP TABLE IF EXISTS writing_context_snapshots, agent_handoffs, llm_calls, schema_migrations, rule_preferences, ablation_evaluations, ablation_versions, ablation_experiments, rule_meta, llm_settings, project_revisions, llm_quotas, growth_experiments, work_metrics, works, style_profiles, knowledge_sources, idea_cards, agent_tasks, messages, rule_judgments, project_rules, rules, audits, interviews, chapters, projects, users CASCADE',
+      'DROP TABLE IF EXISTS ablation_conclusions, ablation_provenance, writing_context_snapshots, agent_handoffs, llm_calls, schema_migrations, rule_preferences, ablation_evaluations, ablation_versions, ablation_experiments, rule_meta, llm_settings, project_revisions, llm_quotas, growth_experiments, work_metrics, works, style_profiles, knowledge_sources, idea_cards, agent_tasks, messages, rule_judgments, project_rules, rules, audits, interviews, chapters, projects, users CASCADE',
     );
   }
 

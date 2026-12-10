@@ -21,6 +21,7 @@ import {
   type ExperimentStatus,
 } from '@/lib/repo/ablation';
 import { analyzeDifference, evaluateDeterministic } from '@/lib/agent/ablation';
+import { getConclusion, getProvenance, refreshConclusionFromEvidence } from '@/lib/repo/ablation-evidence';
 
 /**
  * 单次消融实验（P5）：GET 取全部对照/评价；POST 按 action 记偏好、生成评价、应用回写、回滚、导出。
@@ -47,6 +48,36 @@ function fail(err: unknown): NextResponse {
   return NextResponse.json({ error: message }, { status: notFound ? 404 : 400 });
 }
 
+/** P6-3：按本规则真实实验/偏好证据推进结论状态，不写回 decidedVariant 或偏好表。 */
+async function syncConclusion(
+  ownerId: string,
+  projectId: string,
+  ruleId: string,
+): Promise<void> {
+  try {
+    const [experiments, preferences] = await Promise.all([
+      listExperiments(ownerId, projectId, ruleId),
+      listRulePreferences(ownerId, projectId),
+    ]);
+    const done = experiments.filter((e) => e.status === 'done');
+    const nonMultiDone = done.filter((e) => !e.multiVariable).length;
+    const explicit = preferences.filter(
+      (p) => p.ruleId === ruleId && (p.preference === 'keep' || p.preference === 'drop'),
+    ).length;
+    await refreshConclusionFromEvidence({
+      ownerId,
+      projectId,
+      ruleId,
+      doneExperiments: done.length,
+      nonMultiVariableDone: nonMultiDone,
+      explicitPreferences: explicit,
+    });
+  } catch (err) {
+    // 结论状态是辅助证据视图，失败不影响 P5 实验主流程，但必须留痕。
+    console.error('[ablation] 推进结论状态失败', { ownerId, projectId, ruleId, err });
+  }
+}
+
 export async function GET(request: Request, { params }: Ctx) {
   const ownerId = await requireOwnerId();
   const { experimentId } = await params;
@@ -55,16 +86,20 @@ export async function GET(request: Request, { params }: Ctx) {
   if (!projectId) return NextResponse.json({ error: '缺少 projectId' }, { status: 400 });
   try {
     const exp = await requireExperiment(ownerId, projectId, experimentId);
-    const [versions, evaluations, preferences, history] = await Promise.all([
+    const [versions, evaluations, preferences, history, provenance, conclusion] = await Promise.all([
       listVersions(ownerId, projectId, experimentId),
       listEvaluations(ownerId, projectId, experimentId),
       listRulePreferences(ownerId, projectId),
       listExperiments(ownerId, projectId, exp.ruleId),
+      getProvenance(ownerId, projectId, experimentId),
+      getConclusion(ownerId, projectId, exp.ruleId),
     ]);
     return NextResponse.json({
       experiment: exp,
       versions,
       evaluations,
+      provenance,
+      conclusion,
       rulePreference: preferences.find((p) => p.ruleId === exp.ruleId) ?? null,
       history: history.map((e) => ({
         id: e.id,
@@ -125,6 +160,7 @@ export async function POST(request: Request, { params }: Ctx) {
         evidence: [experimentId],
         opinionFlag: false,
       });
+      await syncConclusion(ownerId, body.projectId, exp.ruleId);
       return NextResponse.json({ preference: pref, experiment: updated });
     }
 
@@ -134,6 +170,7 @@ export async function POST(request: Request, { params }: Ctx) {
         status: 'done',
         expectedVersion: exp.version,
       });
+      await syncConclusion(ownerId, body.projectId, exp.ruleId);
       return NextResponse.json({ experiment: updated });
     }
 
