@@ -58,7 +58,7 @@
 | TASK-023 | P6-2 打通真实 AI 写作流程与上下文连续性（WritingContext + AgentHandoff + llm_calls 审计） | content-director-agent | 已完成（check:p6-2 全绿 + 深审两轮 PASS，真实模型待配置） | TASK-022 | 2026-12-10 22:53 |
 | TASK-024 | P6-3 提高消融实验可信度（provenance + 结论状态 + 控制变量） | content-director-agent | 已完成（check:p6-3 全绿 + 深审两轮 PASS，真实模型待配置） | TASK-023 | 2026-12-10 23:36 |
 | TASK-025 | P6-4 工程质量与安全补强（同源/CSP nonce/请求体上限/CI/备份恢复） | content-director-agent | 已完成（check:p6-4 全绿 + 深审修复后复审，备份恢复演练通过） | TASK-024 | 2026-12-10 23:53 |
-| TASK-026 | P6-5 产品体验验收 + 生成 `docs/P6-ITERATION-REPORT.md` | content-director-agent | 进行中（P6-5 验收通过，报告撰写中） | TASK-025 | 2026-12-11 00:17 |
+| TASK-026 | P6-5 产品体验验收 + 生成 `docs/P6-ITERATION-REPORT.md` | content-director-agent | 已完成（验收全绿，报告已落盘并交付审查） | TASK-025 | 2026-12-11 00:18 |
 
 ## 3. 变更记录（Append-only）
 
@@ -115,6 +115,8 @@
 | 2026-12-11 00:01 | content-director-agent | `middleware.ts`、`scripts/restore.mjs`、`scripts/check-p6-4.mjs`、`LEDGER.md` | P6-4 复审补强：同源判定补充「代理改写 Host 时需可信代理层处理」边界说明；restore 改为先逐字节校验再解析 JSON，校验用 Buffer 而非 utf8 字符串；`check:p6-4` 补非本机库恢复需二次确认的运行时断言；临时库再次完成 30 表 / 2541 行恢复演练。复审 PASS，无 Must Fix | TASK-025 |
 
 | 2026-12-11 00:17 | content-director-agent | `lib/agent/intents.ts`、`scripts/check-p6-5.mjs`（新增）、`.github/workflows/p6.yml`、`package.json`、`LEDGER.md` | P6-5 产品体验验收：①真实签名会话走「起步→想法→追问→检索→框架→改观点→起草→审查→恢复→审校→导出」11 段，解析 SSE done 事件断言意图/角色/降级原因，检查观点卡、知识源命中与出处、章节正文导出；②桌面与移动端分别以 UA 访问工作台并做响应式 CSS 断言，明确标注为 UA+CSS 验收而非真机；③验收发现「找素材」在标签里有但意图正则未收录，已补进 research 模式（优先级仍在 review/outline/draft 之后）；④脚本清理 20 张项目表 + 7 张作者表，单表失败不中断且始终关连接。回归：`check:p6-5` 全绿（起草如实标记「模型未配置」降级，不宣称真实 AI 通过），typecheck / build / check(42-0-2) / pipeline / p6-1~p6-4 全过。深审首轮 3 P1+2 P2 全修，复审 PASS | TASK-026 |
+
+| 2026-12-11 00:18 | content-director-agent | `docs/P6-ITERATION-REPORT.md`（新增）、`LEDGER.md` | 生成 P6 最终迭代报告：按五阶段列出实际完成功能、提交/文件清单、6 张新表与迁移保护、验证矩阵、真实模型 PENDING、未完成事项与 DEBT-012~016、下一阶段建议；明确区分「本地实现通过」「真实 AI 通过」「公网上线」三种状态，不提前宣称消融 V2/V3 与三路径统一。P6 全阶段收官 | TASK-026 |
 
 ## 4. 接口契约
 
