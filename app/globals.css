@@ -245,12 +245,32 @@ button {
 }
 
 @media (max-width: 720px) {
-  .brand-sub,
-  .nav .nav-hide {
+  .brand-sub {
     display: none;
   }
+  .site-header-inner {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 58px;
+    gap: 8px 12px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+  /* 小屏不藏入口：主导航单独一行横向滚动，核心模块始终可达。 */
   .nav {
-    gap: 14px;
+    width: 100%;
+    margin-left: 0;
+    gap: 16px;
+    overflow-x: auto;
+    white-space: nowrap;
+    padding-bottom: 2px;
+  }
+  .nav a {
+    flex: 0 0 auto;
+  }
+  /* 小屏三个次级入口（standards / about / settings）也保留，横向滚动可达。 */
+  .nav .nav-hide {
+    display: inline-flex;
   }
 }
 
@@ -670,6 +690,24 @@ button {
   font-size: 13.5px;
   line-height: 1.7;
   color: var(--inst-ink);
+}
+
+.action-notice {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 14px 0;
+  padding: 11px 14px;
+  background: rgba(var(--inst-green-rgb), 0.07);
+  border-left: 2px solid var(--inst-green);
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--inst-ink);
+}
+
+.action-notice-error {
+  background: rgba(var(--inst-coral-rgb), 0.08);
+  border-left-color: var(--inst-coral);
 }
 
 /* ---------- 稿纸屏 ---------- */

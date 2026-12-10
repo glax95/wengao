@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { notFound } from 'next/navigation';
 import { requireOwnerId } from '@/lib/auth/session';
 import { getBookForExport } from '@/lib/repo/writing';
 import {
@@ -10,14 +11,21 @@ import {
 import { ClaimField } from '@/components/features/ClaimField';
 import { checkChapter } from '@/lib/standard/gates';
 import { listEnabledRules } from '@/lib/repo/rules';
+import { ActionNotice } from '@/components/features/ActionNotice';
 
 export const metadata: Metadata = { title: '章纲' };
 
-export default async function OutlinePage({ params }: { params: Promise<{ id: string }> }) {
+type Props = {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ notice?: string; error?: string }>;
+};
+
+export default async function OutlinePage({ params, searchParams }: Props) {
   const { id } = await params;
+  const { notice, error } = await searchParams;
   const ownerId = await requireOwnerId();
   const book = await getBookForExport(ownerId, id);
-  if (!book) return null;
+  if (!book) notFound();
 
   const { project, chapters } = book;
   const rules = await listEnabledRules(ownerId, id);
@@ -26,6 +34,7 @@ export default async function OutlinePage({ params }: { params: Promise<{ id: st
 
   return (
     <div style={{ padding: '28px 0 80px' }}>
+      <ActionNotice notice={notice} error={error} />
       <div
         style={{
           display: 'flex',
@@ -59,6 +68,7 @@ export default async function OutlinePage({ params }: { params: Promise<{ id: st
         </div>
       ) : (
         <form action={saveAll} style={{ display: 'grid', gap: 14 }}>
+          <input type="hidden" name="returnTo" value={`/studio/${project.id}/outline`} />
           {chapters.map((chapter) => {
             const report = checkChapter({
               claim: chapter.claim,
@@ -145,6 +155,7 @@ export default async function OutlinePage({ params }: { params: Promise<{ id: st
         action={addOne}
         style={{ marginTop: 22, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}
       >
+        <input type="hidden" name="returnTo" value={`/studio/${project.id}/outline`} />
         <input
           name="title"
           className="input"

@@ -3,15 +3,21 @@ import Link from 'next/link';
 import { requireOwnerId } from '@/lib/auth/session';
 import { listProjectsWithStats } from '@/lib/repo/writing';
 import { formatHanCount, formatRelative } from '@/lib/format';
+import { ActionNotice } from '@/components/features/ActionNotice';
 
 export const metadata: Metadata = {
   title: '我的稿子',
   description: '你正在写的书稿、章节进度与门禁状态。',
 };
 
-export default async function StudioPage() {
+export default async function StudioPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ notice?: string; error?: string }>;
+}) {
   const ownerId = await requireOwnerId();
   const projects = await listProjectsWithStats(ownerId);
+  const { notice, error } = await searchParams;
 
   return (
     <main className="shell" style={{ padding: '28px 28px 80px' }}>
@@ -22,6 +28,8 @@ export default async function StudioPage() {
           LOCAL SESSION · {String(projects.length).padStart(2, '0')} PROJECTS
         </span>
       </div>
+
+      <ActionNotice notice={notice} error={error} />
 
       <div
         style={{

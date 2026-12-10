@@ -16,11 +16,14 @@ export function DnaPanel({
 }) {
   const [profile, setProfile] = useState(initialProfile);
   const [busy, setBusy] = useState(false);
+  // 成功与失败分状态：错误用珊瑚色强调，成功用常规正文色，不能一律当错误处理。
   const [notice, setNotice] = useState('');
+  const [noticeError, setNoticeError] = useState(false);
 
   async function recompute() {
     setBusy(true);
     setNotice('');
+    setNoticeError(false);
     try {
       const res = await fetch('/api/dna', {
         method: 'POST',
@@ -30,12 +33,14 @@ export function DnaPanel({
       const data = (await res.json()) as { profile?: DnaProfileView; error?: string };
       if (!res.ok || !data.profile) {
         setNotice(data.error ?? '重算失败');
+        setNoticeError(true);
         return;
       }
       setProfile(data.profile);
       setNotice('已按这本书的作者正文与观点重算画像。');
     } catch {
       setNotice('网络错误，请重试');
+      setNoticeError(true);
     } finally {
       setBusy(false);
     }
@@ -61,7 +66,14 @@ export function DnaPanel({
             {busy ? '统计中…' : '按这本书重算'}
           </button>
         </div>
-        {notice && <p className="small" style={{ marginTop: 10, color: 'var(--inst-green)' }}>{notice}</p>}
+        {notice && (
+          <p
+            className="small"
+            style={{ marginTop: 10, color: noticeError ? 'var(--inst-coral)' : undefined }}
+          >
+            {notice}
+          </p>
+        )}
         <p className="tiny muted" style={{ marginTop: 8 }}>
           画像按作者保存，跨全书累计；只统计你本人写的正文与观点——AI 草稿和外部资料不进画像。
         </p>

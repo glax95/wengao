@@ -1,19 +1,27 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { notFound } from 'next/navigation';
 import { requireOwnerId } from '@/lib/auth/session';
 import { getProject } from '@/lib/repo/writing';
 import { saveProjectAction } from '@/app/studio/actions';
 import { ProjectForm } from '@/components/features/ProjectForm';
+import { ActionNotice } from '@/components/features/ActionNotice';
 import { projectGaps } from '@/lib/coach/engine';
 import { modelTypeById, familyById } from '@/lib/standard/taxonomy';
 
 export const metadata: Metadata = { title: '立项' };
 
-export default async function SetupPage({ params }: { params: Promise<{ id: string }> }) {
+type Props = {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ notice?: string; error?: string }>;
+};
+
+export default async function SetupPage({ params, searchParams }: Props) {
   const { id } = await params;
+  const { notice, error } = await searchParams;
   const ownerId = await requireOwnerId();
   const project = await getProject(ownerId, id);
-  if (!project) return null;
+  if (!project) notFound();
 
   const gaps = projectGaps(project);
   const model = project.modelType ? modelTypeById(project.modelType) : undefined;
@@ -42,6 +50,8 @@ export default async function SetupPage({ params }: { params: Promise<{ id: stri
         </Link>
       </div>
 
+      <ActionNotice notice={notice} error={error} />
+
       {gaps.length > 0 ? (
         <div className="coach-next" style={{ marginBottom: 22 }}>
           <strong>还缺 {gaps.length} 项：</strong>
@@ -67,6 +77,7 @@ export default async function SetupPage({ params }: { params: Promise<{ id: stri
 
       <ProjectForm
         action={boundAction}
+        returnTo={`/studio/${id}/setup`}
         submitLabel="保存立项"
         initial={{
           title: project.title,

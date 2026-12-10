@@ -24,10 +24,12 @@ export function ProjectForm({
   action,
   initial,
   submitLabel,
+  returnTo,
 }: {
   action: (formData: FormData) => void | Promise<void>;
   initial?: Partial<ProjectFormValues>;
   submitLabel: string;
+  returnTo?: string | undefined;
 }) {
   const [modelType, setModelType] = useState(initial?.modelType ?? '');
   const [frameworkName, setFrameworkName] = useState(initial?.frameworkName ?? '');
@@ -41,6 +43,7 @@ export function ProjectForm({
 
   return (
     <form action={action} style={{ display: 'grid', gap: 26 }}>
+      {returnTo ? <input type="hidden" name="returnTo" value={returnTo} /> : null}
       <div className="field">
         <label className="label" htmlFor="title">
           书名

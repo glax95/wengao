@@ -77,7 +77,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   if (rules.length > 0) lines.push(makeStandardBlock(rules), '');
   lines.push(`审校：${auditSummary(auditItems, rules)}（${passed} / ${auditItems.length}）`, '');
   lines.push(`导出时间：${formatChineseDate(new Date())}`, '');
-  lines.push('本文件由「问稿」导出。教练只提问、只判定，未代写任何一句。', '');
+  lines.push('本文件由「问稿」导出。正文均可追溯到作者观点或素材，规则判定见上文。', '');
 
   const markdown = lines.join('\n');
   const filename = encodeURIComponent(`${project.title}-${formatChineseDate(new Date())}.md`);

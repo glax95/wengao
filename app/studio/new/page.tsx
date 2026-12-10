@@ -1,13 +1,19 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { createProjectAction } from '@/app/studio/actions';
+import { ActionNotice } from '@/components/features/ActionNotice';
 
 export const metadata: Metadata = {
   title: '开始一本新稿子',
   description: '起个工作名就进工作台，命题、读者和框架以后再补。',
 };
 
-export default function NewProjectPage() {
+export default async function NewProjectPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ notice?: string; error?: string }>;
+}) {
+  const { notice, error } = await searchParams;
   return (
     <main className="shell-narrow" style={{ padding: '28px 28px 80px' }}>
       <div className="inst-topbar" style={{ margin: '-28px -28px 24px', padding: '0 12px' }}>
@@ -21,6 +27,8 @@ export default function NewProjectPage() {
       <Link href="/studio" className="btn btn-quiet" style={{ paddingLeft: 0 }}>
         ← 我的稿子
       </Link>
+
+      <ActionNotice notice={notice} error={error} />
 
       <section className="inst-section-head" style={{ marginTop: 18, marginBottom: 24 }}>
         <span className="inst-k">STAGE 00 / START</span>

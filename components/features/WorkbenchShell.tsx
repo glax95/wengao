@@ -47,7 +47,7 @@ export function WorkbenchShell({ projectId, initialMessages, initialIdeas, chapt
             <span className="rail-idx">01</span><span>工作台</span>
           </Link>
           {chapters.map((chapter) => (
-            <Link key={chapter.idx} href={`/studio/${projectId}/outline`} className="rail-item">
+            <Link key={chapter.idx} href={`/studio/${projectId}/chapter/${chapter.id}`} className="rail-item">
               <span className="rail-idx">{String(chapter.idx).padStart(2, '0')}</span>
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {chapter.title || '未命名'}

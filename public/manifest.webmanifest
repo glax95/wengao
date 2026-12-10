@@ -1,7 +1,7 @@
 {
   "name": "问稿",
   "short_name": "问稿",
-  "description": "不代写的写作教练：只提问、只质疑、只量门禁。",
+  "description": "AI 原生思想写作工作台：记下观点、协作起草、逐条审校。",
   "lang": "zh-CN",
   "start_url": "./",
   "scope": "./",

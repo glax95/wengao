@@ -78,7 +78,7 @@ export default function HomePage() {
         <span className="inst-topbar-id">WENGAO / WRITING COACH</span>
         <span className="inst-topbar-status">
           <i className="inst-dot" aria-hidden="true" />
-          8 RULES LOADED · NO GHOSTWRITING · V1.0
+          8 RULES LOADED · AI NATIVE WORKSPACE · V1.0
         </span>
       </div>
 
@@ -89,9 +89,9 @@ export default function HomePage() {
             00<small>/字</small>
           </strong>
           <p className="inst-rail-note">
-            不代写
+            可溯源
             <br />
-            不润色
+            可追问
             <br />
             不打分
           </p>
@@ -104,7 +104,7 @@ export default function HomePage() {
         <div className="inst-main">
           <div className="inst-head">
             <h1 id="home-title">
-              不代写一个字。<em>只把你自己问清楚。</em>
+              把想法说出来。<em>AI 帮你整理成稿。</em>
             </h1>
             <span className="inst-k">CHECKABLE / NOT ASPIRATIONAL</span>
           </div>
@@ -211,14 +211,14 @@ export default function HomePage() {
       <section className="inst-end">
         <div>
           <span className="inst-k">READY TO WRITE</span>
-          <h2>稿子还是你自己写。</h2>
+          <h2>先说出想法，再一起写成稿。</h2>
         </div>
         <div className="inst-end-actions">
           <Link href="/studio/new" className="inst-btn">
-            开始立项<span aria-hidden="true">→</span>
+            开始写起来<span aria-hidden="true">→</span>
           </Link>
           <Link href="/about" className="inst-btn inst-btn-ghost">
-            为什么不代写<span aria-hidden="true">↗</span>
+            它怎么想<span aria-hidden="true">↗</span>
           </Link>
         </div>
       </section>

@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { notFound } from 'next/navigation';
 import { requireOwnerId } from '@/lib/auth/session';
 import { getBookForExport } from '@/lib/repo/writing';
 import { listEnabledRules, listRuleJudgments } from '@/lib/repo/rules';
@@ -14,7 +15,7 @@ export default async function ExportPage({ params }: { params: Promise<{ id: str
   const { id } = await params;
   const ownerId = await requireOwnerId();
   const book = await getBookForExport(ownerId, id);
-  if (!book) return null;
+  if (!book) notFound();
 
   const { project, chapters } = book;
   const rules = await listEnabledRules(ownerId, id);

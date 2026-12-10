@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
+import { ActionNotice } from '@/components/features/ActionNotice';
 import { requireOwnerId } from '@/lib/auth/session';
 import { getProject } from '@/lib/repo/writing';
 import Link from 'next/link';
@@ -98,8 +99,14 @@ function RuleRow({
   );
 }
 
-export default async function RulesPage({ params }: { params: Promise<{ id: string }> }) {
+type Props = {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ notice?: string; error?: string }>;
+};
+
+export default async function RulesPage({ params, searchParams }: Props) {
   const { id } = await params;
+  const { notice, error } = await searchParams;
   const ownerId = await requireOwnerId();
   const project = await getProject(ownerId, id);
   if (!project) notFound();
@@ -132,6 +139,7 @@ export default async function RulesPage({ params }: { params: Promise<{ id: stri
 
   return (
     <div style={{ padding: '28px 0 80px', maxWidth: 960 }}>
+      <ActionNotice notice={notice} error={error} />
       <div
         style={{
           display: 'flex',
@@ -173,6 +181,7 @@ export default async function RulesPage({ params }: { params: Promise<{ id: stri
           <span className="tiny muted mono">SELECT WHICH RULES APPLY</span>
         </div>
         <form action={saveRules} style={{ marginTop: 14, display: 'grid', gap: 8 }}>
+          <input type="hidden" name="returnTo" value={`/studio/${id}/rules`} />
           <p className="eyebrow" style={{ marginTop: 4 }}>核心规则 · {coreRules.length} 条</p>
           {coreRules.map((rule) => (
             <RuleRow
@@ -236,6 +245,7 @@ export default async function RulesPage({ params }: { params: Promise<{ id: stri
           写清「要求」和「怎么验」。工具不会替你判通过，审校页会让你逐条写证据。
         </p>
         <form action={createRule} style={{ display: 'grid', gap: 14, marginTop: 16 }}>
+          <input type="hidden" name="returnTo" value={`/studio/${id}/rules`} />
           <div className="field">
             <label className="label" htmlFor="new-name">
               规则名
@@ -308,6 +318,7 @@ export default async function RulesPage({ params }: { params: Promise<{ id: stri
                   </span>
                 </summary>
                 <form action={saveMeta} style={{ display: 'grid', gap: 12, paddingTop: 12 }}>
+                  <input type="hidden" name="returnTo" value={`/studio/${id}/rules`} />
                   <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
                     <div className="field">
                       <label className="label">适用文章类型</label>
@@ -357,6 +368,7 @@ export default async function RulesPage({ params }: { params: Promise<{ id: stri
                 <article className="card card-tight" key={rule.uuid}>
                   <form action={update} style={{ display: 'grid', gap: 12 }}>
                     <input type="hidden" name="projectId" value={id} />
+                    <input type="hidden" name="returnTo" value={`/studio/${id}/rules`} />
                     <div className="field">
                       <label className="label">规则名</label>
                       <input name="name" className="input" defaultValue={rule.name} required maxLength={40} />
@@ -394,6 +406,7 @@ export default async function RulesPage({ params }: { params: Promise<{ id: stri
                     </div>
                   </form>
                   <form action={remove} style={{ marginTop: 10 }}>
+                    <input type="hidden" name="returnTo" value={`/studio/${id}/rules`} />
                     <button type="submit" className="btn btn-danger">
                       删除这条自定义规则
                     </button>

@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { notFound } from 'next/navigation';
 import { requireOwnerId } from '@/lib/auth/session';
 import { getBookForExport, listInterviews } from '@/lib/repo/writing';
 import { listEnabledRules } from '@/lib/repo/rules';
@@ -31,7 +32,7 @@ export default async function InterviewPage({ params, searchParams }: Props) {
   const { seed: seedParam } = await searchParams;
   const ownerId = await requireOwnerId();
   const book = await getBookForExport(ownerId, id);
-  if (!book) return null;
+  if (!book) notFound();
 
   const rules = await listEnabledRules(ownerId, id);
   const materials = await listInterviews(book.project.id);

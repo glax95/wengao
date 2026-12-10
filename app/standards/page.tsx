@@ -199,7 +199,7 @@ export default function StandardsPage() {
               开始我的第一本<span aria-hidden="true">→</span>
             </Link>
             <Link href="/about" className="inst-btn inst-btn-ghost">
-              为什么不代写<span aria-hidden="true">↗</span>
+              它怎么想<span aria-hidden="true">↗</span>
             </Link>
           </div>
         </section>

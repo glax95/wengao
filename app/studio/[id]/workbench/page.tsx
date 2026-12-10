@@ -57,6 +57,7 @@ export default async function WorkbenchPage({ params }: Props) {
     createdAt: c.createdAt.toISOString(),
   }));
   const chapters: ViewChapter[] = (book?.chapters ?? []).map((c) => ({
+    id: c.id,
     idx: c.idx,
     title: c.title,
     claim: c.claim,

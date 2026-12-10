@@ -1,20 +1,28 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { notFound } from 'next/navigation';
 import { requireOwnerId } from '@/lib/auth/session';
 import { getBookForExport, listAudits } from '@/lib/repo/writing';
 import { listEnabledRules, listRuleJudgments } from '@/lib/repo/rules';
 import { auditBook, auditSummary } from '@/lib/standard/audit';
 import { isCustomRule, ruleName } from '@/lib/standard/rules';
 import { runAuditFormAction, saveRuleJudgmentAction } from '@/app/studio/actions';
+import { ActionNotice } from '@/components/features/ActionNotice';
 import { formatChineseDate } from '@/lib/format';
 
 export const metadata: Metadata = { title: '审校' };
 
-export default async function AuditPage({ params }: { params: Promise<{ id: string }> }) {
+type Props = {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ notice?: string; error?: string }>;
+};
+
+export default async function AuditPage({ params, searchParams }: Props) {
   const { id } = await params;
+  const { notice, error } = await searchParams;
   const ownerId = await requireOwnerId();
   const book = await getBookForExport(ownerId, id);
-  if (!book) return null;
+  if (!book) notFound();
 
   const { project, chapters } = book;
   const rules = await listEnabledRules(ownerId, id);
@@ -27,6 +35,7 @@ export default async function AuditPage({ params }: { params: Promise<{ id: stri
 
   return (
     <div style={{ padding: '28px 0 80px' }}>
+      <ActionNotice notice={notice} error={error} />
       <div
         style={{
           display: 'flex',
@@ -61,6 +70,7 @@ export default async function AuditPage({ params }: { params: Promise<{ id: stri
         </p>
         <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
           <form action={runAudit}>
+            <input type="hidden" name="returnTo" value={`/studio/${project.id}/audit`} />
             <button type="submit" className="btn btn-primary" disabled={chapters.length === 0 || rules.length === 0}>
               存一份审校记录
             </button>
@@ -133,6 +143,7 @@ export default async function AuditPage({ params }: { params: Promise<{ id: stri
               const save = saveRuleJudgmentAction.bind(null, project.id, rule.uuid);
               return (
                 <form action={save} key={rule.uuid} style={{ display: 'grid', gap: 8 }}>
+                  <input type="hidden" name="returnTo" value={`/studio/${project.id}/audit`} />
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     <strong style={{ fontSize: 14.5 }}>{rule.name}</strong>
                     <label className="small" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

@@ -29,7 +29,8 @@
     "check:polish": "node scripts/check-polish.mjs",
     "check:polish:live": "node scripts/check-polish-live.mjs",
     "check:ablation": "node scripts/check-ablation.mjs",
-    "check:ablation:live": "node scripts/check-ablation-live.mjs"
+    "check:ablation:live": "node scripts/check-ablation-live.mjs",
+    "check:p6-1": "node scripts/check-p6-1.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",

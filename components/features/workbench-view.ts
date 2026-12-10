@@ -23,6 +23,7 @@ export type ViewIdea = {
 };
 
 export type ViewChapter = {
+  id: string;
   idx: number;
   title: string;
   claim: string;
