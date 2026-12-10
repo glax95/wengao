@@ -92,6 +92,14 @@ assert(css.includes('zoom: var(--font-scale'), '字号应作用于整体而不�
 assert(!/rgba\(87,\s*224,\s*176/.test(css) && !/rgba\(240,\s*154,\s*134/.test(css), '绿/珊瑚散落 rgba 应令牌化');
 ok('双主题令牌：同组语义变量两套值 + 字号全域 + 无散落色值');
 
+// 4b) Service Worker 不得缓存 Next 构建产物：dev 重启/HMR 后旧 chunk 会引发客户端异常
+const registrar = readFileSync(path.resolve(process.cwd(), 'components/features/ServiceWorkerRegistrar.tsx'), 'utf8');
+const sw = readFileSync(path.resolve(process.cwd(), 'public/sw.js'), 'utf8');
+assert(registrar.includes("process.env.NODE_ENV !== 'production'"), '开发态不得注册 Service Worker');
+assert(sw.includes("/_next/"), 'Service Worker 必须显式排除 Next 构建资源');
+assert(sw.includes('networkFirst'), 'Next 构建资源必须 network-first，不能旧 chunk 优先');
+ok('Service Worker：dev 不注册 + Next 构建资源 network-first');
+
 // 5) 配额退还（真实数据库）：占用后退还回到原值，并发不会退成负数
 const client = new pg.Client({ connectionString: dbUrl });
 const owner = crypto.randomUUID();
