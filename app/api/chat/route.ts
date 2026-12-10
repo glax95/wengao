@@ -4,6 +4,9 @@ import { requireOwnerId } from '@/lib/auth/session';
 import { resolveOwnerConfig } from '@/lib/repo/llm-settings';
 import { resolveConfig } from '@/lib/llm/client';
 import { runTurn } from '@/lib/agent/orchestrator';
+import { getChapters } from '@/lib/repo/writing';
+import { listEnabledRules } from '@/lib/repo/rules';
+import { findExperimentOpportunity } from '@/lib/agent/ablation';
 
 /**
  * 群聊消息接口（P1）。
@@ -63,6 +66,32 @@ export async function POST(request: Request) {
           signal: request.signal,
         });
         for (const message of result.messages) send('message', message);
+        // P5 Q14=A：确定性提示实验机会（不调模型、L0 不打扰、一轮最多一次）。
+        // 提示失败不能影响主对话，故整段吞错。
+        if (!closed && result.level !== 'L0') {
+          try {
+            const chapters = await getChapters(parsed.data.projectId);
+            const chapter = chapters.find((c) => c.body.trim().length > 0);
+            if (chapter) {
+              const rules = await listEnabledRules(ownerId, parsed.data.projectId);
+              const offer = findExperimentOpportunity(
+                rules.map((r) => ({ ...r, enabled: true })),
+                { idx: chapter.idx, title: chapter.title, claim: chapter.claim, body: chapter.body },
+              );
+              if (offer) {
+                send('ablation-offer', {
+                  chapterId: chapter.id,
+                  ruleId: offer.rule.uuid ?? offer.rule.id,
+                  ruleName: offer.rule.name,
+                  reason: offer.reason,
+                  actions: ['start', 'disable', 'keep'],
+                });
+              }
+            }
+          } catch {
+            /* 提示是增强项，失败不影响群聊闭环 */
+          }
+        }
         // 断连（取消）时不强推 done：消息已落库，前端重进页面会重新读到。
         if (!closed) {
           send('done', {

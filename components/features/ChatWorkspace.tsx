@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { ChatComposer } from '@/components/features/ChatComposer';
 import { ChatMessageCard } from '@/components/features/ChatMessageCard';
 import type { ViewIdea, ViewMessage } from '@/components/features/workbench-view';
@@ -26,6 +27,7 @@ export function ChatWorkspace({
   const [messages, setMessages] = useState<ViewMessage[]>(initialMessages);
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState('');
+  const [ablationOffer, setAblationOffer] = useState<{ chapterId: string; reason: string } | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
 
@@ -37,6 +39,7 @@ export function ChatWorkspace({
 
   async function send(content: string) {
     setNotice('');
+    setAblationOffer(null);
     setSending(true);
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -82,6 +85,11 @@ export function ChatWorkspace({
             setMessages((prev) => [...prev, incoming]);
           } else if (event === 'done') {
             doneInfo = payload as typeof doneInfo;
+          } else if (event === 'ablation-offer') {
+            // P5 轻量提示：一轮最多一次，不打断对话，忽略即消失。
+            if (typeof payload.reason === 'string' && typeof payload.chapterId === 'string') {
+              setAblationOffer({ chapterId: payload.chapterId, reason: payload.reason });
+            }
           } else if (event === 'error') {
             setNotice(typeof payload.message === 'string' ? payload.message : '本轮失败，请重试');
           }
@@ -139,6 +147,17 @@ export function ChatWorkspace({
 
       {notice && (
         <p className="tiny" style={{ color: 'var(--inst-amber)' }} role="status">{notice}</p>
+      )}
+
+      {ablationOffer && (
+        <div className="ablation-offer" role="status">
+          <span className="inst-k">ABLATION / 实验机会</span>
+          <p className="small" style={{ marginTop: 4 }}>{ablationOffer.reason}</p>
+          <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+            <Link href={`/studio/${projectId}/ablation`} className="btn btn-quiet">开始对照实验</Link>
+            <button type="button" className="btn btn-quiet" onClick={() => setAblationOffer(null)}>保持原样</button>
+          </div>
+        </div>
       )}
 
       <ChatComposer

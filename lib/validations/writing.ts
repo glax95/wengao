@@ -43,10 +43,21 @@ export const customRuleSchema = z.object({
   rule: z.string().trim().min(10, '把要求写具体一点').max(600),
   check: z.string().trim().min(5, '写清怎么验').max(300),
   plain: z.string().trim().max(200).default(''),
-  origin: z.string().trim().max(200).default('作者自定义'),
+  /** P5 来源四类受控前缀：自定义规则只能写 custom:，不允许前端伪装成通用或个人规则 */
+  origin: z.string().trim().max(200).regex(/^custom:/, '自定义规则的来源须以 custom: 开头').default('custom:作者自定义'),
   stage: z.enum(['setup', 'interview', 'outline', 'draft', 'audit']).default('draft'),
   ask1: z.string().trim().max(200).default(''),
   ask2: z.string().trim().max(200).default(''),
+});
+
+/** P5 规则补充信息：受控长度与优先级范围，服务端收口后再落 ruleMeta。 */
+export const ruleMetaSchema = z.object({
+  ruleId: z.string().uuid('规则编号不合法'),
+  articleType: z.string().trim().max(80).default(''),
+  scene: z.string().trim().max(400).default(''),
+  expected: z.string().trim().max(400).default(''),
+  sideEffect: z.string().trim().max(400).default(''),
+  priority: z.coerce.number().int().min(0).max(9).default(0),
 });
 
 export const ruleJudgmentSchema = z.object({

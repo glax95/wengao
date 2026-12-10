@@ -246,3 +246,83 @@ CREATE TABLE IF NOT EXISTS llm_settings (
   model text NOT NULL DEFAULT '',
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- P5 规则补充信息（docs/03 第 3.2 条 13 字段），不动 rules 旧列
+CREATE TABLE IF NOT EXISTS rule_meta (
+  rule_id uuid NOT NULL,
+  owner_id uuid NOT NULL,
+  article_type text NOT NULL DEFAULT '',
+  scene text NOT NULL DEFAULT '',
+  expected text NOT NULL DEFAULT '',
+  side_effect text NOT NULL DEFAULT '',
+  priority integer NOT NULL DEFAULT 0,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (rule_id, owner_id)
+);
+CREATE INDEX IF NOT EXISTS rule_meta_owner_idx ON rule_meta (owner_id);
+
+-- P5 消融实验主表：一次实验只关一条规则
+CREATE TABLE IF NOT EXISTS ablation_experiments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  project_id uuid NOT NULL,
+  owner_id uuid NOT NULL,
+  chapter_id uuid NOT NULL,
+  rule_id uuid NOT NULL,
+  mode text NOT NULL DEFAULT 'single',
+  hypothesis text NOT NULL DEFAULT '',
+  multi_variable boolean NOT NULL DEFAULT false,
+  status text NOT NULL DEFAULT 'planned',
+  decided_variant text NOT NULL DEFAULT '',
+  applied_variant text NOT NULL DEFAULT '',
+  version integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+-- 旧库补列：P5 首版实验表没有 applied_variant，重复执行安全。
+ALTER TABLE ablation_experiments ADD COLUMN IF NOT EXISTS applied_variant text NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX IF NOT EXISTS ablation_experiments_owner_path_unique ON ablation_experiments (id, project_id, owner_id);
+CREATE INDEX IF NOT EXISTS ablation_experiments_project_idx ON ablation_experiments (project_id);
+CREATE INDEX IF NOT EXISTS ablation_experiments_rule_idx ON ablation_experiments (rule_id);
+
+-- P5 对照版本快照：独立存储，绝不写 chapters
+CREATE TABLE IF NOT EXISTS ablation_versions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  experiment_id uuid NOT NULL,
+  project_id uuid NOT NULL,
+  owner_id uuid NOT NULL,
+  variant text NOT NULL,
+  title text NOT NULL DEFAULT '',
+  claim text NOT NULL DEFAULT '',
+  body text NOT NULL DEFAULT '',
+  rule_changes jsonb NOT NULL DEFAULT '[]'::jsonb,
+  trace jsonb NOT NULL DEFAULT '[]'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ablation_versions_experiment_owner_idx ON ablation_versions (experiment_id, owner_id);
+CREATE INDEX IF NOT EXISTS ablation_versions_project_idx ON ablation_versions (project_id);
+
+-- P5 四维评价：每维多行、互不合并；AI 定性结论标 opinion_flag
+CREATE TABLE IF NOT EXISTS ablation_evaluations (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  experiment_id uuid NOT NULL,
+  project_id uuid NOT NULL,
+  owner_id uuid NOT NULL,
+  dimension text NOT NULL,
+  source text NOT NULL,
+  summary text NOT NULL DEFAULT '',
+  evidence jsonb NOT NULL DEFAULT '[]'::jsonb,
+  opinion_flag boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ablation_evaluations_experiment_owner_idx ON ablation_evaluations (experiment_id, owner_id);
+
+-- P5 用户偏好：一作者一书一规则一条当前态，历史从实验表回溯
+CREATE TABLE IF NOT EXISTS rule_preferences (
+  project_id uuid NOT NULL,
+  rule_id uuid NOT NULL,
+  owner_id uuid NOT NULL,
+  preference text NOT NULL DEFAULT 'undecided',
+  experiment_id uuid,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (project_id, rule_id, owner_id)
+);

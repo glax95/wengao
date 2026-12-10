@@ -34,7 +34,9 @@ import {
   interviewInputSchema,
   projectDraftSchema,
   ruleJudgmentSchema,
+  ruleMetaSchema,
 } from '@/lib/validations/writing';
+import { saveRuleMeta } from '@/lib/repo/ablation';
 import { auditBook, auditSummary } from '@/lib/standard/audit';
 import { checkChapter } from '@/lib/standard/gates';
 
@@ -210,7 +212,11 @@ function parseCustomRule(formData: FormData) {
     rule: String(formData.get('rule') ?? ''),
     check: String(formData.get('check') ?? ''),
     plain: String(formData.get('plain') ?? ''),
-    origin: String(formData.get('origin') ?? ''),
+    // P5：来源四类受控。表单留空时由服务端补 custom: 前缀，不给前端伪装来源的机会。
+    origin: (() => {
+      const raw = String(formData.get('origin') ?? '').trim();
+      return raw.length > 0 ? raw : 'custom:作者自定义';
+    })(),
     stage: String(formData.get('stage') ?? 'draft'),
     ask1: String(formData.get('ask1') ?? ''),
     ask2: String(formData.get('ask2') ?? ''),
@@ -263,6 +269,26 @@ export async function saveRuleJudgmentAction(
   if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? '判定内容不合法');
   await saveRuleJudgment(ownerId, projectId, ruleUuid, parsed.data.pass, parsed.data.evidence);
   revalidatePath(`/studio/${projectId}/audit`);
+}
+
+/** P5 规则补充信息：作者填场景/预期/副作用/优先级，服务端校验规则归属后覆盖写入。 */
+export async function saveRuleMetaAction(
+  projectId: string,
+  ruleUuid: string,
+  formData: FormData,
+): Promise<void> {
+  const ownerId = await requireOwnerId();
+  const parsed = ruleMetaSchema.safeParse({
+    ruleId: ruleUuid,
+    articleType: String(formData.get('articleType') ?? ''),
+    scene: String(formData.get('scene') ?? ''),
+    expected: String(formData.get('expected') ?? ''),
+    sideEffect: String(formData.get('sideEffect') ?? ''),
+    priority: String(formData.get('priority') ?? '0'),
+  });
+  if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? '规则补充信息不合法');
+  await saveRuleMeta({ ownerId, ...parsed.data });
+  revalidatePath(`/studio/${projectId}/rules`);
 }
 
 export async function deleteProjectAction(projectId: string): Promise<void> {

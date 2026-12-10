@@ -31,6 +31,12 @@ import {
  * 引擎只认这里返回的数据，不再读常量表。
  */
 
+/** P5 来源四类：种子规则统一标 general:，保留原始出处文本；已有旧值不覆盖。 */
+const ORIGIN_PREFIXES = /^(general|custom|personal|experiment):/;
+function seededOrigin(origin: string): string {
+  return ORIGIN_PREFIXES.test(origin) ? origin : `general:${origin}`;
+}
+
 /** 预置规则种子：核心在前，书中规则在后，position 连续。 */
 const SEED_RULES = [
   ...DEFAULT_RULES.map((rule, i) => ({ rule, builtIn: true, position: i })),
@@ -61,7 +67,7 @@ export async function ensureRuleLibrary(ownerId: string): Promise<void> {
       ruleText: rule.rule,
       plain: rule.plain,
       checkText: rule.check,
-      origin: rule.origin,
+      origin: seededOrigin(rule.origin),
       stage: rule.stage,
       ask: rule.ask,
       builtIn,

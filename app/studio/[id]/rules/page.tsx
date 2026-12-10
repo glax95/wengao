@@ -2,11 +2,15 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { requireOwnerId } from '@/lib/auth/session';
 import { getProject } from '@/lib/repo/writing';
+import Link from 'next/link';
 import { listProjectRules } from '@/lib/repo/rules';
+import { listExperiments, listRuleMeta, listRulePreferences } from '@/lib/repo/ablation';
+import type { RuleMetaRow } from '@/lib/db/schema';
 import {
   createRuleAction,
   deleteRuleAction,
   saveProjectRulesAction,
+  saveRuleMetaAction,
   updateRuleAction,
 } from '@/app/studio/actions';
 import { RULE_STAGES, type RuleStage } from '@/lib/standard/rules';
@@ -34,14 +38,27 @@ function StageSelect({ value }: { value: RuleStage }) {
   );
 }
 
+type RuleHistory = { count: number; preference: string };
+
+function preferenceLabel(value: string): string {
+  if (value === 'keep') return '留下';
+  if (value === 'drop') return '去掉';
+  if (value === 'undecided') return '未决定';
+  return '待验证';
+}
+
 function RuleRow({
   rule,
   kind,
   showOrigin = false,
+  history,
+  meta,
 }: {
   rule: { uuid: string; name: string; rule: string; check: string; stage: RuleStage; origin: string; enabled: boolean; builtIn: boolean };
   kind: string;
   showOrigin?: boolean;
+  history?: RuleHistory | undefined;
+  meta?: RuleMetaRow | undefined;
 }) {
   return (
     <label
@@ -66,6 +83,16 @@ function RuleRow({
         <span className="small muted">{rule.rule}</span>
         <span className="hint">怎么验：{rule.check}</span>
         {showOrigin && <span className="tiny muted mono">来源：{rule.origin}</span>}
+        {history && history.count > 0 && (
+          <span className="tiny muted mono">
+            消融实验 {history.count} 次 · 当前偏好 {preferenceLabel(history.preference)} · 结论待验证
+          </span>
+        )}
+        {meta && (meta.scene || meta.expected || meta.sideEffect || meta.priority > 0) && (
+          <span className="tiny muted">
+            场景 {meta.scene || '未填'} · 预期 {meta.expected || '未填'} · 副作用 {meta.sideEffect || '未填'} · 优先级 {meta.priority}
+          </span>
+        )}
       </span>
     </label>
   );
@@ -78,6 +105,24 @@ export default async function RulesPage({ params }: { params: Promise<{ id: stri
   if (!project) notFound();
 
   const rules = await listProjectRules(ownerId, id);
+  // P5：规则页「历史实验」入口。新作者无实验表数据时显示 0，不报错。
+  const [experiments, preferences, metas] = await Promise.all([
+    listExperiments(ownerId, id).catch(() => []),
+    listRulePreferences(ownerId, id).catch(() => []),
+    listRuleMeta(ownerId).catch(() => []),
+  ]);
+  const historyByRule = new Map<string, RuleHistory>();
+  for (const exp of experiments) {
+    const item = historyByRule.get(exp.ruleId) ?? { count: 0, preference: 'undecided' };
+    item.count += 1;
+    historyByRule.set(exp.ruleId, item);
+  }
+  for (const pref of preferences) {
+    const item = historyByRule.get(pref.ruleId) ?? { count: 0, preference: pref.preference };
+    item.preference = pref.preference;
+    historyByRule.set(pref.ruleId, item);
+  }
+  const metaByRule = new Map(metas.map((meta) => [meta.ruleId, meta]));
   const enabledCount = rules.filter((r) => r.enabled).length;
   const customRules = rules.filter((r) => !r.builtIn);
   const bookRules = rules.filter((r) => r.id.startsWith(BOOK_RULE_ID_PREFIX));
@@ -111,6 +156,18 @@ export default async function RulesPage({ params }: { params: Promise<{ id: stri
       </div>
 
       <section className="card" style={{ marginTop: 22 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
+          <div>
+            <h2 style={{ fontSize: 17 }}>规则消融实验</h2>
+            <p className="tiny muted" style={{ marginTop: 4 }}>
+              一条规则是不是真的适合你，做一次对照就知道。原稿不改，实验版独立保存。已做过 {experiments.length} 次。
+            </p>
+          </div>
+          <Link href={`/studio/${id}/ablation`} className="btn btn-quiet">进入实验</Link>
+        </div>
+      </section>
+
+      <section className="card" style={{ marginTop: 22 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
           <h2 style={{ fontSize: 17 }}>启用清单</h2>
           <span className="tiny muted mono">SELECT WHICH RULES APPLY</span>
@@ -118,7 +175,13 @@ export default async function RulesPage({ params }: { params: Promise<{ id: stri
         <form action={saveRules} style={{ marginTop: 14, display: 'grid', gap: 8 }}>
           <p className="eyebrow" style={{ marginTop: 4 }}>核心规则 · {coreRules.length} 条</p>
           {coreRules.map((rule) => (
-            <RuleRow key={rule.uuid} rule={rule} kind="核心" />
+            <RuleRow
+              key={rule.uuid}
+              rule={rule}
+              kind="核心"
+              history={historyByRule.get(rule.uuid)}
+              meta={metaByRule.get(rule.uuid)}
+            />
           ))}
 
           <details style={{ marginTop: 10 }}>
@@ -133,7 +196,14 @@ export default async function RulesPage({ params }: { params: Promise<{ id: stri
             </summary>
             <div style={{ display: 'grid', gap: 8, paddingTop: 8 }}>
               {bookRules.map((rule) => (
-                <RuleRow key={rule.uuid} rule={rule} kind="书中" showOrigin />
+                <RuleRow
+                  key={rule.uuid}
+                  rule={rule}
+                  kind="书中"
+                  showOrigin
+                  history={historyByRule.get(rule.uuid)}
+                  meta={metaByRule.get(rule.uuid)}
+                />
               ))}
             </div>
           </details>
@@ -142,7 +212,13 @@ export default async function RulesPage({ params }: { params: Promise<{ id: stri
             <>
               <p className="eyebrow" style={{ marginTop: 10 }}>自定义规则 · {customRules.length} 条</p>
               {customRules.map((rule) => (
-                <RuleRow key={rule.uuid} rule={rule} kind="自定义" />
+                <RuleRow
+                  key={rule.uuid}
+                  rule={rule}
+                  kind="自定义"
+                  history={historyByRule.get(rule.uuid)}
+                  meta={metaByRule.get(rule.uuid)}
+                />
               ))}
             </>
           )}
@@ -210,6 +286,58 @@ export default async function RulesPage({ params }: { params: Promise<{ id: stri
             </button>
           </div>
         </form>
+      </section>
+
+      <section className="card" style={{ marginTop: 20 }}>
+        <h2 style={{ fontSize: 17 }}>规则补充信息</h2>
+        <p className="hint" style={{ marginTop: 6 }}>
+          给每条规则写清适用文章、场景、预期效果、潜在副作用和优先级。这些是你自己的判断，工具不替你判通过。
+        </p>
+        <div style={{ display: 'grid', gap: 8, marginTop: 14 }}>
+          {rules.map((rule) => {
+            const current = metaByRule.get(rule.uuid);
+            const saveMeta = saveRuleMetaAction.bind(null, id, rule.uuid);
+            const history = historyByRule.get(rule.uuid);
+            return (
+              <details key={rule.uuid} className="card card-tight">
+                <summary className="list-row" style={{ cursor: 'pointer', gap: 8 }}>
+                  <span style={{ fontSize: 14, fontWeight: 600 }}>{rule.name}</span>
+                  <span className="tiny muted mono">
+                    {current ? '已填写' : '未填写'}
+                    {history && history.count > 0 ? ` · 实验 ${history.count} 次` : ''}
+                  </span>
+                </summary>
+                <form action={saveMeta} style={{ display: 'grid', gap: 12, paddingTop: 12 }}>
+                  <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
+                    <div className="field">
+                      <label className="label">适用文章类型</label>
+                      <input name="articleType" className="input" defaultValue={current?.articleType ?? ''} maxLength={80} placeholder="公众号 / 书稿 / 演讲" />
+                    </div>
+                    <div className="field">
+                      <label className="label">适用场景</label>
+                      <input name="scene" className="input" defaultValue={current?.scene ?? ''} maxLength={400} placeholder="什么情况下用这条" />
+                    </div>
+                    <div className="field">
+                      <label className="label">预期效果</label>
+                      <input name="expected" className="input" defaultValue={current?.expected ?? ''} maxLength={400} />
+                    </div>
+                    <div className="field">
+                      <label className="label">潜在副作用</label>
+                      <input name="sideEffect" className="input" defaultValue={current?.sideEffect ?? ''} maxLength={400} />
+                    </div>
+                    <div className="field">
+                      <label className="label">优先级（0–9）</label>
+                      <input name="priority" className="input" type="number" min={0} max={9} defaultValue={current?.priority ?? 0} />
+                    </div>
+                  </div>
+                  <div>
+                    <button type="submit" className="btn btn-quiet">保存补充信息</button>
+                  </div>
+                </form>
+              </details>
+            );
+          })}
+        </div>
       </section>
 
       <section style={{ marginTop: 28 }}>

@@ -1695,6 +1695,112 @@ button {
   }
 }
 
+/* ---------- P5 消融实验：双栏对照与读数（令牌化，双主题通用） ---------- */
+.ablation-start,
+.ablation-panel {
+  display: grid;
+  gap: 12px;
+}
+.ablation-start label {
+  display: grid;
+  gap: 4px;
+}
+.ablation-start select {
+  background: var(--inst-panel);
+  color: var(--inst-ink);
+  border: 1px solid var(--inst-line);
+  padding: 6px 8px;
+  font-family: var(--font-sans);
+  font-size: 16px;
+}
+.ablation-offer {
+  border: 1px solid var(--inst-green);
+  background: var(--jade-soft);
+  padding: 10px 12px;
+}
+.ablation-toolbar,
+.ablation-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.ablation-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.ablation-col {
+  border: 1px solid var(--inst-line);
+  background: var(--inst-panel);
+  min-width: 0;
+}
+.ablation-col.is-primary {
+  border-color: var(--inst-green);
+}
+.ablation-col-head {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--inst-line);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--inst-mute);
+}
+.ablation-body {
+  max-height: 460px;
+  overflow-y: auto;
+  padding: 12px;
+  line-height: 1.9;
+}
+.ablation-diff {
+  background: var(--amber-soft);
+  color: var(--inst-ink);
+}
+.ablation-evals {
+  display: grid;
+  gap: 10px;
+  margin-top: 6px;
+}
+.ablation-eval-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.ablation-eval {
+  border: 1px solid var(--inst-line-soft);
+  padding: 10px 12px;
+  display: grid;
+  gap: 6px;
+}
+.ablation-eval-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ablation-opinion {
+  color: var(--inst-amber);
+  font-family: var(--font-mono);
+}
+.ablation-history {
+  display: grid;
+  gap: 6px;
+}
+.ablation-history-row {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 8px 10px;
+  border: 1px solid var(--inst-line-soft);
+  color: var(--inst-ink);
+  text-decoration: none;
+}
+.ablation-history-row:hover {
+  border-color: var(--inst-green);
+}
+@media (max-width: 720px) {
+  .ablation-columns { grid-template-columns: 1fr; }
+  .ablation-body { max-height: 320px; }
+}
+
 /* ---------- 打印：稿子是拿来读的 ---------- */
 
 @media print {

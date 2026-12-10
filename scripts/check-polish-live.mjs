@@ -121,7 +121,7 @@ try {
   await client.query('delete from work_metrics where work_id = $1', [workA]);
   await client.query('delete from growth_experiments where work_id = $1', [workA]);
   await client.query('delete from llm_settings where owner_id = $1', [owner]);
-  await client.query('delete from works where id = any($1::uuid[])', [[workA, workB]]);
+  await client.query('delete from works where id in (select unnest($1::uuid[]))', [[workA, workB]]);
   await client.query('delete from projects where id = $1', [project]);
   await client.query('delete from users where id = $1', [owner]);
   await client.end();

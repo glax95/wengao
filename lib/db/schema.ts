@@ -384,6 +384,112 @@ export const llmSettings = pgTable('llm_settings', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
+/** P5 规则补充信息（docs/03 第 3.2 条 13 字段）：不动 rules 旧列，独立承载场景/预期/副作用/优先级。 */
+export const ruleMeta = pgTable(
+  'rule_meta',
+  {
+    ruleId: uuid('rule_id').notNull(),
+    ownerId: uuid('owner_id').notNull(),
+    articleType: text('article_type').notNull().default(''),
+    scene: text('scene').notNull().default(''),
+    expected: text('expected').notNull().default(''),
+    sideEffect: text('side_effect').notNull().default(''),
+    priority: integer('priority').notNull().default(0),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ruleId, t.ownerId] }),
+    index('rule_meta_owner_idx').on(t.ownerId),
+  ],
+);
+
+/** P5 消融实验主表：一次实验只关一条规则，status 可为 planned/running/done/cancelled。 */
+export const ablationExperiments = pgTable(
+  'ablation_experiments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id').notNull(),
+    ownerId: uuid('owner_id').notNull(),
+    chapterId: uuid('chapter_id').notNull(),
+    ruleId: uuid('rule_id').notNull(),
+    mode: text('mode').notNull().default('single'),
+    hypothesis: text('hypothesis').notNull().default(''),
+    /** 生成时若检测到目标以外的规则也变了，标 true 且结论不可归因 */
+    multiVariable: boolean('multi_variable').notNull().default(false),
+    status: text('status').notNull().default('planned'),
+    decidedVariant: text('decided_variant').notNull().default(''),
+    /** 应用/回滚后的当前落位版本；空表示尚未应用或已回滚 */
+    appliedVariant: text('applied_variant').notNull().default(''),
+    /** 状态/偏好更新 CAS */
+    version: integer('version').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('ablation_experiments_owner_path_unique').on(t.id, t.projectId, t.ownerId),
+    index('ablation_experiments_project_idx').on(t.projectId),
+    index('ablation_experiments_rule_idx').on(t.ruleId),
+  ],
+);
+
+/** P5 对照版本快照：独立存储，绝不写 chapters。 */
+export const ablationVersions = pgTable(
+  'ablation_versions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    experimentId: uuid('experiment_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    ownerId: uuid('owner_id').notNull(),
+    /** A=原稿 / B=实验版 / A-applied-before=应用回写前的回滚快照 */
+    variant: text('variant').notNull(),
+    title: text('title').notNull().default(''),
+    claim: text('claim').notNull().default(''),
+    body: text('body').notNull().default(''),
+    ruleChanges: jsonb('rule_changes').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    trace: jsonb('trace').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('ablation_versions_experiment_owner_idx').on(t.experimentId, t.ownerId),
+    index('ablation_versions_project_idx').on(t.projectId),
+  ],
+);
+
+/** P5 四维评价：每维多行、互不合并，AI 定性结论标 opinionFlag。 */
+export const ablationEvaluations = pgTable(
+  'ablation_evaluations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    experimentId: uuid('experiment_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    ownerId: uuid('owner_id').notNull(),
+    dimension: text('dimension').notNull(),
+    /** ai / author / platform */
+    source: text('source').notNull(),
+    summary: text('summary').notNull().default(''),
+    evidence: jsonb('evidence').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    /** true = model-opinion，必须附 evidence，不能冒充客观结论 */
+    opinionFlag: boolean('opinion_flag').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('ablation_evaluations_experiment_owner_idx').on(t.experimentId, t.ownerId)],
+);
+
+/** P5 用户偏好：一作者一书一规则只保留一条当前态，历史从实验表回溯。 */
+export const rulePreferences = pgTable(
+  'rule_preferences',
+  {
+    projectId: uuid('project_id').notNull(),
+    ruleId: uuid('rule_id').notNull(),
+    ownerId: uuid('owner_id').notNull(),
+    /** keep / drop / undecided */
+    preference: text('preference').notNull().default('undecided'),
+    experimentId: uuid('experiment_id'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.ruleId, t.ownerId] })],
+);
+
 export type ProjectRow = typeof projects.$inferSelect;
 export type ChapterRow = typeof chapters.$inferSelect;
 export type InterviewRow = typeof interviews.$inferSelect;
@@ -402,3 +508,8 @@ export type GrowthExperimentRow = typeof growthExperiments.$inferSelect;
 export type LlmQuotaRow = typeof llmQuotas.$inferSelect;
 export type ProjectRevisionRow = typeof projectRevisions.$inferSelect;
 export type LlmSettingRow = typeof llmSettings.$inferSelect;
+export type RuleMetaRow = typeof ruleMeta.$inferSelect;
+export type AblationExperimentRow = typeof ablationExperiments.$inferSelect;
+export type AblationVersionRow = typeof ablationVersions.$inferSelect;
+export type AblationEvaluationRow = typeof ablationEvaluations.$inferSelect;
+export type RulePreferenceRow = typeof rulePreferences.$inferSelect;

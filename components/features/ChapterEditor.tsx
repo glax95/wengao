@@ -24,6 +24,8 @@ type Props = {
   isFirstChapter: boolean;
   /** 这本书当前启用的规则：客户端即时判定与服务端保存必须用同一份 */
   rules: EditorialRule[];
+  /** P5 条件触发的实验提示：服务端确定性判定后传入，不常驻、不弹窗；L0 不传 */
+  ablationOffer?: { ruleId: string; reason: string } | undefined;
 };
 
 /**
@@ -40,6 +42,7 @@ export function ChapterEditor({
   siblings,
   isFirstChapter,
   rules,
+  ablationOffer,
 }: Props) {
   const [title, setTitle] = useState(chapter.title);
   const [claim, setClaim] = useState(chapter.claim);
@@ -284,6 +287,15 @@ export function ChapterEditor({
       </div>
 
       <aside className="workspace-side" style={{ display: 'grid', gap: 20 }}>
+        {ablationOffer && (
+          <section className="card ablation-offer">
+            <p className="inst-k">ABLATION / 实验机会</p>
+            <p className="small" style={{ marginTop: 6 }}>{ablationOffer.reason}</p>
+            <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+              <Link href={`/studio/${projectId}/ablation`} className="btn btn-quiet">开始对照实验</Link>
+            </div>
+          </section>
+        )}
         <section className="coach">
           <p className="coach-title">
             <span aria-hidden="true">教练追问</span>

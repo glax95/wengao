@@ -5,6 +5,8 @@ import { getBookForExport } from '@/lib/repo/writing';
 import { ChapterEditor } from '@/components/features/ChapterEditor';
 import { checkChapter } from '@/lib/standard/gates';
 import { listEnabledRules } from '@/lib/repo/rules';
+import { ensureProjectRevision } from '@/lib/repo/conversation';
+import { findExperimentOpportunity } from '@/lib/agent/ablation';
 
 type Props = { params: Promise<{ id: string; chapterId: string }> };
 
@@ -26,6 +28,20 @@ export default async function ChapterPage({ params }: Props) {
   if (!chapter) notFound();
 
   const rules = await listEnabledRules(ownerId, id);
+  // P5 条件提示：服务端确定性判定、L0 不打扰；失败不影响章节页渲染。
+  let ablationOffer: { ruleId: string; reason: string } | undefined;
+  try {
+    const revision = await ensureProjectRevision(ownerId, id);
+    if (revision.driveLevel !== 'L0') {
+      const offer = findExperimentOpportunity(
+        rules.map((r) => ({ ...r, enabled: true })),
+        { idx: chapter.idx, title: chapter.title, claim: chapter.claim, body: chapter.body },
+      );
+      if (offer) ablationOffer = { ruleId: offer.rule.uuid ?? offer.rule.id, reason: offer.reason };
+    }
+  } catch {
+    /* 提示是增强项，失败不影响编辑器 */
+  }
   const siblings = book.chapters.map((item) => ({
     id: item.id,
     idx: item.idx,
@@ -63,6 +79,7 @@ export default async function ChapterPage({ params }: Props) {
       siblings={siblings}
       isFirstChapter={chapter.idx === 1}
       rules={rules}
+      ablationOffer={ablationOffer}
     />
   );
 }

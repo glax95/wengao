@@ -27,7 +27,9 @@
     "check:growth": "node scripts/check-growth.mjs",
     "check:growth:live": "node scripts/check-growth-live.mjs",
     "check:polish": "node scripts/check-polish.mjs",
-    "check:polish:live": "node scripts/check-polish-live.mjs"
+    "check:polish:live": "node scripts/check-polish-live.mjs",
+    "check:ablation": "node scripts/check-ablation.mjs",
+    "check:ablation:live": "node scripts/check-ablation-live.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",
