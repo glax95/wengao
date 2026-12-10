@@ -12,6 +12,8 @@ const TABS = [
   { key: '/rules', label: '规则' },
   { key: '/audit', label: '审校' },
   { key: '/export', label: '交付' },
+  { key: '/growth', label: '增长' },
+  { key: '/dna', label: 'DNA' },
 ];
 
 /** 一本书内部的阶段导航。章节编辑页不在标签里，从章纲或概览进。 */

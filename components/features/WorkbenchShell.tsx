@@ -64,6 +64,12 @@ export function WorkbenchShell({ projectId, initialMessages, initialIdeas, chapt
         <Link className="btn btn-quiet" href={`/studio/${projectId}/export`} style={{ marginTop: 6, paddingLeft: 10 }}>
           导出
         </Link>
+        <Link className="btn btn-quiet" href={`/studio/${projectId}/growth`} style={{ marginTop: 6, paddingLeft: 10 }}>
+          增长中心
+        </Link>
+        <Link className="btn btn-quiet" href={`/studio/${projectId}/dna`} style={{ marginTop: 6, paddingLeft: 10 }}>
+          写作 DNA
+        </Link>
         <p className="tiny muted" style={{ marginTop: 14, lineHeight: 1.7 }}>
           {chapters.length} 章 · 观点 {ideas.length} 条 · 消息 {messages.length} 条
         </p>
