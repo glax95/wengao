@@ -79,6 +79,14 @@ export async function POST(request: Request) {
   if (kind !== 'api' && !content.trim()) {
     return NextResponse.json({ error: '资料内容不能为空' }, { status: 400 });
   }
+  // DEBT-008：API 层文本防护，与前端扩展名/MIME 校验双保险。
+  // 直连 POST 可绕过前端，这里拒绝二进制残留（NUL / 非常规控制字符）与非 UTF-8 内容。
+  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(content)) {
+    return NextResponse.json({ error: '资料含二进制字符或乱码，请只上传纯文本' }, { status: 400 });
+  }
+  if (new TextEncoder().encode(content).byteLength > 2_000_000) {
+    return NextResponse.json({ error: '单份资料超过 2 MB，请拆分后再传' }, { status: 400 });
+  }
   if (kind === 'api' && !credential?.trim()) {
     return NextResponse.json({ error: '连接需要填写凭证' }, { status: 400 });
   }

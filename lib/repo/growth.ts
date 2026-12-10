@@ -67,7 +67,7 @@ export async function saveStyleProfile(
 
 /* ---------------- 作品档案 ---------------- */
 
-async function requireWork(ownerId: string, workId: string): Promise<WorkRow> {
+export async function requireWork(ownerId: string, workId: string): Promise<WorkRow> {
   const rows = await db
     .select()
     .from(works)
@@ -225,22 +225,31 @@ export async function listGrowthExperiments(
     .orderBy(desc(growthExperiments.createdAt));
 }
 
-/** 更新实验状态/结果；结果由作者或 AI 复盘填，标来源由调用方负责措辞。 */
+/**
+ * 更新实验状态/结果；结果由作者或 AI 复盘填，标来源由调用方负责措辞。
+ * DEBT-009：workId 必填并压进 SQL 归属条件，A 路径不能改 B 作品的实验（深审 Should Fix）。
+ */
 export async function updateGrowthExperiment(
   ownerId: string,
   experimentId: string,
-  input: { status: string; result?: string | undefined },
+  input: { status: string; result?: string | undefined; workId: string },
 ): Promise<GrowthExperimentRow> {
   if (!EXPERIMENT_STATUSES.includes(input.status as ExperimentStatus)) {
     throw new Error('未知实验状态');
   }
+  if (!input.workId) throw new Error('缺少作品归属');
+  const conditions = [
+    eq(growthExperiments.id, experimentId),
+    eq(growthExperiments.ownerId, ownerId),
+    eq(growthExperiments.workId, input.workId),
+  ];
   const rows = await db
     .update(growthExperiments)
     .set({
       status: input.status,
       result: input.result ?? '',
     })
-    .where(and(eq(growthExperiments.id, experimentId), eq(growthExperiments.ownerId, ownerId)))
+    .where(and(...conditions))
     .returning();
   const row = rows[0];
   if (!row) throw new Error('更新实验失败或无权操作');

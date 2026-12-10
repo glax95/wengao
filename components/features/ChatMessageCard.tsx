@@ -1,5 +1,6 @@
 import { AGENT_ROLE_LABELS, SOURCE_LABELS, type AgentRole } from '@/lib/agent/types';
 import type { ViewMessage } from '@/components/features/workbench-view';
+import { SpeakButton } from '@/components/features/Speech';
 
 /** 单条群聊消息：角色名、来源标签与 trace 计数分列，作者可核对这句话属于谁。 */
 export function ChatMessageCard({ message }: { message: ViewMessage }) {
@@ -31,6 +32,11 @@ export function ChatMessageCard({ message }: { message: ViewMessage }) {
       <p className="small" style={{ marginTop: 8, whiteSpace: 'pre-wrap', lineHeight: 1.75 }}>
         {message.content}
       </p>
+      {message.content.trim() && (
+        <div style={{ marginTop: 8 }}>
+          <SpeakButton text={message.content} />
+        </div>
+      )}
     </article>
   );
 }

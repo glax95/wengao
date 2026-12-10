@@ -23,7 +23,10 @@ export function Header() {
             01 预置规则
           </Link>
           <Link href="/about" className="nav-hide" data-active={active('/about')}>
-            02 不代写
+            02 它怎么想
+          </Link>
+          <Link href="/settings" className="nav-hide" data-active={active('/settings')}>
+            03 设置
           </Link>
           <Link href="/studio" className="nav-cta" data-active={active('/studio')}>
             我的稿子

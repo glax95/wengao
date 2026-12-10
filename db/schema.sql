@@ -237,3 +237,12 @@ CREATE TABLE IF NOT EXISTS project_revisions (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (project_id)
 );
+
+-- 自备 LLM Key（Q2 / DEBT-005）：密钥只以 AES-256-GCM 密文入库
+CREATE TABLE IF NOT EXISTS llm_settings (
+  owner_id uuid PRIMARY KEY,
+  base_url text NOT NULL DEFAULT '',
+  api_key_encrypted text NOT NULL DEFAULT '',
+  model text NOT NULL DEFAULT '',
+  updated_at timestamptz NOT NULL DEFAULT now()
+);

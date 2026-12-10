@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireOwnerId } from '@/lib/auth/session';
+import { resolveOwnerConfig } from '@/lib/repo/llm-settings';
 import { resolveConfig } from '@/lib/llm/client';
 import { consumeQuota } from '@/lib/llm/quota';
 import {
@@ -36,7 +37,7 @@ export async function POST(_request: Request, { params }: Ctx) {
     return NextResponse.json({ error: '找不到这件作品' }, { status: 404 });
   }
 
-  const config = resolveConfig();
+  const config = await resolveOwnerConfig(ownerId).catch(() => resolveConfig());
   // 只有真的要调模型时才占额度；无数据或没配置都不扣。
   let effectiveConfig = config;
   let quotaExhausted = false;

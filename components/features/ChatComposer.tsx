@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { VoiceInputButton } from '@/components/features/Speech';
 
 /** 群聊输入区：快捷提示 + 文本框 + 发送/停止。输入状态自持，提交交给上层。 */
 export function ChatComposer({
@@ -24,7 +25,7 @@ export function ChatComposer({
 
   return (
     <>
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
         {prompts.map((prompt) => (
           <button
             key={prompt}
@@ -37,6 +38,7 @@ export function ChatComposer({
             {prompt}
           </button>
         ))}
+        <VoiceInputButton onTranscript={(spoken) => setText((prev) => (prev ? `${prev} ${spoken}` : spoken))} />
       </div>
       <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
         <textarea

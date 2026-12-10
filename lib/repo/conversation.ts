@@ -319,21 +319,44 @@ export async function ensureProjectRevision(
   return row;
 }
 
-/** 切换某本书的驾驶等级（Q7），写入 project_revisions，不改任何旧表。 */
+/**
+ * 切换某本书的驾驶等级（Q7），写入 project_revisions，不改任何旧表。
+ * DEBT-007：带期望版本 CAS——并发下两人同时切换时只有一次成功，另一次报冲突，
+ * 不静默覆盖；阶段随等级写入 stage，按项目+阶段持久化。
+ */
 export async function setDriveLevel(
   ownerId: string,
   projectId: string,
   level: DriveLevel,
+  input?: { expectedVersion?: number; stage?: string },
 ): Promise<ProjectRevisionRow> {
   if (!DRIVE_LEVELS.includes(level)) throw new Error('未知驾驶等级');
-  await ensureProjectRevision(ownerId, projectId);
+  const current = await ensureProjectRevision(ownerId, projectId);
+  const expected = input?.expectedVersion ?? current.version;
+  if (current.version !== expected) {
+    throw new Error('版本冲突：这本稿子的驾驶等级刚被改过，请刷新后重试');
+  }
+  // UPDATE 内原子自增版本：第二个并发请求带着旧 expected 进来时 WHERE version=expected 不再匹配，
+  // 返回空行→报冲突。只比对不自增等于没有 CAS（深审 Must Fix）。
+  const updated: Record<string, unknown> = {
+    driveLevel: level,
+    updatedAt: new Date(),
+    version: sql`${projectRevisions.version} + 1`,
+  };
+  if (input?.stage !== undefined) updated.stage = input.stage;
   const rows = await db
     .update(projectRevisions)
-    .set({ driveLevel: level, updatedAt: new Date() })
-    .where(and(eq(projectRevisions.projectId, projectId), eq(projectRevisions.ownerId, ownerId)))
+    .set(updated)
+    .where(
+      and(
+        eq(projectRevisions.projectId, projectId),
+        eq(projectRevisions.ownerId, ownerId),
+        eq(projectRevisions.version, expected),
+      ),
+    )
     .returning();
   const row = rows[0];
-  if (!row) throw new Error('更新驾驶等级失败');
+  if (!row) throw new Error('版本冲突：更新驾驶等级失败，请刷新后重试');
   return row;
 }
 

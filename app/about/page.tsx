@@ -2,31 +2,31 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 
 export const metadata: Metadata = {
-  title: '为什么不代写',
+  title: '它怎么想',
   description:
-    '代写能给你一份稿子，拿不走的是判断。问稿把「写」留给你，只承担提问、质疑、量门禁与审校。',
+    '问稿是 AI 原生的思想写作工作台：六个 Agent 帮你把零散观点变成文章，驾驶权、判断权与签字权始终在你手里。',
 };
 
 const GUARANTEES = [
   {
     idx: '01',
-    title: '数据结构里没有「正文」字段',
-    text: '教练返回的只有问题、判定和下一步。想代写也没有地方放，不靠提示词自律。',
+    title: '无依据不落库',
+    text: 'AI 草稿必须带 trace，指回你的原话、素材或启用的规则；空依据的段落直接剔除，不进稿子。',
   },
   {
     idx: '02',
-    title: '门禁与审校是规则引擎',
-    text: '数汉字、找因果词、扫 AI 腔、逐条判 false——全是可复现的规则，不调用生成模型。',
+    title: '不给总分',
+    text: '只报哪几条没过、差在哪一句、依据落在哪里，不把写作压成一个可以比较的分数。',
   },
   {
     idx: '03',
-    title: '访谈只存你的原话',
-    text: '你写什么就存什么，不改写、不润色、不扩写。素材卡是给你回看用的，不是给机器改写的。',
+    title: '核心规则作者签字',
+    text: '8 条硬标准即便机械判定通过，也要你签字才算过；书中与自定义规则允许 AI 按证据自判，但你可一键推翻。',
   },
   {
     idx: '04',
-    title: '审校不给面子',
-    text: '依据不足判未过，缺项补成未通过。一份全过又拿不出证据的审校，等于没审。',
+    title: '四类来源分标签',
+    text: '你的原话、知识库、外部资料、AI 生成分开标注，导出时也不混写，谁说的始终可查。',
   },
 ];
 
@@ -35,63 +35,60 @@ export default function AboutPage() {
     <main className="instrument-page">
       <div className="inst-topbar">
         <span className="inst-topbar-id">WENGAO / POSITION</span>
-        <span className="inst-topbar-status">
-          <i className="inst-dot" aria-hidden="true" />
-          NO GHOSTWRITING · NO TOTAL SCORE
-        </span>
+        <span className="inst-topbar-status">L0–L4 · AUTHOR IN THE LOOP</span>
       </div>
 
       <section className="inst-screen" aria-labelledby="about-title">
         <aside className="inst-rail">
           <span className="inst-k">THE ONE JOB</span>
           <strong className="inst-num">
-            01<small>/问</small>
+            06<small>/角色</small>
           </strong>
           <p className="inst-rail-note">
-            你答
+            你说
             <br />
-            你写
+            它们做
             <br />
-            你判断
+            你定稿
           </p>
           <div className="inst-meter" aria-hidden="true">
             <i />
           </div>
-          <span className="inst-k">AUTHOR OWNS THE TEXT</span>
+          <span className="inst-k">DRIVE LEVEL IS YOURS</span>
         </aside>
 
         <div className="inst-main">
           <div className="inst-head">
             <h1 id="about-title">
-              代写能给你一份稿子。<em>拿不走的是判断。</em>
+              把想法交给工作台。<em>把判断留给自己。</em>
             </h1>
-            <span className="inst-k">WHY / NOT / HOW</span>
+            <span className="inst-k">THINK / DRAFT / SIGN</span>
           </div>
 
           <div className="inst-rows">
             <div className="inst-row">
               <span className="inst-row-idx">01</span>
-              <span className="inst-row-name">判断</span>
+              <span className="inst-row-name">群聊</span>
               <span className="inst-row-check">
-                一本方法论的重量不在句子，在认为什么在起作用、凭什么、什么时候不成立。
+                你像聊天一样说零散观点，主编是唯一对话对象，思想教练、研究员、结构编辑等角色在后台协作。
               </span>
               <span className="inst-row-flag">
                 <span className="inst-flag-value">
                   <i aria-hidden="true" />
-                  AUTHOR ONLY
+                  YOU TALK
                 </span>
               </span>
             </div>
             <div className="inst-row">
               <span className="inst-row-idx">02</span>
-              <span className="inst-row-name">句子</span>
+              <span className="inst-row-name">驾驶</span>
               <span className="inst-row-check">
-                别人替你写，句子可以很顺，判断却是空的。所以这里没有「一键成章」，点下去只会给下一个问题。
+                L0 纯手写到 L4 高度自动，随时按章节调高低；降一级，AI 就少接管一点，上下文不丢。
               </span>
-              <span className="inst-row-flag bad">
+              <span className="inst-row-flag">
                 <span className="inst-flag-value">
                   <i aria-hidden="true" />
-                  NOT OFFERED
+                  YOU DRIVE
                 </span>
               </span>
             </div>
@@ -99,22 +96,20 @@ export default function AboutPage() {
 
           <div className="inst-foot">
             <Link href="/studio/new" className="inst-btn">
-              开始立项<span aria-hidden="true">→</span>
+              开始我的第一本<span aria-hidden="true">→</span>
             </Link>
-            <p className="inst-footnote">
-              想批量产书的人会觉得它碍事。这正好。
-            </p>
+            <p className="inst-footnote">稿子是你署名的，所以判断也必须是你签的。</p>
           </div>
         </div>
       </section>
 
-      <p className="inst-caption">WENGAO://POSITION — THE TEXT STAYS YOURS</p>
+      <p className="inst-caption">WENGAO://POSITION — THE JUDGMENT STAYS YOURS</p>
 
       <section className="inst-section" aria-labelledby="guarantee-title">
         <div className="inst-section-head">
           <span className="inst-k">SECTION 02 / GUARANTEES</span>
-          <h2 id="guarantee-title">技术上它做不到代写。</h2>
-          <p>不是靠模型自觉，是靠数据结构和规则引擎把这条路堵住。</p>
+          <h2 id="guarantee-title">三条底线写进结构，不靠模型自觉。</h2>
+          <p>放开 AI 起草之后，这些是让稿子仍然算「你的」的护栏。</p>
         </div>
         <div className="inst-constitution">
           {GUARANTEES.map((item) => (
@@ -131,20 +126,16 @@ export default function AboutPage() {
       <section className="inst-section" aria-labelledby="limit-title">
         <div className="inst-section-head">
           <span className="inst-k">SECTION 03 / LIMITS</span>
-          <h2 id="limit-title">它也有做不到的事。</h2>
+          <h2 id="limit-title">它也有不做的事。</h2>
         </div>
         <div className="inst-constitution">
           <div className="inst-rule-line">
             <span className="inst-row-idx">×</span>
-            <span>
-              它不会让你写得更快，也不会替你想选题、找案例、判断一个说法站不站得住。
-            </span>
+            <span>不接平台发布 API、不做多用户协作、不重建笔记工具；知识源只登记连接与摘要。</span>
           </div>
           <div className="inst-rule-line">
             <span className="inst-row-idx">+</span>
-            <span>
-              它只保证一件事：你写下来的每一句，都被同一套标准问过一遍。你会拿到一本自己写的稿子、一份逐条列出未过项的审校报告，以及下次还能用的流程。
-            </span>
+            <span>它保证每条 AI 段落可溯源、每次判定可复核、每个驾驶档位都保留你的上下文与签字权。</span>
           </div>
         </div>
       </section>
@@ -152,11 +143,11 @@ export default function AboutPage() {
       <section className="inst-end">
         <div>
           <span className="inst-k">READY TO WRITE</span>
-          <h2>稿子还是你自己写。</h2>
+          <h2>想法说出来，稿子你来定。</h2>
         </div>
         <div className="inst-end-actions">
           <Link href="/studio/new" className="inst-btn">
-            开始立项<span aria-hidden="true">→</span>
+            开始我的第一本<span aria-hidden="true">→</span>
           </Link>
           <Link href="/standards" className="inst-btn inst-btn-ghost">
             看预置规则<span aria-hidden="true">↗</span>

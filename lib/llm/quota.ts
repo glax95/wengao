@@ -72,6 +72,20 @@ export async function consumeQuota(ownerId: string, provider: Provider): Promise
   return quotaStatus(ownerId, provider);
 }
 
+/**
+ * 退还一个额度（DEBT-006）：取消或模型调用失败时把刚才占用的次数还回去。
+ * 条件更新保证 used 不会降到负数，也不影响别的作者/日期；custom 不计数直接返回。
+ */
+export async function refundQuota(ownerId: string, provider: Provider, consumedDay?: string): Promise<void> {
+  if (provider === 'custom') return;
+  // 必须退还到「当初扣的那一天」；跨 UTC 零点重算 todayKey 会退错日（深审 Should Fix）。
+  const day = consumedDay ?? todayKey();
+  await db
+    .update(llmQuotas)
+    .set({ used: sql`GREATEST(${llmQuotas.used} - 1, 0)`, updatedAt: new Date() })
+    .where(and(eq(llmQuotas.ownerId, ownerId), eq(llmQuotas.day, day)));
+}
+
 /** 设置页可见的用量；自备 Key 标注不限额。 */
 export async function visibleUsage(ownerId: string, provider: Provider): Promise<string> {
   const s = await quotaStatus(ownerId, provider);

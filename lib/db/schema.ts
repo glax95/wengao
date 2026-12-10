@@ -373,6 +373,17 @@ export const projectRevisions = pgTable(
   (t) => [primaryKey({ columns: [t.projectId] })],
 );
 
+/** 自备 LLM Key（决策 Q2 / DEBT-005）：按 owner 一行，密钥只以密文入库，响应不含明文。 */
+export const llmSettings = pgTable('llm_settings', {
+  ownerId: uuid('owner_id').primaryKey(),
+  /** OpenAI 兼容 Base URL */
+  baseUrl: text('base_url').notNull().default(''),
+  /** AES-256-GCM 密文，明文只在内存里传给模型网关 */
+  apiKeyEncrypted: text('api_key_encrypted').notNull().default(''),
+  model: text('model').notNull().default(''),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
 export type ProjectRow = typeof projects.$inferSelect;
 export type ChapterRow = typeof chapters.$inferSelect;
 export type InterviewRow = typeof interviews.$inferSelect;
@@ -390,3 +401,4 @@ export type WorkMetricRow = typeof workMetrics.$inferSelect;
 export type GrowthExperimentRow = typeof growthExperiments.$inferSelect;
 export type LlmQuotaRow = typeof llmQuotas.$inferSelect;
 export type ProjectRevisionRow = typeof projectRevisions.$inferSelect;
+export type LlmSettingRow = typeof llmSettings.$inferSelect;

@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import type { WorkDetail, MetricView, ExperimentView } from '@/components/features/growth-view';
+import { MetricsImport } from '@/components/features/MetricsImport';
 
 const SOURCE_LABEL: Record<string, string> = { manual: '手动补录', file: '文件导入' };
 const STATUS_LABEL: Record<string, string> = { planned: '计划', running: '进行中', done: '已完成' };
@@ -119,6 +120,7 @@ export function WorkDetailPanel({ initial }: { initial: WorkDetail }) {
         <p className="tiny muted" style={{ marginTop: 8 }}>
           只接受真实数字，来源标记为手动补录；不同平台口径不同，不做跨平台比较，不给综合分。
         </p>
+        <MetricsImport workId={detail.work.id} onDone={refresh} onNotice={setNotice} />
         {detail.metrics.length > 0 && (
           <div style={{ marginTop: 10, display: 'grid', gap: 6 }}>
             {detail.metrics.slice(0, 12).map((m) => (

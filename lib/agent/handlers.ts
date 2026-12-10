@@ -19,7 +19,7 @@ import { QUESTION_BANK, type QuestionTag } from '@/lib/coach/questions';
 import { systemPromptFor } from '@/lib/agent/roles';
 import { detectIntent, inferTag, type TurnIntent } from '@/lib/agent/intents';
 import { chat, isConfigured, LLMError, type LLMConfig } from '@/lib/llm/client';
-import { consumeQuota, quotaStatus } from '@/lib/llm/quota';
+import { consumeQuota, quotaStatus, refundQuota } from '@/lib/llm/quota';
 import { SOURCE_LABELS, type DriveLevel, type SourceKind } from '@/lib/agent/types';
 import type { IdeaCardRow } from '@/lib/db/schema';
 
@@ -287,6 +287,14 @@ export async function handleDraft(ctx: HandlerContext): Promise<HandlerResult> {
     return { content: '模型未配置。', source: 'ai', trace: [], degraded: true, degradeReason: '模型未配置' };
   }
   const quota = await consumeQuota(ctx.ownerId, config.provider);
+  // 一次占用只退一次，且退还到扣款当天：防跨零点退错日、防异常分支二次退款。
+  let refunded = false;
+  const refundOnce = async () => {
+    if (refunded || !quota.allowed) return;
+    refunded = true;
+    // 退款失败只影响额度统计，不能盖掉本轮真正的降级原因。
+    await refundQuota(ctx.ownerId, config.provider, quota.day).catch(() => undefined);
+  };
   if (!quota.allowed) {
     return {
       content: quota.reason ?? '今日额度已用完，请用自备 Key 或明天再试。',
@@ -313,6 +321,8 @@ export async function handleDraft(ctx: HandlerContext): Promise<HandlerResult> {
     const result = await chat(options);
     const parsed = parseDraft(result.text, new Set(cards.map((c) => c.id)));
     if (!parsed) {
+      // 模型返回了但不可溯源：没有产出可用草稿，退额度（DEBT-006）。
+      await refundOnce();
       return {
         content: '模型这次没有给出可溯源的草稿（缺 TRACE 行或引用了不存在的素材），本轮不落库。请重试或人工写。',
         source: 'ai',
@@ -323,6 +333,8 @@ export async function handleDraft(ctx: HandlerContext): Promise<HandlerResult> {
     }
     return { content: parsed.text, source: 'ai', trace: parsed.trace, isDraft: true };
   } catch (err) {
+    // 取消或模型失败都没拿到正文，刚才占的额度还回去（DEBT-006）；refundOnce 防重复。
+    await refundOnce();
     const reason = err instanceof LLMError ? err.message : '模型调用失败';
     return {
       content: `草稿没写成：${reason}。本轮不落库，可以人工写或稍后重试。`,

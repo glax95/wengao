@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { NextResponse } from 'next/server';
 import { requireOwnerId } from '@/lib/auth/session';
+import { resolveOwnerConfig } from '@/lib/repo/llm-settings';
 import { resolveConfig } from '@/lib/llm/client';
 import { runTurn } from '@/lib/agent/orchestrator';
 
@@ -8,8 +9,8 @@ import { runTurn } from '@/lib/agent/orchestrator';
  * 群聊消息接口（P1）。
  *
  * 安全：/api/chat 不在 middleware 的 /studio 保护前缀里，必须在路由内自行
- * requireOwnerId()，再交给仓储逐次校验 ownerId 归属。前端没有 Key——
- * 模型配置只从服务端环境变量读，绝不接收客户端传来的密钥。
+ * requireOwnerId()，再交给仓储逐次校验 ownerId 归属。请求体绝不接收密钥：
+ * 模型配置按 owner 从服务端读取（设置页自备 Key 走加密存储，否则回落 env）。
  *
  * 传输：SSE 逐条推落库后的消息。P0 的 LLM 接口是非流式 chat()，所以这里是
  * 「消息级流式」而非 token 级；作者能先看到主编路由、再看到专业角色产出。
@@ -35,7 +36,8 @@ export async function POST(request: Request) {
     );
   }
 
-  const config = resolveConfig();
+  // DB 抖动/未迁移时回落 env 配置，不让整条群聊接口 500（深审 Should Fix）。
+  const config = await resolveOwnerConfig(ownerId).catch(() => resolveConfig());
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {

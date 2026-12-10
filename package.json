@@ -2,7 +2,7 @@
   "name": "wengao",
   "version": "0.1.0",
   "private": true,
-  "description": "问稿 —— 不代写的写作教练：只提问、只质疑、只量门禁，稿子由作者自己写完。",
+  "description": "问稿 —— AI 原生的思想写作工作台：群聊多 Agent 协作，L0–L4 驾驶，无依据不落库、不给总分、核心规则作者签字。",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -25,7 +25,9 @@
     "check:research": "node scripts/check-research.mjs",
     "check:research:live": "node scripts/check-research-live.mjs",
     "check:growth": "node scripts/check-growth.mjs",
-    "check:growth:live": "node scripts/check-growth-live.mjs"
+    "check:growth:live": "node scripts/check-growth-live.mjs",
+    "check:polish": "node scripts/check-polish.mjs",
+    "check:polish:live": "node scripts/check-polish-live.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",

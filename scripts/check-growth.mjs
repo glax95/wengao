@@ -171,7 +171,11 @@ try {
     () => addGrowthExperiment({ ownerId: owner, workId: work.id, hypothesis: '同时换', variable: '标题与开头' }),
     '中文连接词「与」连接的多变量必须拒绝',
   );
-  await updateGrowthExperiment(owner, exp.id, { status: 'done', result: '点击率略升，样本不足' });
+  await updateGrowthExperiment(owner, exp.id, { status: 'done', result: '点击率略升，样本不足', workId: work.id });
+  await mustThrow(
+    () => updateGrowthExperiment(owner, exp.id, { status: 'done', workId: crypto.randomUUID() }),
+    '跨作品更新实验必须拒绝（workId 归属，DEBT-009）',
+  );
   const doneExp = (await listGrowthExperiments(owner, work.id)).find((e) => e.id === exp.id);
   assert(doneExp && doneExp.status === 'done' && doneExp.result.includes('样本不足'), '实验结果应可更新并如实记录');
   ok('增长实验：单变量校验 + 状态/结果更新');

@@ -4,6 +4,7 @@ import { requireOwnerId } from '@/lib/auth/session';
 import {
   addGrowthExperiment,
   updateGrowthExperiment,
+  requireWork,
 } from '@/lib/repo/growth';
 
 /** 增长实验（P3）：POST 建单变量实验；PATCH 更新状态与结果。 */
@@ -42,7 +43,13 @@ export async function POST(request: Request, { params }: Ctx) {
 
 export async function PATCH(request: Request, { params }: Ctx) {
   const ownerId = await requireOwnerId();
-  await params; // workId 仅用于路由语义，归属由 experimentId 的 ownerId 保证
+  const { workId } = await params;
+  // DEBT-009：先确认路径里的作品归属，再把 workId 压进更新条件。
+  try {
+    await requireWork(ownerId, workId);
+  } catch {
+    return NextResponse.json({ error: '找不到这件作品' }, { status: 404 });
+  }
   const raw: unknown = await request.json().catch(() => null);
   const parsed = updateSchema.safeParse(raw);
   if (!parsed.success) {
@@ -50,7 +57,7 @@ export async function PATCH(request: Request, { params }: Ctx) {
   }
   try {
     const { experimentId, status, result } = parsed.data;
-    const saved = await updateGrowthExperiment(ownerId, experimentId, { status, result });
+    const saved = await updateGrowthExperiment(ownerId, experimentId, { status, result, workId });
     return NextResponse.json({ experiment: { ...saved, createdAt: saved.createdAt.toISOString() } });
   } catch (err) {
     const msg = err instanceof Error ? err.message : '更新实验失败';

@@ -1,11 +1,13 @@
 /* =========================================================================
    问稿 · 审校仪器 / 全站设计系统
-   规范来源：DESIGN.md（2026-12-07）。屏幕深青黑，荧光绿是唯一主操作色。
+   规范来源：DESIGN.md（2026-12-07；2026-12-10 增补双主题）。
+   黑白双色：黑天=深青黑屏+荧光绿信号；白天=白底近黑字+深绿信号。
+   同一组 --inst-* 语义变量两套取值，data-theme 切换，不新增第三套色。
    旧 --paper/--ink/--vermilion 变量仅为兼容别名，不再代表纸墨语义。
    ========================================================================= */
 
 :root {
-  /* 仪器屏 */
+  /* 黑天：仪器屏（默认，无脚本时仍完整可读） */
   --inst-bg: #0d1517;
   --inst-panel: #121e20;
   --inst-panel-2: #162426;
@@ -18,23 +20,9 @@
   --inst-amber: #e6b96b;
   --inst-coral: #f09a86;
   --inst-on: #0d1517;
-
-  /* 兼容别名：让尚未改名的组件直接跟随全站改版 */
-  --paper: var(--inst-bg);
-  --paper-raised: var(--inst-panel);
-  --paper-sunk: var(--inst-panel-2);
-  --ink: var(--inst-ink);
-  --ink-2: var(--inst-dim);
-  --ink-3: var(--inst-mute);
-  --rule: var(--inst-line);
-  --rule-strong: var(--inst-line);
-  --vermilion: var(--inst-coral);
-  --vermilion-deep: var(--inst-coral);
-  --vermilion-soft: rgba(240, 154, 134, 0.1);
-  --jade: var(--inst-green);
-  --jade-soft: rgba(87, 224, 176, 0.1);
-  --amber: var(--inst-amber);
-  --amber-soft: rgba(230, 185, 107, 0.1);
+  --inst-green-rgb: 87, 224, 176;
+  --inst-coral-rgb: 240, 154, 134;
+  --inst-amber-rgb: 230, 185, 107;
 
   --shadow-sm: none;
   --shadow-md: none;
@@ -47,6 +35,45 @@
 
   --radius: 0;
   --radius-lg: 0;
+  --font-scale: 1;
+}
+
+[data-theme='light'] {
+  /* 白天：同一台仪器放到白底上。语义不变，色值按白底对比度重校（正文≥4.5:1） */
+  --inst-bg: #f4f6f5;
+  --inst-panel: #ffffff;
+  --inst-panel-2: #e8edea;
+  --inst-line: #b9c8c2;
+  --inst-line-soft: rgba(120, 140, 132, 0.42);
+  --inst-ink: #14201c;
+  --inst-dim: #3e514a;
+  --inst-mute: #5c6f68;
+  --inst-green: #0f7a52;
+  --inst-amber: #8a5a12;
+  --inst-coral: #b4462f;
+  --inst-on: #ffffff;
+  --inst-green-rgb: 15, 122, 82;
+  --inst-coral-rgb: 180, 70, 47;
+  --inst-amber-rgb: 138, 90, 18;
+}
+
+/* 兼容别名随主题自动切换：旧组件不必改名，新代码一律用 --inst-* */
+:root {
+  --paper: var(--inst-bg);
+  --paper-raised: var(--inst-panel);
+  --paper-sunk: var(--inst-panel-2);
+  --ink: var(--inst-ink);
+  --ink-2: var(--inst-dim);
+  --ink-3: var(--inst-mute);
+  --rule: var(--inst-line);
+  --rule-strong: var(--inst-line);
+  --vermilion: var(--inst-coral);
+  --vermilion-deep: var(--inst-coral);
+  --vermilion-soft: rgba(var(--inst-coral-rgb), 0.1);
+  --jade: var(--inst-green);
+  --jade-soft: rgba(var(--inst-green-rgb), 0.1);
+  --amber: var(--inst-amber);
+  --amber-soft: rgba(var(--inst-amber-rgb), 0.1);
 }
 
 *,
@@ -64,13 +91,16 @@ body {
   background: var(--inst-bg);
   color: var(--inst-ink);
   font-family: var(--font-sans);
+  /* 字号调节：缩放根容器，px 字号、控件高度、图标一起跟随，不只放大标题。
+     关闭双指缩放后这是唯一的放大入口；三档值见 lib/preferences.ts。 */
+  zoom: var(--font-scale, 1);
   font-size: 15px;
   line-height: 1.65;
   -webkit-font-smoothing: antialiased;
 }
 
 ::selection {
-  background: rgba(87, 224, 176, 0.24);
+  background: rgba(var(--inst-green-rgb), 0.24);
   color: var(--inst-ink);
 }
 
@@ -635,7 +665,7 @@ button {
 .coach-next {
   margin-top: 14px;
   padding: 12px 14px;
-  background: rgba(87, 224, 176, 0.07);
+  background: rgba(var(--inst-green-rgb), 0.07);
   border-left: 2px solid var(--inst-green);
   font-size: 13.5px;
   line-height: 1.7;
@@ -650,8 +680,8 @@ button {
     to bottom,
     transparent 0,
     transparent calc(1.95em - 1px),
-    rgba(87, 224, 176, 0.06) calc(1.95em - 1px),
-    rgba(87, 224, 176, 0.06) 1.95em
+    rgba(var(--inst-green-rgb), 0.06) calc(1.95em - 1px),
+    rgba(var(--inst-green-rgb), 0.06) 1.95em
   );
   background-position: 0 14px;
   border: 1px solid var(--inst-line);
@@ -840,7 +870,7 @@ button {
 }
 
 .specimen-body mark {
-  background: rgba(240, 154, 134, 0.16);
+  background: rgba(var(--inst-coral-rgb), 0.16);
   color: var(--inst-coral);
   padding: 0 2px;
 }
@@ -1596,6 +1626,72 @@ button {
   }
   * {
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---------- 设置页：主题 / 字号 / 模型 / 语音 ---------- */
+
+.pref-row {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--inst-line);
+}
+
+.pref-label {
+  display: grid;
+  gap: 4px;
+}
+
+.pref-label strong {
+  font-size: 14px;
+  color: var(--inst-ink);
+}
+
+.pref-options {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pref-options .btn[data-active='true'] {
+  border-color: var(--inst-green);
+  color: var(--inst-green);
+}
+
+.llm-form {
+  display: grid;
+  gap: 14px;
+  margin-top: 18px;
+  max-width: 560px;
+}
+
+.llm-form .field {
+  display: grid;
+  gap: 6px;
+}
+
+.llm-form .field > span {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--inst-dim);
+}
+
+.speech-control {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 720px) {
+  .pref-row {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
   }
 }
 
