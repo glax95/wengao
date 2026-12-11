@@ -10,7 +10,7 @@
  */
 
 import { getBookForExport } from '@/lib/repo/writing';
-import { listIdeaCards, ensureProjectRevision } from '@/lib/repo/conversation';
+import { listIdeaCards, ensureProjectRevision, saveOutlineProposal } from '@/lib/repo/conversation';
 import { latestContextSnapshot } from '@/lib/repo/agent-context';
 import { searchKnowledge } from '@/lib/agent/research';
 import { listEnabledRules } from '@/lib/repo/rules';
@@ -23,8 +23,8 @@ import { isConfigured, type LLMConfig } from '@/lib/llm/client';
 import { quotaStatus } from '@/lib/llm/quota';
 import { invokeModel } from '@/lib/llm/invoke';
 import { SOURCE_LABELS, type DriveLevel, type SourceKind } from '@/lib/agent/types';
-import type { WritingContext, Sourced } from '@/lib/agent/writing-context';
-import type { IdeaCardRow, WritingContextSnapshotRow } from '@/lib/db/schema';
+import { isBareConfirmation, type WritingContext, type Sourced } from '@/lib/agent/writing-context';
+import type { IdeaCardRow, OutlineProposalChapter, WritingContextSnapshotRow } from '@/lib/db/schema';
 
 export type HandlerResult = {
   content: string;
@@ -38,7 +38,15 @@ export type HandlerResult = {
     sourceRef: string;
     supports?: string | undefined;
     counter?: string | undefined;
+    /** P7 思想对象类别 */
+    objectType?: string | null | undefined;
+    /** P7 状态，默认 pending */
+    status?: string | undefined;
+    /** P7 确认关联到的具体消息 id */
+    confirmedRef?: string | undefined;
   }>;
+  /** P7 结构编辑本轮提议的章节，编排层透传给前端；提议已落 outline_proposals */
+  proposedOutline?: OutlineProposalChapter[] | undefined;
   /** 是否走了降级（模型未接入 / 配额不足 / 调用失败） */
   degraded?: boolean;
   /** 降级原因，给人看，不写"AI 说" */
@@ -55,7 +63,7 @@ export type HandlerContext = {
   config: LLMConfig | null;
   fetchImpl?: typeof fetch | undefined;
   signal?: AbortSignal | undefined;
-  /** P6-2：本轮上下文里作者自己的观点数（source=user 卡）；起草门禁用，undefined 表示未组装上下文（兼容旧调用） */
+  /** P6-2/P7：本轮上下文里作者自己的观点数（source in user/confirmed 且未排除）；起草门禁用，undefined 表示未组装上下文（兼容旧调用） */
   corePointCount?: number | undefined;
   /** P6.1：统一写作上下文直接进入 Handler，起草 Prompt 从这里生成，不再各自重新拼素材列表 */
   context?: WritingContext | null;
@@ -63,16 +71,28 @@ export type HandlerContext = {
   resumeSnapshot?: WritingContextSnapshotRow | null;
 };
 
-const TAG_LABELS: Record<string, string> = {
-  scene: '现场',
-  mechanism: '机制',
-  evidence: '证据',
-  boundary: '边界',
-  misconception: '误区',
-  action: '动作',
-  reader: '读者',
-  structure: '结构',
+/** P7 六类思想对象标签与旧卡 tag 的回退映射（object_type 为 NULL 时按 tag 推断）。 */
+const OBJECT_TYPE_LABELS: Record<string, string> = {
+  claim: '核心观点',
+  experience: '用户经历',
+  evidence: '支持论据',
+  counter: '反面观点',
+  fact: '待验证事实',
+  preference: '作者偏好',
 };
+const TAG_FALLBACK_TYPE: Record<string, string> = {
+  scene: 'experience',
+  mechanism: 'claim',
+  evidence: 'evidence',
+  boundary: 'fact',
+  misconception: 'counter',
+  action: 'preference',
+  reader: 'preference',
+  structure: 'claim',
+};
+function objectTypeOf(card: IdeaCardRow): string {
+  return card.objectType ?? TAG_FALLBACK_TYPE[card.tag] ?? 'claim';
+}
 
 /* --------------------------- 思想教练 --------------------------- */
 
@@ -99,20 +119,32 @@ export async function handleCapture(ctx: HandlerContext): Promise<HandlerResult>
   const followUp = question ? followUpFor(question, ctx.text) : null;
   const ask = followUp ?? question?.text ?? '这件事里，哪一个细节是你亲眼见到的？说一个具体的人和时间。';
 
+  // P7：纯确认短句（对/确认/可以…）不是观点，由 extractSignals 关联成确认卡，
+  // 这里绝不能再落一条 content="对" 的 user 卡冒充作者观点、污染起草上下文。
+  const bareConfirm = isBareConfirmation(ctx.text);
   return {
-    content: `记下了。追问一句：${ask}`,
+    content: bareConfirm
+      ? `好，记下你的确认。追问一句：${ask}`
+      : `记下了。追问一句：${ask}`,
     source: 'ai',
     trace: [],
-    newCards: [{ tag, content: ctx.text.trim(), source: 'user', sourceRef: 'chat' }],
+    newCards: bareConfirm ? [] : [{ tag, content: ctx.text.trim(), source: 'user', sourceRef: 'chat' }],
   };
 }
 
 /* --------------------------- 结构编辑 --------------------------- */
 
-/** 框架：从已收素材的 tag 分布排部件，每条部件都指回具体素材 id。 */
+/**
+ * P7 框架：基于已确认思想对象（作者亲口/确认且未排除）提议章节，
+ * 每条指回具体思想对象 id，提议落 outline_proposals；用户确认前不建正式章节。
+ * 无思想对象时如实返回提示、不写空提议行。
+ */
 export async function handleOutline(ctx: HandlerContext): Promise<HandlerResult> {
   const cards = await listIdeaCards(ctx.ownerId, ctx.projectId);
-  if (cards.length === 0) {
+  const thoughts = cards.filter(
+    (c) => (c.source === 'user' || c.source === 'confirmed') && c.status !== 'excluded',
+  );
+  if (thoughts.length === 0) {
     return {
       content: '还没有可以排进框架的素材。先把想法说出来，我再按观点排章节。',
       source: 'ai',
@@ -120,19 +152,38 @@ export async function handleOutline(ctx: HandlerContext): Promise<HandlerResult>
     };
   }
   const groups = new Map<string, IdeaCardRow[]>();
-  for (const card of cards) {
-    const key = TAG_LABELS[card.tag] ?? card.tag;
+  for (const card of thoughts) {
+    const type = objectTypeOf(card);
+    const key = OBJECT_TYPE_LABELS[type] ?? type;
     groups.set(key, [...(groups.get(key) ?? []), card]);
   }
-  const lines = [...groups.entries()].map(([label, items], idx) => {
-    const brief = (items[0]?.content ?? '').replace(/\s+/g, ' ').slice(0, 34);
-    return `${idx + 1}. ${label}：${brief}${items.length > 1 ? `（另有 ${items.length - 1} 条）` : ''}`;
+  const chapters: OutlineProposalChapter[] = [...groups.entries()].map(([label, items], idx) => {
+    const ids = items.map((c) => c.id);
+    return {
+      idx: idx + 1,
+      title: label,
+      claim: (items[0]?.content ?? '').replace(/\s+/g, ' ').slice(0, 60),
+      gap: items.length > 1 ? '缺一条能推翻它的反证' : '缺具体经历或出处',
+      sourceRef: ids[0] ?? '',
+      sourceRefs: ids,
+    };
   });
-  const trace = cards.map((c) => c.id);
+  await saveOutlineProposal({
+    ownerId: ctx.ownerId,
+    projectId: ctx.projectId,
+    chapters,
+    frameworkName: '思想框架',
+    frameworkParts: chapters.map((c) => c.title),
+  });
+
+  const lines = chapters.map((c) =>
+    `${c.idx}. ${c.title}：${c.claim.slice(0, 34)}${c.sourceRefs.length > 1 ? `（另有 ${c.sourceRefs.length - 1} 条）` : ''}`,
+  );
   return {
-    content: `按你已经说过的 ${cards.length} 条观点，先排成这 ${lines.length} 个部件：\n${lines.join('\n')}\n部件顺序可以调，但没有一条是你没说过的。`,
+    content: `按你已经说过/确认过的 ${thoughts.length} 条思想对象，先提议这 ${chapters.length} 章：\n${lines.join('\n')}\n这只是提议，还没有生成正式章节；你可以在大纲页改标题、论点与顺序后再确认。`,
     source: 'ai',
-    trace,
+    trace: thoughts.map((c) => c.id),
+    proposedOutline: chapters,
   };
 }
 
@@ -307,9 +358,10 @@ export function buildDraftPrompt(context: WritingContext, latestWords: string): 
  */
 export async function handleDraft(ctx: HandlerContext): Promise<HandlerResult> {
   const cards = await listIdeaCards(ctx.ownerId, ctx.projectId);
-  // P6-2 起草门禁：核心观点不明确时先追问，不擅自补全、不调用模型。
-  // corePointCount 由统一上下文提供（只数 source=user 的卡）；旧调用方没传则退回按 user 素材卡判断。
-  const authorPoints = ctx.context?.corePoints.length ?? ctx.corePointCount ?? cards.filter((c) => c.source === 'user').length;
+  // P6-2/P7 起草门禁：核心观点不明确时先追问。作者观点 = source in (user, confirmed) 且未排除。
+  // corePointCount 由统一上下文提供；旧调用方没传则退回按作者思想对象卡判断。
+  const authorCards = cards.filter((c) => (c.source === 'user' || c.source === 'confirmed') && c.status !== 'excluded');
+  const authorPoints = ctx.context?.corePoints.length ?? ctx.corePointCount ?? authorCards.length;
   if (authorPoints === 0) {
     return {
       content: '还没有你自己的观点可以起草。先说一两句你的想法，我记下来再写成段落。',
@@ -339,7 +391,7 @@ export async function handleDraft(ctx: HandlerContext): Promise<HandlerResult> {
 规则：只使用素材里出现的事实，不新增案例、数字、引用；写明哪一节用了哪条素材。
 末尾另起一行写 TRACE: 素材id,素材id（只填真正用到的）。
 
-${cards.map((c, idx) => `[${idx + 1}] id=${c.id} (${c.source}) ${c.content.replace(/\s+/g, ' ').slice(0, 120)}`).join('\n')}
+${authorCards.map((c, idx) => `[${idx + 1}] id=${c.id} (${c.source}) ${c.content.replace(/\s+/g, ' ').slice(0, 120)}`).join('\n')}
 
 本轮作者的话：${ctx.text}`;
 

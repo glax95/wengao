@@ -4,12 +4,13 @@ import {
   addIdeaCard,
   createAgentTask,
   finishAgentTask,
+  listMessages,
   ownsProject,
   ensureProjectRevision,
   setProjectStage,
 } from '@/lib/repo/conversation';
 import { latestContextSnapshot } from '@/lib/repo/agent-context';
-import type { IdeaCardRow, MessageRow } from '@/lib/db/schema';
+import type { IdeaCardRow, MessageRow, OutlineProposalChapter } from '@/lib/db/schema';
 import {
   DRIVE_LEVELS,
   AGENT_ROLE_LABELS,
@@ -31,7 +32,7 @@ import {
   type HandlerContext,
   type HandlerResult,
 } from '@/lib/agent/handlers';
-import { buildWritingContext, snapshotWritingContext, type ContextStage } from '@/lib/agent/writing-context';
+import { buildWritingContext, snapshotWritingContext, extractSignals, type ContextStage } from '@/lib/agent/writing-context';
 import { handoffFromContext, persistHandoff } from '@/lib/agent/handoffs';
 
 /**
@@ -85,6 +86,8 @@ export type TurnResult = {
   cancelled?: boolean;
   /** P6-2：起草前是否提示作者核对观点/结构（确认信息并入主编说明，不阻断本轮） */
   needsConfirmation?: boolean;
+  /** P7：结构编辑本轮的章节提议（已落 outline_proposals），透传给前端展示/确认 */
+  proposedOutline?: OutlineProposalChapter[] | undefined;
 };
 
 export async function runTurn(input: TurnInput): Promise<TurnResult> {
@@ -250,9 +253,18 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   };
   const result = await dispatch(intent, ctx);
 
+  // P7：确认卡走 newCards 落库链。只处理本轮新落的用户消息，历史确认不重复落库。
+  const allMessages = await listMessages(input.ownerId, input.projectId).catch(() => []);
+  const { confirmationCards } = extractSignals(allMessages);
+  const currentUserId = messages[0]?.id;
+  const cardsToPersist = [...(result.newCards ?? [])];
+  for (const card of confirmationCards) {
+    if (card.sourceRef === currentUserId) cardsToPersist.push(card);
+  }
+
   // 思想教练捕捉到的原话先存成素材卡，再用新 id 补 trace。
   const trace = [...result.trace];
-  for (const card of result.newCards ?? []) {
+  for (const card of cardsToPersist) {
     const saved = await addIdeaCard({
       ownerId: input.ownerId,
       projectId: input.projectId,
@@ -262,6 +274,9 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       sourceRef: card.sourceRef,
       supports: card.supports,
       counter: card.counter,
+      objectType: card.objectType,
+      status: card.status,
+      confirmedRef: card.confirmedRef,
     });
     trace.push(saved.id);
     addedIdeas.push(saved);
@@ -338,6 +353,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     degradedReason: result.degradeReason ?? null,
     cancelled,
     needsConfirmation,
+    proposedOutline: result.proposedOutline,
   };
 }
 

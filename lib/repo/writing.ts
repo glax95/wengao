@@ -1,15 +1,18 @@
 import 'server-only';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { createHash } from 'node:crypto';
+import { and, asc, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
 import {
   audits,
   chapters,
   interviews,
+  outlineProposals,
   projects,
   users,
   type AuditRow,
   type ChapterRow,
   type InterviewRow,
+  type OutlineProposalRow,
   type ProjectRow,
 } from '@/lib/db/schema';
 import type { StandardAuditItem } from '@/lib/standard/rules';
@@ -20,6 +23,18 @@ import { enabledRulesByProject } from '@/lib/repo/rules';
  * 数据访问层。所有函数第一个参数都是 ownerId，且每条查询都带归属条件。
  * 页面与 Server Action 只调这里，不直接拼 SQL——归属校验只有一处，不会漏。
  */
+
+/**
+ * 大纲确认路径上可安全展示给作者的业务校验错误。
+ * Server Action 只把这个类的 message 透传到页面，其余异常一律记日志并回通用文案，
+ * 避免数据库连接串、SQL 片段等内部信息外泄。
+ */
+export class OutlineValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'OutlineValidationError';
+  }
+}
 
 export type ProjectDraft = {
   title: string;
@@ -321,4 +336,199 @@ export async function getBookForExport(
     .where(inArray(chapters.projectId, [projectId]))
     .orderBy(asc(chapters.idx));
   return { project, chapters: list };
+}
+
+/* ------------------------------------------------------------------ *
+ * P7 大纲落地：AI 提议 → 作者确认 → 正式章节
+ * ------------------------------------------------------------------ */
+
+/** 确认后的章节：sourceRef 指回思想对象 id，是重复确认的幂等键。 */
+export type OutlineChapterInput = {
+  sourceRef: string;
+  title: string;
+  claim: string;
+  gap: string;
+  idx: number;
+};
+
+export type OutlineFramework = { name: string; parts: string[] };
+
+type RawOutlineChapter = {
+  sourceRef?: unknown;
+  sourceRefs?: unknown;
+  title?: unknown;
+  claim?: unknown;
+  gap?: unknown;
+  idx?: unknown;
+};
+
+/**
+ * 提议与页面回传的章节形状统一归一。
+ * 兼容 sourceRefs（复数）与小数/字符串章号；用户改过的文案以回传值为准。
+ */
+export function normalizeOutlineChapters(input: unknown): OutlineChapterInput[] {
+  if (!Array.isArray(input)) return [];
+  return input.map((raw, i) => {
+    const item = (raw ?? {}) as RawOutlineChapter;
+    const refs = Array.isArray(item.sourceRefs)
+      ? item.sourceRefs.filter((r): r is string => typeof r === 'string' && r.length > 0)
+      : [];
+    const sourceRef = String(item.sourceRef ?? refs[0] ?? '').trim();
+    const parsedIdx = Number(item.idx);
+    const idx = Number.isInteger(parsedIdx) && parsedIdx > 0 ? parsedIdx : i + 1;
+    return {
+      sourceRef,
+      title: String(item.title ?? '').slice(0, 60),
+      claim: String(item.claim ?? '').slice(0, 300),
+      gap: String(item.gap ?? '').slice(0, 400),
+      idx,
+    };
+  });
+}
+
+/**
+ * 章节主键由 projectId + sourceRef 确定性生成：重复确认走 onConflictDoUpdate，
+ * 不另加列就能把「sourceRef → 已建章节」的映射长期保存，用户改标题/论点也不重复建。
+ */
+function stableChapterId(projectId: string, sourceRef: string): string {
+  const hex = createHash('sha256').update(`${projectId}\u0000${sourceRef}`).digest('hex').slice(0, 32);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/** 最新一轮大纲提议（旧提议保留可查，只取最新一行作确认依据）。 */
+export async function getLatestOutlineProposal(
+  ownerId: string,
+  projectId: string,
+): Promise<OutlineProposalRow | null> {
+  const owned = await getProject(ownerId, projectId);
+  if (!owned) return null;
+  const rows = await db
+    .select()
+    .from(outlineProposals)
+    .where(and(eq(outlineProposals.projectId, projectId), eq(outlineProposals.ownerId, ownerId)))
+    .orderBy(desc(outlineProposals.createdAt))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/**
+ * 把确认后的大纲落成正式章节。整批在一个事务内：
+ * 1) 现存章节 idx 临时偏移到高位（10000+idx，按 idx 降序写，避撞唯一键）；
+ * 2) 按 sourceRef 确定性 id 逐个 upsert 到确认后的 idx；
+ * 3) 删除未 reused 的高位临时章。任何一步失败整体回滚，不留半截章节。
+ */
+export async function applyOutlineChapters(
+  ownerId: string,
+  projectId: string,
+  confirmedChapters: OutlineChapterInput[],
+  framework?: OutlineFramework | undefined,
+): Promise<void> {
+  const owned = await getProject(ownerId, projectId);
+  if (!owned) throw new OutlineValidationError('找不到这本稿子');
+  const list = normalizeOutlineChapters(confirmedChapters);
+  if (list.length === 0) throw new OutlineValidationError('大纲为空，未生成章节');
+
+  await db.transaction(async (tx) => {
+    const existing = await tx
+      .select()
+      .from(chapters)
+      .where(eq(chapters.projectId, projectId))
+      .orderBy(desc(chapters.idx));
+    const maxIdx = Math.max(0, ...existing.map((c) => c.idx), ...list.map((c) => c.idx));
+    const highBase = Math.max(10000, maxIdx + 1000);
+
+    // 两阶段第一步：全部挪到高位，腾出 1..n 的真实槽位。
+    for (const row of existing) {
+      await tx.update(chapters).set({ idx: highBase + row.idx }).where(eq(chapters.id, row.id));
+    }
+
+    // 第二步：按 sourceRef 匹配旧章或建新章。重复确认覆盖同一行，不重复建。
+    for (const item of list) {
+      const id = stableChapterId(projectId, item.sourceRef || `manual:${item.idx}`);
+      const values = {
+        projectId,
+        idx: item.idx,
+        title: item.title,
+        claim: item.claim,
+        gap: item.gap,
+      };
+      await tx
+        .insert(chapters)
+        .values({ id, ...values })
+        .onConflictDoUpdate({ target: chapters.id, set: { ...values, updatedAt: new Date() } });
+    }
+
+    // 第三步：清掉没被确认章复用的临时高位章。
+    // 数据保护：若待删的高位章里有已写正文（body 非空），绝不能静默删除——
+    // 抛错让整个事务回滚，要求作者先手动处理，避免"确认大纲"毁掉已写好的内容。
+    const orphanWithBody = await tx
+      .select({ id: chapters.id, title: chapters.title })
+      .from(chapters)
+      .where(and(eq(chapters.projectId, projectId), gte(chapters.idx, highBase), ne(chapters.body, '')));
+    if (orphanWithBody.length > 0) {
+      const titles = orphanWithBody.slice(0, 3).map((c) => c.title || '未命名').join('、');
+      throw new OutlineValidationError(
+        `有 ${orphanWithBody.length} 章已写正文但不在新大纲里（${titles}${orphanWithBody.length > 3 ? '…' : ''}），请先保存或删除它们再确认大纲，未作任何改动。`,
+      );
+    }
+    await tx.delete(chapters).where(and(eq(chapters.projectId, projectId), gte(chapters.idx, highBase)));
+
+    const projectPatch: Partial<ProjectRow> & { updatedAt: Date } = { updatedAt: new Date() };
+    if (framework) {
+      projectPatch.frameworkName = String(framework.name ?? '').slice(0, 60);
+      projectPatch.frameworkParts = (framework.parts ?? []).slice(0, 12).map((p) => String(p).slice(0, 60));
+    }
+    await tx
+      .update(projects)
+      .set(projectPatch)
+      .where(and(eq(projects.id, projectId), eq(projects.ownerId, ownerId)));
+  });
+}
+
+/**
+ * 确认大纲的完整落库路径：先核对最新提议存在且非空，再回写框架并建章。
+ * 由 Server Action 调用；回归脚本也直接调它验证同一个闭环。
+ */
+export async function confirmOutlineProposal(
+  ownerId: string,
+  projectId: string,
+  chapters: OutlineChapterInput[],
+  framework: OutlineFramework,
+): Promise<void> {
+  const owned = await getProject(ownerId, projectId);
+  if (!owned) throw new OutlineValidationError('找不到这本稿子');
+  const proposal = await getLatestOutlineProposal(ownerId, projectId);
+  if (!proposal) throw new OutlineValidationError('还没有可确认的大纲提议');
+  const proposed = normalizeOutlineChapters(proposal.chapters);
+  if (proposed.length === 0) throw new OutlineValidationError('大纲提议为空，未生成章节');
+  const list = normalizeOutlineChapters(chapters);
+  if (list.length === 0) throw new OutlineValidationError('没有可生成的章节，请检查大纲');
+
+  // 只能确认提议里出现过的思想对象；用户可改文案与顺序，不能凭空塞来源、塞子集或塞重复。
+  const allowed = new Set(proposed.map((c) => c.sourceRef).filter(Boolean));
+  const seen = new Set<string>();
+  for (const item of list) {
+    // 每条都必须带非空 sourceRef 且属于本轮提议——空 sourceRef 不再被跳过，
+    // 否则客户端可塞 `manual:${idx}` 凭空造章，或只提交子集借 applyOutlineChapters 删光其余章。
+    if (!item.sourceRef || !allowed.has(item.sourceRef)) {
+      throw new OutlineValidationError('章节来源不在当前大纲提议中');
+    }
+    if (seen.has(item.sourceRef)) throw new OutlineValidationError('同一思想对象不能生成多章');
+    seen.add(item.sourceRef);
+  }
+  // 提交必须覆盖提议里的每条来源，不接受选择性提交部分章节来删掉其它章。
+  for (const ref of allowed) {
+    if (!seen.has(ref)) throw new OutlineValidationError('大纲章节不完整，不能只确认其中一部分');
+  }
+  // 章号唯一且为正整数：表单可手填重复/越界章号。在仓储层先按业务错误回显，
+  // 不让 (project_id, idx) 数据库唯一键异常冒到页面变成「稍后重试」。
+  const idxs = new Set<number>();
+  for (const item of list) {
+    if (!Number.isInteger(item.idx) || item.idx < 1 || item.idx > 9999) {
+      throw new OutlineValidationError('章号必须是 1–9999 的整数');
+    }
+    if (idxs.has(item.idx)) throw new OutlineValidationError('章号不能重复，请检查后再确认');
+    idxs.add(item.idx);
+  }
+  await applyOutlineChapters(ownerId, projectId, list, framework);
 }

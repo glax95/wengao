@@ -1,6 +1,6 @@
 import 'server-only';
-import { neon } from '@neondatabase/serverless';
-import { drizzle as drizzleHttp } from 'drizzle-orm/neon-http';
+import { Pool as NeonPool } from '@neondatabase/serverless';
+import { drizzle as drizzleNeonServerless } from 'drizzle-orm/neon-serverless';
 import { drizzle as drizzleNode, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema';
@@ -8,7 +8,10 @@ import * as schema from './schema';
 /**
  * 数据库连接。
  *
- * 生产：Neon Serverless PostgreSQL，走 HTTP 驱动（连接串含 neon.tech 时自动识别）。
+ * 生产：Neon Serverless PostgreSQL，走 neon-serverless Pool（WebSocket），**支持事务**。
+ *   不能用 neon-http：该驱动不支持 db.transaction()，而项目有 4 处事务
+ *   （ablation apply/restore、conversation 快照、writing 大纲确认），生产会全部抛错。
+ *   本地 pg 驱动支持事务，所以只用本地回归会假绿——这里必须从驱动层对齐。
  * 本地：`npm run db:dev` 起一个真实 Postgres，走 TCP 驱动，SQL 行为与线上一致。
  *
  * 两种驱动的查询构造器 API 相同，因此对外只暴露一个 `Database` 类型。
@@ -20,6 +23,7 @@ export type Database = NodePgDatabase<typeof schema>;
 type DbGlobal = typeof globalThis & {
   __wengaoDb?: Database;
   __wengaoPool?: Pool;
+  __wengaoNeonPool?: NeonPool;
 };
 
 const globalForDb = globalThis as DbGlobal;
@@ -37,8 +41,15 @@ function createDb(): Database {
   }
 
   if (isNeonUrl(url)) {
-    const http = drizzleHttp(neon(url), { schema });
-    return http as unknown as Database;
+    // neon-serverless Pool 走 WebSocket，支持事务；必须缓存复用，
+    // 不能每次 drizzleNeonServerless(url) 新建（其 driver 内部每次 new Pool）。
+    if (!globalForDb.__wengaoNeonPool) {
+      const pool = new NeonPool({ connectionString: url });
+      // 空闲连接上的异步错误不抛出会拖垮进程，挂监听留痕。
+      pool.on('error', (err) => console.error('[db] Neon pool 连接错误', err));
+      globalForDb.__wengaoNeonPool = pool;
+    }
+    return drizzleNeonServerless(globalForDb.__wengaoNeonPool, { schema }) as unknown as Database;
   }
 
   if (!globalForDb.__wengaoPool) {
@@ -49,6 +60,5 @@ function createDb(): Database {
 
 export const db: Database = globalForDb.__wengaoDb ?? createDb();
 
-if (process.env.NODE_ENV !== 'production') {
-  globalForDb.__wengaoDb = db;
-}
+// 生产也要缓存 db 实例：Serverless 下每个模块加载新建连接会连接爆炸。
+globalForDb.__wengaoDb = db;

@@ -32,11 +32,12 @@ export function isAutoDrive(level: DriveLevel | undefined): boolean {
   return level === 'L3' || level === 'L4';
 }
 
-/** 四类数据来源，保存与导出必须分标签，不得混写（规格第 3.3 节）。 */
-export type SourceKind = 'user' | 'knowledge' | 'external' | 'ai';
+/** 五类数据来源，保存与导出必须分标签，不得混写（规格第 3.3 节；P7 增 confirmed）。 */
+export type SourceKind = 'user' | 'confirmed' | 'knowledge' | 'external' | 'ai';
 
 export const SOURCE_LABELS: Record<SourceKind, string> = {
   user: '作者原话',
+  confirmed: '作者已确认',
   knowledge: '个人知识库',
   external: '外部资料',
   ai: 'AI 生成',

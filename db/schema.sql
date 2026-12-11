@@ -136,7 +136,7 @@ CREATE TABLE IF NOT EXISTS agent_tasks (
 CREATE INDEX IF NOT EXISTS agent_tasks_project_idx ON agent_tasks (project_id);
 CREATE INDEX IF NOT EXISTS agent_tasks_owner_idx ON agent_tasks (owner_id);
 
--- 思想素材卡
+-- 思想素材卡（P7 追加 object_type/status/confirmed_ref，旧卡 object_type 为 NULL 按 tag 推断）
 CREATE TABLE IF NOT EXISTS idea_cards (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   project_id uuid NOT NULL,
@@ -147,10 +147,26 @@ CREATE TABLE IF NOT EXISTS idea_cards (
   source_ref text NOT NULL DEFAULT '',
   supports text NOT NULL DEFAULT '',
   counter text NOT NULL DEFAULT '',
+  object_type text,
+  status text NOT NULL DEFAULT 'pending',
+  confirmed_ref text NOT NULL DEFAULT '',
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idea_cards_project_idx ON idea_cards (project_id);
 CREATE INDEX IF NOT EXISTS idea_cards_owner_idx ON idea_cards (owner_id);
+
+-- P7 大纲提议：AI 提议只落这里，确认前不建正式章节
+CREATE TABLE IF NOT EXISTS outline_proposals (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL,
+  project_id uuid NOT NULL,
+  chapters jsonb NOT NULL DEFAULT '[]'::jsonb,
+  framework_name text NOT NULL DEFAULT '',
+  framework_parts jsonb NOT NULL DEFAULT '[]'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS outline_proposals_project_idx ON outline_proposals (project_id);
+CREATE INDEX IF NOT EXISTS outline_proposals_owner_idx ON outline_proposals (owner_id);
 
 -- 知识源：凭证密文只存服务端
 CREATE TABLE IF NOT EXISTS knowledge_sources (

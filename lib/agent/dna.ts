@@ -43,7 +43,7 @@ function ratio(part: number, total: number): number {
 /**
  * 从作者正文与素材卡计算五维画像。
  * @param bodies 作者正文（章节 body + claim），必须是作者已写内容，不含 AI 草稿
- * @param cards  作者素材卡，用于「思想特点」的主题统计；只统计 source=user 的
+ * @param cards  作者素材卡，用于「思想特点」的主题统计；只统计 source in (user, confirmed) 且未排除的
  */
 export function computeDna(bodies: string[], cards: IdeaCardRow[]): DnaResult {
   const corpus = bodies.filter((b) => b.trim().length > 0).join('\n');
@@ -107,8 +107,10 @@ export function computeDna(bodies: string[], cards: IdeaCardRow[]): DnaResult {
     `有效段落 ${paragraphs.length} 段；其中 ${openerConclusion} 段以结论/关键判断开头（结论先行倾向 ${structureScore}%）；` +
     `末段${hasSummary ? '出现' : '未出现'}明确的收束标记。`;
 
-  // 4. 思想特点：只统计作者自己的素材卡主题（source=user），不给观点打分。
-  const ownCards = cards.filter((c) => c.source === 'user');
+  // 4. 思想特点：只统计作者亲口/已确认且未排除的思想对象，AI 推断与排除项不冒充作者主题。
+  const ownCards = cards.filter(
+    (c) => (c.source === 'user' || c.source === 'confirmed') && c.status !== 'excluded',
+  );
   const tagCounts = new Map<string, number>();
   for (const card of ownCards) {
     const tag = card.tag || '未分类';

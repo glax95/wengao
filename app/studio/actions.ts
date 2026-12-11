@@ -8,6 +8,7 @@ import {
   addChapter,
   addInterview,
   assertOwnsProject,
+  confirmOutlineProposal,
   createProject,
   deleteChapter,
   deleteProject,
@@ -15,7 +16,10 @@ import {
   getChapter,
   updateChapter,
   updateProject,
+  OutlineValidationError,
+  type OutlineChapterInput,
 } from '@/lib/repo/writing';
+import { updateIdeaCard } from '@/lib/repo/conversation';
 import {
   createCustomRule,
   deleteCustomRule,
@@ -41,6 +45,9 @@ import { auditBook, auditSummary } from '@/lib/standard/audit';
 import { checkChapter } from '@/lib/standard/gates';
 
 export type ActionResult = { ok: boolean; message: string };
+
+/** P7 六类思想对象：服务端白名单，表单传任何别的值都拒绝。 */
+const IDEA_OBJECT_TYPES = new Set(['claim', 'experience', 'evidence', 'counter', 'fact', 'preference']);
 
 /**
  * 表单型 Server Action 的统一反馈：成功/失败都回到来源页并显示一条短提示。
@@ -341,4 +348,105 @@ export async function saveOutlineAction(projectId: string, formData: FormData): 
   revalidatePath(`/studio/${projectId}/outline`);
   revalidatePath(`/studio/${projectId}`);
   redirectWithNotice(formData, '章纲已保存');
+}
+
+/* --------------------------- P7 思想资产确认 --------------------------- */
+
+/**
+ * 工作台右栏观点卡就地操作：确认 / 排除 / 标类别。
+ * 服务端校验项目归属；确认把 source 与 status 同时写成 confirmed，
+ * 排除只改 status（原话与来源身份保持可查），标类别只改 objectType。
+ */
+export async function confirmIdeaAction(
+  projectId: string,
+  cardId: string,
+  mode: string,
+  formData: FormData,
+): Promise<void> {
+  const ownerId = await requireOwnerId();
+  if (!(await assertOwnsProject(ownerId, projectId))) redirectWithNotice(formData, '找不到这本稿子', 'error');
+  if (mode !== 'confirm' && mode !== 'exclude' && mode !== 'setType') {
+    redirectWithNotice(formData, '不支持的操作', 'error');
+  }
+
+  let patch: Parameters<typeof updateIdeaCard>[2];
+  if (mode === 'confirm') {
+    // 就地确认：作者点「确认」即认领这条卡本身。confirmedRef 指回卡自身，
+    // 展示层据此显示「作者已确认这条观点」，不显示裸 UUID。
+    patch = { status: 'confirmed', source: 'confirmed', confirmedRef: cardId };
+  } else if (mode === 'exclude') {
+    // 排除只改状态，原话与来源身份保持可查，不伪造出处。
+    patch = { status: 'excluded' };
+  } else {
+    const objectType = String(formData.get('objectType') ?? '').trim();
+    if (!IDEA_OBJECT_TYPES.has(objectType)) redirectWithNotice(formData, '类别不在可选范围，请重新选一个', 'error');
+    patch = { objectType };
+  }
+
+  try {
+    await updateIdeaCard(ownerId, cardId, patch);
+  } catch (e) {
+    console.error('[confirmIdea] 更新思想对象失败', e);
+    redirectWithNotice(formData, '这条观点不存在或已失效', 'error');
+  }
+  revalidatePath(`/studio/${projectId}/workbench`);
+  redirectWithNotice(
+    formData,
+    mode === 'confirm' ? '已确认这条观点' : mode === 'exclude' ? '已排除这条观点' : '类别已标注',
+  );
+}
+
+/* --------------------------- P7 大纲确认生成章节 --------------------------- */
+
+/**
+ * 大纲页「确认大纲并生成章节」。提议章节由页面绑定传入，
+ * 用户在表单里改过的标题/论点/缺口/顺序以回传值为准，再走同一条校验+落库路径。
+ */
+export async function confirmOutlineAction(
+  projectId: string,
+  chapters: OutlineChapterInput[],
+  framework: { name: string; parts: string[] },
+  formData: FormData,
+): Promise<void> {
+  const ownerId = await requireOwnerId();
+  if (!(await assertOwnsProject(ownerId, projectId))) redirectWithNotice(formData, '找不到这本稿子', 'error');
+
+  const merged: OutlineChapterInput[] = chapters.map((chapter, i) => {
+    const title = formData.get(`title-${i}`);
+    const claim = formData.get(`claim-${i}`);
+    const gap = formData.get(`gap-${i}`);
+    const rawIdx = formData.get(`idx-${i}`);
+    const idx = rawIdx === null ? chapter.idx : Number(rawIdx);
+    return {
+      sourceRef: chapter.sourceRef,
+      title: title === null ? chapter.title : String(title).trim().slice(0, 60),
+      claim: claim === null ? chapter.claim : String(claim).trim().slice(0, 300),
+      gap: gap === null ? chapter.gap : String(gap).trim().slice(0, 400),
+      idx: Number.isInteger(idx) && idx > 0 ? idx : chapter.idx,
+    };
+  });
+  const frameworkName = formData.get('frameworkName');
+  const frameworkParts = formData.get('frameworkParts');
+  const resolvedFramework = {
+    name: frameworkName === null ? framework.name : String(frameworkName).trim().slice(0, 60),
+    parts:
+      frameworkParts === null
+        ? framework.parts
+        : String(frameworkParts).split(/[、,，]/).map((s) => s.trim()).filter(Boolean).slice(0, 12),
+  };
+
+  try {
+    await confirmOutlineProposal(ownerId, projectId, merged, resolvedFramework);
+  } catch (e) {
+    // 只把面向作者的校验错误回显；数据库/事务异常记日志，不外泄 SQL 或连接信息。
+    if (e instanceof OutlineValidationError) {
+      redirectWithNotice(formData, e.message, 'error');
+    }
+    console.error('[confirmOutline] 生成章节失败', e);
+    redirectWithNotice(formData, '大纲未生成，请稍后重试', 'error');
+  }
+  revalidatePath(`/studio/${projectId}/outline`);
+  revalidatePath(`/studio/${projectId}`);
+  revalidatePath(`/studio/${projectId}/workbench`);
+  redirectWithNotice(formData, '大纲已确认，章节已生成');
 }

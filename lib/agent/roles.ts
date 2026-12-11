@@ -126,7 +126,7 @@ export function systemPromptFor(role: AgentRole, level: DriveLevel): string {
   ].join('\n');
 }
 
-/** 来源标签是否合法（四类，不混用）。 */
+/** 来源标签是否合法（五类，不混用；P7 纳入 confirmed）。 */
 export function isValidSource(source: string): source is SourceKind {
-  return source === 'user' || source === 'knowledge' || source === 'external' || source === 'ai';
+  return source === 'user' || source === 'confirmed' || source === 'knowledge' || source === 'external' || source === 'ai';
 }

@@ -55,6 +55,10 @@ export default async function WorkbenchPage({ params }: Props) {
     supports: c.supports,
     counter: c.counter,
     createdAt: c.createdAt.toISOString(),
+    // 旧卡新增列为 NULL/默认，不改原话、不回填，只按读取值映射给前端。
+    objectType: c.objectType ?? null,
+    status: c.status ?? 'pending',
+    confirmedRef: c.confirmedRef ?? '',
   }));
   const chapters: ViewChapter[] = (book?.chapters ?? []).map((c) => ({
     id: c.id,

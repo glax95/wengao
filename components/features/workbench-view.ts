@@ -20,6 +20,12 @@ export type ViewIdea = {
   supports: string;
   counter: string;
   createdAt: string;
+  /** P7：六类思想对象，旧卡为 null（不按 tag 猜类别，作者未标就显示未分类） */
+  objectType: string | null;
+  /** pending | confirmed | excluded */
+  status: string;
+  /** 确认关联到的消息 id 或观点卡 id */
+  confirmedRef: string;
 };
 
 export type ViewChapter = {

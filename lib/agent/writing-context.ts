@@ -42,7 +42,7 @@ export type WritingContext = {
   retrieval: Sourced<string>[];
   driveLevel: string;
   stageFromRevision: string;
-  /** AI 推断单列，本版始终为空——确定性组装不作推断 */
+  /** AI 推断单列：只放 source=ai 的卡，确定性组装不把它混进作者观点 */
   aiInferences: Sourced<string>[];
 };
 
@@ -52,6 +52,25 @@ const RECENT_MESSAGES = 8;
 const CONFIRM_RE = /^(确认|对|是|就是这个|没错|就用这个|可以)[，。！\s]*$/;
 const AVOID_RE = /(不要写|别用|避免|不要出现|删掉|不要提)/;
 
+/** 纯确认短句（对/确认/可以…）不是观点：由 extractSignals 处理为确认关联，绝不落 user 素材卡。 */
+export function isBareConfirmation(text: string): boolean {
+  return CONFIRM_RE.test(text.trim());
+}
+
+/**
+ * P7 确认卡：作者「对/确认」关联到前一条具体 AI 消息后产出，
+ * source='confirmed'、confirmed_ref 指向目标消息 id，走 orchestrator 的 newCards 落库。
+ */
+export type ConfirmationCard = {
+  tag: string;
+  content: string;
+  source: 'confirmed';
+  /** 作者确认消息 id，供编排层只落本轮、避免历史确认重复落库 */
+  sourceRef: string;
+  /** 被确认的目标 AI 消息 id */
+  confirmedRef: string;
+};
+
 function clip(text: string, max = 400): string {
   const t = text.replace(/\s+/g, ' ').trim();
   return t.length > max ? `${t.slice(0, max)}…` : t;
@@ -59,38 +78,65 @@ function clip(text: string, max = 400): string {
 
 /**
  * 从作者消息里确定性提取「确认」「避免表达」；只认显式措辞，不靠语气猜测。
- * P6.1：确认必须关联到它前一条明确的教练追问/观点，而不是孤零零一句「对」。
+ * P6.1：确认必须关联到它前一条明确的教练追问，而不是孤零零一句「对」。
+ * P7 深审修订三处：
+ *   ① 只认 idea-coach 的追问（含问号），不再把含「确认」二字的 AI 大纲提议等文本当成被确认对象——
+ *      否则作者回一句「对」就把 AI 的话写成「作者已确认」的观点卡，冒充作者思想。
+ *   ② 只往前找最近一条符合条件的消息，不做无界扫描到很早以前的历史消息。
+ *   ③ 落卡不再受 `confirmed.length < 5` 限制——那是展示栏位的预算，不是作者确认能否落库的门槛；
+ *      历史确认超过 5 条后静默不落卡是真丢数据。裁剪交给 trimContext 的 CHAR_BUDGET。
+ * `excludedTargets` 是已被作者排除的确认卡所指向的 AI 消息 id；这些目标不再产卡/进摘要，
+ * 否则「排除」后下一轮起草又通过消息历史把它带回来。
  */
-export function extractSignals(messages: MessageRow[]) {
+export function extractSignals(
+  messages: MessageRow[],
+  excludedTargets: ReadonlySet<string> = new Set(),
+): {
+  confirmed: Sourced<string>[];
+  avoid: Sourced<string>[];
+  answeredAgentIds: Set<string>;
+  confirmationCards: ConfirmationCard[];
+} {
   const confirmed: Sourced<string>[] = [];
   const avoid: Sourced<string>[] = [];
+  const confirmationCards: ConfirmationCard[] = [];
   const answeredAgentIds = new Set<string>();
   for (let i = 0; i < messages.length; i += 1) {
     const m = messages[i]!;
     if (m.role !== 'user' || m.source !== 'user') continue;
     const text = m.content.trim();
-    if (CONFIRM_RE.test(text) && confirmed.length < 5) {
+    if (CONFIRM_RE.test(text)) {
       let target: MessageRow | undefined;
+      // 只往前找最近一条 AI 追问，且必须带问号。
+      // 不能用「含确认二字」作判据：AI 大纲提议/主编说明里就有「确认」，
+      // 作者回一句「对」会把 AI 的话写成「作者已确认」的观点卡，冒充作者思想。
+      // 也不强求 agentRole==='idea-coach'：追问也可能由主编发出，且历史消息未必带该标签。
       for (let j = i - 1; j >= 0; j -= 1) {
         const prev = messages[j]!;
-        if (prev.role === 'agent' && (prev.content.includes('？') || prev.content.includes('确认'))) {
+        if (prev.role === 'agent' && prev.content.includes('？')) {
           target = prev;
           break;
         }
       }
-      const targetText = target ? clip(target.content, 200) : '';
-      confirmed.push({
-        value: targetText ? `已确认：${targetText}` : text,
-        source: 'user',
-        sourceId: m.id,
-      });
-      if (target) answeredAgentIds.add(target.id);
+      // 孤立「对」、指向被排除的目标、或被排除的确认本身：都不产卡、不进摘要、不关任何未决问题。
+      if (target && !excludedTargets.has(target.id) && !excludedTargets.has(m.id)) {
+        const targetText = clip(target.content, 200);
+        confirmed.push({ value: `已确认：${targetText}`, source: 'confirmed', sourceId: m.id });
+        confirmationCards.push({
+          tag: 'claim',
+          content: targetText,
+          source: 'confirmed',
+          sourceRef: m.id,
+          confirmedRef: target.id,
+        });
+        answeredAgentIds.add(target.id);
+      }
     }
     if (AVOID_RE.test(text) && avoid.length < 5) {
       avoid.push({ value: clip(text), source: 'user', sourceId: m.id });
     }
   }
-  return { confirmed, avoid, answeredAgentIds };
+  return { confirmed, avoid, answeredAgentIds, confirmationCards };
 }
 
 /**
@@ -125,7 +171,11 @@ export async function buildWritingContext(input: {
   ]);
   if (!project) throw new Error('找不到这本稿子');
 
-  const { confirmed, avoid, answeredAgentIds } = extractSignals(messages);
+  // P7 深审：被作者排除的确认卡，其关联目标不能再从消息历史复活进起草上下文。
+  const excludedTargets = new Set(
+    cards.filter((c) => c.status === 'excluded' && c.confirmedRef).map((c) => c.confirmedRef as string),
+  );
+  const { confirmed, avoid, answeredAgentIds } = extractSignals(messages, excludedTargets);
   const openQuestions = extractOpenQuestions(messages, answeredAgentIds);
 
   const fromCard = (c: IdeaCardRow): Sourced<string> => ({
@@ -133,10 +183,14 @@ export async function buildWritingContext(input: {
     source: c.source,
     sourceId: c.id,
   });
+  // P7：excluded 卡一律不进起草；核心观点取 user + confirmed，AI 推断恒单列、不冒充作者观点。
+  const active = cards.filter((c) => c.status !== 'excluded');
   // listIdeaCards 按创建时间倒序返回；这里 reverse 成正序，预算截断时先保留最早的核心观点。
-  const corePoints = cards.filter((c) => c.source === 'user').reverse().map(fromCard);
-  const materials = cards.filter((c) => c.source === 'knowledge' || c.source === 'external').reverse().map(fromCard);
-  const counterEvidence = cards.filter((c) => Boolean(c.counter)).reverse().map((c) => ({
+  const corePoints = active.filter((c) => c.source === 'user' || c.source === 'confirmed').reverse().map(fromCard);
+  const materials = active.filter((c) => c.source === 'knowledge' || c.source === 'external').reverse().map(fromCard);
+  // AI 推断单列：只放 source=ai，绝不进 userWords/corePoints/confirmedPoints。
+  const aiInferences = active.filter((c) => c.source === 'ai').reverse().map(fromCard);
+  const counterEvidence = active.filter((c) => Boolean(c.counter)).reverse().map((c) => ({
     value: clip(c.counter ?? ''),
     source: c.source,
     sourceId: c.id,
@@ -178,7 +232,7 @@ export async function buildWritingContext(input: {
     retrieval: input.retrieval ?? [],
     driveLevel: revision.driveLevel,
     stageFromRevision: revision.stage,
-    aiInferences: [],
+    aiInferences,
   };
   return trimContext(ctx);
 }
@@ -225,6 +279,7 @@ function trimContext(ctx: WritingContext): WritingContext {
       out.materials = budget(out.materials);
       out.counterEvidence = budget(out.counterEvidence);
       out.avoidExpressions = budget(out.avoidExpressions);
+      out.aiInferences = budget(out.aiInferences);
       break;
   }
   return out;

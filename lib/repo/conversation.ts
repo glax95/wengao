@@ -6,11 +6,14 @@ import {
   ideaCards,
   knowledgeSources,
   messages,
+  outlineProposals,
   projectRevisions,
   type AgentTaskRow,
   type IdeaCardRow,
   type KnowledgeSourceRow,
   type MessageRow,
+  type OutlineProposalChapter,
+  type OutlineProposalRow,
   type ProjectRevisionRow,
 } from '@/lib/db/schema';
 import { DRIVE_LEVELS, type DriveLevel } from '@/lib/agent/types';
@@ -37,6 +40,22 @@ export async function listMessages(ownerId: string, projectId: string): Promise<
     .where(and(eq(messages.projectId, projectId), eq(messages.ownerId, ownerId)))
     .orderBy(asc(messages.createdAt));
 }
+
+/**
+ * P7 思想对象卡的可更新字段白名单：确认/排除/标类别/改来源身份只走这里。
+ * 带 ownerId 归属校验；patch 之外的字段（含 projectId/content/tag）一律不接受。
+ */
+export type IdeaCardPatch = {
+  objectType?: string | null;
+  status?: string;
+  source?: string;
+  confirmedRef?: string;
+};
+
+/** P7 值域：六类思想对象 / 三态状态 / 五类来源。仓储层兜底校验，防任何调用方写入越界值。 */
+const IDEA_OBJECT_TYPES = new Set(['claim', 'experience', 'evidence', 'counter', 'fact', 'preference']);
+const IDEA_STATUSES = new Set(['pending', 'confirmed', 'excluded']);
+const IDEA_SOURCES = new Set(['user', 'confirmed', 'ai', 'knowledge', 'external']);
 
 /** 追加一条消息。content 非空，来源标签与 trace 由调用方按来源纪律填好。 */
 export async function appendMessage(input: {
@@ -178,9 +197,21 @@ export async function addIdeaCard(input: {
   sourceRef?: string | undefined;
   supports?: string | undefined;
   counter?: string | undefined;
+  /** P7 思想对象类别；不传为 NULL（旧卡语义，读取时不按 tag 猜类别） */
+  objectType?: string | null | undefined;
+  /** P7 状态，默认 pending */
+  status?: string | undefined;
+  /** P7 确认关联到的具体消息 id，默认空串 */
+  confirmedRef?: string | undefined;
 }): Promise<IdeaCardRow> {
   await requireProject(input.ownerId, input.projectId);
   if (!input.content.trim()) throw new Error('素材内容不能为空');
+  // 与 updateIdeaCard 同一套值域：任何调用方都不能绕过白名单写入越界的来源/类别/状态。
+  if (!IDEA_SOURCES.has(input.source)) throw new Error('来源标签不在五类范围内');
+  if (input.objectType !== undefined && input.objectType !== null && !IDEA_OBJECT_TYPES.has(input.objectType)) {
+    throw new Error('思想对象类别不在六类范围内');
+  }
+  if (input.status !== undefined && !IDEA_STATUSES.has(input.status)) throw new Error('状态值不合法');
   const rows = await db
     .insert(ideaCards)
     .values({
@@ -192,11 +223,89 @@ export async function addIdeaCard(input: {
       sourceRef: input.sourceRef ?? '',
       supports: input.supports ?? '',
       counter: input.counter ?? '',
+      objectType: input.objectType ?? null,
+      status: input.status ?? 'pending',
+      confirmedRef: input.confirmedRef ?? '',
     })
     .returning();
   const row = rows[0];
   if (!row) throw new Error('写入素材失败');
   return row;
+}
+
+/**
+ * P7 确认/排除/标类别/改来源身份落库。带 ownerId 归属校验，跨 owner 更新抛错。
+ * patch 只取白名单四字段，空 patch 拒绝，避免误改 content/tag/projectId。
+ */
+export async function updateIdeaCard(
+  ownerId: string,
+  cardId: string,
+  patch: IdeaCardPatch,
+): Promise<IdeaCardRow> {
+  const values: Partial<typeof ideaCards.$inferInsert> = {};
+  if (patch.objectType !== undefined) {
+    if (patch.objectType !== null && !IDEA_OBJECT_TYPES.has(patch.objectType)) {
+      throw new Error('思想对象类别不在六类范围内');
+    }
+    values.objectType = patch.objectType;
+  }
+  if (patch.status !== undefined) {
+    if (!IDEA_STATUSES.has(patch.status)) throw new Error('状态值不合法');
+    values.status = patch.status;
+  }
+  if (patch.source !== undefined) {
+    if (!IDEA_SOURCES.has(patch.source)) throw new Error('来源标签不在五类范围内');
+    values.source = patch.source;
+  }
+  if (patch.confirmedRef !== undefined) values.confirmedRef = patch.confirmedRef;
+  if (Object.keys(values).length === 0) throw new Error('没有可更新的字段');
+  const rows = await db
+    .update(ideaCards)
+    .set(values)
+    .where(and(eq(ideaCards.id, cardId), eq(ideaCards.ownerId, ownerId)))
+    .returning();
+  const row = rows[0];
+  if (!row) throw new Error('找不到该素材卡或无权修改');
+  return row;
+}
+
+/* --------------------------- P7 大纲提议 --------------------------- */
+
+/** 写一行大纲提议；AI 提议只落这里，用户确认前不建正式章节。带 ownerId 归属校验。 */
+export async function saveOutlineProposal(input: {
+  ownerId: string;
+  projectId: string;
+  chapters: OutlineProposalChapter[];
+  frameworkName: string;
+  frameworkParts: string[];
+}): Promise<OutlineProposalRow> {
+  await requireProject(input.ownerId, input.projectId);
+  const rows = await db
+    .insert(outlineProposals)
+    .values({
+      ownerId: input.ownerId,
+      projectId: input.projectId,
+      chapters: input.chapters,
+      frameworkName: input.frameworkName,
+      frameworkParts: input.frameworkParts,
+    })
+    .returning();
+  const row = rows[0];
+  if (!row) throw new Error('写入大纲提议失败');
+  return row;
+}
+
+/** 列出大纲提议（最新在前），确认时以第一行为准。带 ownerId 归属校验。 */
+export async function listOutlineProposals(
+  ownerId: string,
+  projectId: string,
+): Promise<OutlineProposalRow[]> {
+  await requireProject(ownerId, projectId);
+  return db
+    .select()
+    .from(outlineProposals)
+    .where(and(eq(outlineProposals.projectId, projectId), eq(outlineProposals.ownerId, ownerId)))
+    .orderBy(desc(outlineProposals.createdAt));
 }
 
 /* --------------------------- 知识源 --------------------------- */

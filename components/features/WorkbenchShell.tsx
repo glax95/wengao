@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ChatWorkspace } from '@/components/features/ChatWorkspace';
 import { WorkPanel } from '@/components/features/WorkPanel';
@@ -22,6 +22,17 @@ type Props = {
 export function WorkbenchShell({ projectId, initialMessages, initialIdeas, chapters }: Props) {
   const [messages, setMessages] = useState<ViewMessage[]>(initialMessages);
   const [ideas, setIdeas] = useState<ViewIdea[]>(initialIdeas);
+
+  // P7：观点卡的确认/排除/标类别走 Server Action 重定向，服务端会重算 initialIdeas。
+  // 客户端 state 不跟着 props 变会让卡片停留在旧状态，这里按 props 同步权威数据。
+  // 消息列表同理（草稿/审查读数来自它）：/api/chat 是先全量落库再逐条推 SSE，
+  // 服务端重取的消息是超集，不会丢本地消息；父级是服务端组件，客户端 state 变更不会重渲染它。
+  useEffect(() => {
+    setIdeas(initialIdeas);
+  }, [initialIdeas]);
+  useEffect(() => {
+    setMessages(initialMessages);
+  }, [initialMessages]);
 
   // ChatWorkspace 内部维护消息列表；这里通过回调接收新增消息与素材的镜像更新。
   function onMessages(next: ViewMessage[]) {

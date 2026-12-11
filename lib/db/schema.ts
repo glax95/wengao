@@ -237,11 +237,48 @@ export const ideaCards = pgTable(
     supports: text('supports').notNull().default(''),
     /** 反证，可空 */
     counter: text('counter').notNull().default(''),
+    /** P7 思想对象类别：claim/experience/evidence/counter/fact/preference；NULL=旧卡按 tag 推断 */
+    objectType: text('object_type'),
+    /** P7 状态：pending/confirmed/excluded */
+    status: text('status').notNull().default('pending'),
+    /** P7 作者确认关联到的具体消息 id；旧卡为空串 */
+    confirmedRef: text('confirmed_ref').notNull().default(''),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
     index('idea_cards_project_idx').on(t.projectId),
     index('idea_cards_owner_idx').on(t.ownerId),
+  ],
+);
+
+/**
+ * P7 大纲提议章节：每条指回具体思想对象 id。
+ * sourceRef 是主匹配键（确认建章时按它做幂等），sourceRefs 收全部引用。
+ */
+export type OutlineProposalChapter = {
+  idx: number;
+  title: string;
+  claim: string;
+  gap: string;
+  sourceRef: string;
+  sourceRefs: string[];
+};
+
+/** P7 大纲提议：AI 提议只落这里，用户确认前绝不建正式章节。 */
+export const outlineProposals = pgTable(
+  'outline_proposals',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    chapters: jsonb('chapters').$type<OutlineProposalChapter[]>().notNull().default(sql`'[]'::jsonb`),
+    frameworkName: text('framework_name').notNull().default(''),
+    frameworkParts: jsonb('framework_parts').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('outline_proposals_project_idx').on(t.projectId),
+    index('outline_proposals_owner_idx').on(t.ownerId),
   ],
 );
 
@@ -630,6 +667,7 @@ export type RuleJudgmentRow = typeof ruleJudgments.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
 export type AgentTaskRow = typeof agentTasks.$inferSelect;
 export type IdeaCardRow = typeof ideaCards.$inferSelect;
+export type OutlineProposalRow = typeof outlineProposals.$inferSelect;
 export type KnowledgeSourceRow = typeof knowledgeSources.$inferSelect;
 export type StyleProfileRow = typeof styleProfiles.$inferSelect;
 export type WorkRow = typeof works.$inferSelect;
