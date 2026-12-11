@@ -4,6 +4,7 @@ import { and, asc, desc, eq, gte, inArray, ne, sql } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
 import {
   audits,
+  chapterVersions,
   chapters,
   interviews,
   outlineProposals,
@@ -18,6 +19,7 @@ import {
 import type { StandardAuditItem } from '@/lib/standard/rules';
 import { checkChapter } from '@/lib/standard/gates';
 import { enabledRulesByProject } from '@/lib/repo/rules';
+import type { DeleteResult } from '@/lib/repo/project-lifecycle';
 
 /**
  * 数据访问层。所有函数第一个参数都是 ownerId，且每条查询都带归属条件。
@@ -176,14 +178,14 @@ export async function updateProject(
     .where(and(eq(projects.id, projectId), eq(projects.ownerId, ownerId)));
 }
 
-/** 删一本书，连带删掉它的章节、访谈与审校记录。 */
-export async function deleteProject(ownerId: string, projectId: string): Promise<void> {
-  const owned = await getProject(ownerId, projectId);
-  if (!owned) return;
-  await db.delete(chapters).where(eq(chapters.projectId, projectId));
-  await db.delete(interviews).where(eq(interviews.projectId, projectId));
-  await db.delete(audits).where(eq(audits.projectId, projectId));
-  await db.delete(projects).where(eq(projects.id, projectId));
+/**
+ * 删一本书及其全部项目作用域数据。
+ * P8.4：委托统一级联仓储（单事务、先子后父、运行中任务拒绝、最小审计）。
+ * 返回 DeleteResult 供上层区分「不存在/有运行中任务/成功」，签名向后兼容 void 调用方。
+ */
+export async function deleteProject(ownerId: string, projectId: string): Promise<DeleteResult> {
+  const { deleteProjectCascade } = await import('@/lib/repo/project-lifecycle');
+  return deleteProjectCascade(ownerId, projectId);
 }
 
 /** 新章接在最后一章后面；章号不跳号。 */
@@ -207,9 +209,15 @@ export type ChapterPatch = {
   claim?: string | undefined;
   body?: string | undefined;
   gap?: string | undefined;
+  /** P8.5：可选 CAS 版本号；传了则版本不符时抛错，不静默覆盖 */
+  expectedVersion?: number | undefined;
 };
 
-/** 改一章，并把所属书的 updatedAt 顶上去。 */
+/**
+ * 改一章，并把所属书的 updatedAt 顶上去。
+ * P8.5：事务内 content_version 原子自增 + 写一行版本历史（append-only）；
+ * 传 expectedVersion 时带版本号 CAS，冲突抛错由上层提示刷新。
+ */
 export async function updateChapter(
   ownerId: string,
   chapterId: string,
@@ -217,11 +225,39 @@ export async function updateChapter(
 ): Promise<void> {
   const found = await getChapter(ownerId, chapterId);
   if (!found) return;
-  await db
-    .update(chapters)
-    .set({ ...patch, updatedAt: new Date() })
-    .where(eq(chapters.id, chapterId));
-  await db.update(projects).set({ updatedAt: new Date() }).where(eq(projects.id, found.project.id));
+  const { expectedVersion, ...content } = patch;
+  const hasContent = Object.values(content).some((v) => v !== undefined);
+  await db.transaction(async (tx) => {
+    const [current] = await tx.select().from(chapters).where(eq(chapters.id, chapterId)).limit(1);
+    if (!current) return;
+    if (expectedVersion !== undefined && current.contentVersion !== expectedVersion) {
+      throw new Error('章节已被其他修改更新，请刷新后重试');
+    }
+    const nextVersion = current.contentVersion + 1;
+    const conditions = [eq(chapters.id, chapterId)];
+    if (expectedVersion !== undefined) conditions.push(eq(chapters.contentVersion, expectedVersion));
+    const updated = await tx
+      .update(chapters)
+      .set({ ...content, contentVersion: nextVersion, updatedAt: new Date() })
+      .where(and(...conditions))
+      .returning();
+    if (!updated[0]) throw new Error('章节已被其他修改更新，请刷新后重试');
+    if (hasContent) {
+      const merged = { ...current, ...content };
+      await tx.insert(chapterVersions).values({
+        ownerId,
+        projectId: found.project.id,
+        chapterId,
+        contentVersion: nextVersion,
+        title: merged.title,
+        claim: merged.claim,
+        body: merged.body,
+        gap: merged.gap,
+        changeKind: 'save',
+      });
+    }
+    await tx.update(projects).set({ updatedAt: new Date() }).where(eq(projects.id, found.project.id));
+  });
 }
 
 /** 删一章，并把后面的章号重排成 1..n 连续。 */

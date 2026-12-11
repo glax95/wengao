@@ -48,6 +48,9 @@ export const projects = pgTable(
     boundary: text('boundary').notNull().default(''),
     /** setup | writing | auditing | done */
     status: text('status').notNull().default('setup'),
+    /** P8.4：归档/删除时间戳；NULL=正常 */
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -124,6 +127,8 @@ export const chapters = pgTable(
     body: text('body').notNull().default(''),
     /** 删掉这一章，全书会缺什么 */
     gap: text('gap').notNull().default(''),
+    /** P8.5：内容版本号，每次内容变更 CAS +1；历史写入 chapter_versions */
+    contentVersion: integer('content_version').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -799,6 +804,48 @@ export const draftAdoptions = pgTable(
   ],
 );
 
+/**
+ * P8.5 章节版本历史：append-only。每次正文/要点变更写一行，旧版本永不覆盖。
+ * 恢复历史内容不是回滚，而是以新版本号再写一行，审计链完整。
+ */
+export const chapterVersions = pgTable(
+  'chapter_versions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id').notNull(),
+    chapterId: uuid('chapter_id').notNull(),
+    ownerId: uuid('owner_id').notNull(),
+    contentVersion: integer('content_version').notNull(),
+    title: text('title').notNull().default(''),
+    claim: text('claim').notNull().default(''),
+    body: text('body').notNull().default(''),
+    gap: text('gap').notNull().default(''),
+    /** save | draft-adopt | restore | outline-apply */
+    changeKind: text('change_kind').notNull().default('save'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('chapter_versions_chapter_idx').on(t.chapterId, t.contentVersion),
+    index('chapter_versions_project_idx').on(t.projectId),
+    uniqueIndex('chapter_versions_chapter_version_unique').on(t.chapterId, t.contentVersion),
+  ],
+);
+
+/** P8.4 删除审计：最小元数据，不含正文/密钥/Prompt。 */
+export const projectDeletionEvents = pgTable(
+  'project_deletion_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    action: text('action').notNull(),
+    reason: text('reason').notNull().default(''),
+    tableCounts: jsonb('table_counts').$type<Record<string, number>>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('project_deletion_events_owner_idx').on(t.ownerId, t.createdAt)],
+);
+
 export type ProjectRow = typeof projects.$inferSelect;
 export type ChapterRow = typeof chapters.$inferSelect;
 export type InterviewRow = typeof interviews.$inferSelect;
@@ -818,6 +865,8 @@ export type GrowthExperimentRow = typeof growthExperiments.$inferSelect;
 export type LlmQuotaRow = typeof llmQuotas.$inferSelect;
 export type LlmQuotaReservationRow = typeof llmQuotaReservations.$inferSelect;
 export type IdempotencyOperationRow = typeof idempotencyOperations.$inferSelect;
+export type ChapterVersionRow = typeof chapterVersions.$inferSelect;
+export type ProjectDeletionEventRow = typeof projectDeletionEvents.$inferSelect;
 export type ProjectRevisionRow = typeof projectRevisions.$inferSelect;
 export type LlmSettingRow = typeof llmSettings.$inferSelect;
 export type RuleMetaRow = typeof ruleMeta.$inferSelect;

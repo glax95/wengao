@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 
-const VERSIONS = ['0006_p8_quota', '0007_p8_tasks'];
+const VERSIONS = ['0006_p8_quota', '0007_p8_tasks', '0008_p8_lifecycle'];
 const checksumOf = (text) => createHash('sha256').update(text).digest('hex');
 
 /** 供测试脚本 import：接受一个已连接的 pg.Client，应用 P8 追加迁移。 */
@@ -50,7 +50,7 @@ if (process.argv[1] && import.meta.url.endsWith(path.basename(process.argv[1])))
   await client.connect();
   try {
     await applyP8Migrations(client);
-    console.log('[p8-migrate] 0006/0007 已就位');
+    console.log('[p8-migrate] 0006/0007/0008 已就位');
   } finally {
     await client.end();
   }

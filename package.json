@@ -56,7 +56,8 @@
     "check:ux7-mobile": "node scripts/check-ux7-mobile.mjs",
     "check:p8-quota": "node scripts/check-p8-quota.mjs",
     "check:p8-tasks": "node scripts/check-p8-tasks.mjs",
-    "check:p8-idempotency": "node scripts/check-p8-idempotency.mjs"
+    "check:p8-idempotency": "node scripts/check-p8-idempotency.mjs",
+    "check:p8-delete": "node scripts/check-p8-delete.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",

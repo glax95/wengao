@@ -26,7 +26,6 @@ import { runFirstResponse } from '@/lib/agent/first-response';
 import {
   createCustomRule,
   deleteCustomRule,
-  deleteProjectRuleData,
   initializeProjectRules,
   listEnabledRules,
   listRuleJudgments,
@@ -392,8 +391,14 @@ export async function saveRuleMetaAction(
 
 export async function deleteProjectAction(projectId: string, formData: FormData): Promise<void> {
   const ownerId = await requireOwnerId();
-  await deleteProjectRuleData(ownerId, projectId);
-  await deleteProject(ownerId, projectId);
+  // P8.4：级联删除在单事务内覆盖全部项目作用域表（含规则关联），运行中任务会被拒绝，无部分副作用。
+  const result = await deleteProject(ownerId, projectId);
+  if (!result.ok) {
+    const msg = result.reason === 'running-tasks'
+      ? '这本稿子还有任务在跑，请等它结束或稍后重试'
+      : '找不到这本稿子';
+    redirectWithNotice(formData, msg, 'error');
+  }
   revalidatePath('/studio');
   redirectWithNotice(formData, '稿子已删除');
 }
