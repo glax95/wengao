@@ -6,6 +6,7 @@ import { ChapterEditor } from '@/components/features/ChapterEditor';
 import { checkChapter } from '@/lib/standard/gates';
 import { listEnabledRules } from '@/lib/repo/rules';
 import { ensureProjectRevision, listMessages } from '@/lib/repo/conversation';
+import { listAdoptedIdsForMessages } from '@/lib/repo/drafts';
 import type { ViewMessage } from '@/components/features/workbench-view';
 import { findExperimentOpportunity } from '@/lib/agent/ablation';
 
@@ -29,22 +30,30 @@ export default async function ChapterPage({ params }: Props) {
   if (!chapter) notFound();
 
   const rules = await listEnabledRules(ownerId, id);
-  // UX-4 草稿建议：复用工作台的草稿判据（写作编辑产出且带非空 trace）。
+  // UX-4/UX-7.3 草稿建议：写作编辑产出且带非空 trace。
+  // 章节归属只认 message.target_chapter_id：匹配当前章才是本章草稿；
+  // NULL 是历史「未分配」草稿，单独列出、必须作者显式指派，绝不按角色或时间猜。
   // 失败降级为空数组，不影响编辑器；trace 原样传给前端展示来源，不伪造。
   let drafts: ViewMessage[] = [];
+  let unassignedDrafts: ViewMessage[] = [];
+  let adoptedIds: string[] = [];
   try {
     const msgs = await listMessages(ownerId, id);
-    drafts = msgs
-      .filter((m) => m.agentRole === 'writing-editor' && m.trace.length > 0)
-      .map((m) => ({
-        id: m.id,
-        role: m.role as ViewMessage['role'],
-        source: m.source,
-        agentRole: m.agentRole,
-        content: m.content,
-        trace: m.trace,
-        createdAt: m.createdAt.toISOString(),
-      }));
+    const allDrafts = msgs.filter((m) => m.agentRole === 'writing-editor' && m.trace.length > 0);
+    const toView = (m: (typeof allDrafts)[number]): ViewMessage => ({
+      id: m.id,
+      role: m.role as ViewMessage['role'],
+      source: m.source,
+      agentRole: m.agentRole,
+      content: m.content,
+      trace: m.trace,
+      createdAt: m.createdAt.toISOString(),
+    });
+    drafts = allDrafts.filter((m) => m.targetChapterId === chapterId).map(toView);
+    unassignedDrafts = allDrafts.filter((m) => m.targetChapterId == null).map(toView);
+    adoptedIds = await listAdoptedIdsForMessages(
+      ownerId, id, chapterId, [...drafts, ...unassignedDrafts].map((d) => d.id),
+    );
   } catch {
     /* 草稿是增强项，读取失败不影响编辑器 */
   }
@@ -101,6 +110,8 @@ export default async function ChapterPage({ params }: Props) {
       rules={rules}
       ablationOffer={ablationOffer}
       drafts={drafts}
+      unassignedDrafts={unassignedDrafts}
+      adoptedIds={adoptedIds}
     />
   );
 }

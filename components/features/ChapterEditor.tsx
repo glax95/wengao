@@ -2,12 +2,12 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { saveChapterAction } from '@/app/studio/actions';
+import { saveChapterAction, adoptDraftAction } from '@/app/studio/actions';
 import { checkChapter, gateSummary } from '@/lib/standard/gates';
 import { buildBrief, type CoachProject } from '@/lib/coach/engine';
 import type { EditorialRule } from '@/lib/standard/rules';
 import type { ViewMessage } from '@/components/features/workbench-view';
-import { appendDraftToBody } from '@/lib/editor-draft';
+import { type SaveView, reduceSave, saveLabel, needsLeaveWarning } from '@/lib/editor-save';
 import type { EditorAside } from '@/lib/mobile-view';
 
 type Sibling = { id: string; idx: number; title: string; ready: boolean };
@@ -29,8 +29,12 @@ type Props = {
   rules: EditorialRule[];
   /** P5 条件触发的实验提示：服务端确定性判定后传入，不常驻、不弹窗；L0 不传 */
   ablationOffer?: { ruleId: string; reason: string } | undefined;
-  /** UX-4 带 trace 的 AI 草稿建议；作者主动采纳才追加进正文，绝不覆盖 */
+  /** UX-4/UX-7.3 本章草稿（按 target_chapter_id 过滤）；作者主动采纳才追加，绝不覆盖 */
   drafts?: ViewMessage[];
+  /** 未分配章节的历史草稿：必须作者显式指派到本章才可采纳，不自动绑定 */
+  unassignedDrafts?: ViewMessage[];
+  /** 服务端已采纳的草稿 id，刷新后仍禁用采纳入口 */
+  adoptedIds?: string[];
 };
 
 /**
@@ -49,18 +53,21 @@ export function ChapterEditor({
   rules,
   ablationOffer,
   drafts = [],
+  unassignedDrafts = [],
+  adoptedIds: initialAdoptedIds = [],
 }: Props) {
   const [title, setTitle] = useState(chapter.title);
   const [claim, setClaim] = useState(chapter.claim);
   const [body, setBody] = useState(chapter.body);
-  const [saving, setSaving] = useState(false);
-  const [savedAt, setSavedAt] = useState<string>('');
-  const [error, setError] = useState<string>('');
+  const [save, setSave] = useState<SaveView>({ state: 'dirty', savedAt: '', error: '' });
   const [focusMode, setFocusMode] = useState(false);
-  const [adoptedIds, setAdoptedIds] = useState<string[]>([]);
+  const [adoptedIds, setAdoptedIds] = useState<string[]>(initialAdoptedIds);
   // UX-6：移动端侧栏抽屉，默认收起；进入专注时自动关闭，二者互斥。
   const [mobileAside, setMobileAside] = useState<EditorAside>('none');
   const dirty = useRef(false);
+  // 保存版本号：编辑会让在途回执过期，避免用旧内容的结果把新内容误标为 saved。
+  const saveVersion = useRef(0);
+  const contentRef = useRef({ title: chapter.title, claim: chapter.claim, body: chapter.body });
 
   const report = useMemo(
     () =>
@@ -87,23 +94,40 @@ export function ChapterEditor({
     [coachProject, chapter.idx, chapter.gap, title, claim, body, report, siblings.length, rules],
   );
 
+  // UX-7.3：自动保存与 Ctrl+S 走同一入口，同一套四态状态机。
+  // 内容快照用 ref 读取最新值，避免闭包捕获过期内容；版本号丢弃编辑前的过期回执。
+  async function persist() {
+    const version = ++saveVersion.current;
+    const snapshot = { ...contentRef.current };
+    dirty.current = false;
+    setSave((v) => reduceSave(v, { type: 'save-start' }));
+    try {
+      const result = await saveChapterAction(chapter.id, snapshot);
+      if (version !== saveVersion.current) return; // 期间又编辑了，回执作废
+      if (!result.ok) {
+        dirty.current = true;
+        setSave((v) => reduceSave(v, { type: 'save-fail', reason: result.message }));
+        return;
+      }
+      setSave((v) => reduceSave(v, {
+        type: 'save-ok',
+        at: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
+      }));
+    } catch (err) {
+      if (version !== saveVersion.current) return;
+      dirty.current = true;
+      setSave((v) => reduceSave(v, {
+        type: 'save-fail',
+        reason: err instanceof Error ? err.message : '网络错误',
+      }));
+    }
+  }
+
   useEffect(() => {
     if (!dirty.current) return;
-    const timer = setTimeout(async () => {
-      setSaving(true);
-      const result = await saveChapterAction(chapter.id, { title, claim, body });
-      setSaving(false);
-      if (result.ok) {
-        setError('');
-        setSavedAt(
-          new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
-        );
-      } else {
-        setError(result.message);
-      }
-    }, 900);
+    const timer = setTimeout(() => { void persist(); }, 900);
     return () => clearTimeout(timer);
-  }, [title, claim, body, chapter.id]);
+  }, [title, claim, body]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -116,29 +140,85 @@ export function ChapterEditor({
       }
       if (mod && event.key.toLowerCase() === 's') {
         event.preventDefault();
-        void saveChapterAction(chapter.id, { title, claim, body }).then((result) => {
-          setSavedAt(
-            new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
-          );
-          if (!result.ok) setError(result.message);
-        });
+        void persist();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [chapter.id, title, claim, body]);
+  }, []); // persist 用 ref 读最新内容，不需随内容重注册
 
-  /** UX-4：采纳草稿只追加到正文末尾，不覆盖作者已写内容；mark 触发自动保存。 */
-  function adoptDraft(draft: ViewMessage) {
-    if (adoptedIds.includes(draft.id)) return;
-    setBody((prev) => appendDraftToBody(prev, draft.content));
-    setAdoptedIds((ids) => [...ids, draft.id]);
-    mark();
+  // UX-7.3：未保存内容离开页面前提醒，避免无提示丢失。
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!needsLeaveWarning(save.state)) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [save.state]);
+
+  /** 任何正文编辑：同步内容 ref、置脏、进入 dirty（旧的 saved 立即失效）。 */
+  function mark(patch: Partial<{ title: string; claim: string; body: string }>) {
+    Object.assign(contentRef.current, patch);
+    saveVersion.current += 1; // 让任何在途回执作废
+    dirty.current = true;
+    setSave((v) => reduceSave(v, { type: 'edit' }));
   }
 
-  const mark = () => {
-    dirty.current = true;
-  };
+  /**
+   * UX-7.3：服务端幂等采纳草稿。正文更新与采纳记录在服务端同事务完成，
+   * 客户端只在服务端确认后同步最新正文并标记已采纳，防重复追加。
+   */
+  async function adoptDraft(draft: ViewMessage) {
+    if (adoptedIds.includes(draft.id)) return;
+    const result = await adoptDraftAction(projectId, chapter.id, draft.id);
+    if (!result.ok) {
+      setSave((v) => reduceSave(v, { type: 'save-fail', reason: result.message }));
+      return;
+    }
+    if (typeof result.body === 'string') {
+      mark({ body: result.body });
+      setBody(result.body);
+    }
+    if (!result.already) setAdoptedIds((ids) => [...ids, draft.id]);
+    else setAdoptedIds((ids) => (ids.includes(draft.id) ? ids : [...ids, draft.id]));
+    // 采纳已由服务端落库并同步正文，不需要再走一次「保存正文」的自动保存。
+    saveVersion.current += 1;
+    dirty.current = false;
+    setSave((v) => reduceSave(v, {
+      type: 'save-ok',
+      at: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
+    }));
+  }
+
+  /** 草稿卡片：本章草稿直接采纳；未分配草稿显式「指派到本章并采纳」。 */
+  function renderDraft(draft: ViewMessage, unassigned: boolean) {
+    const adopted = adoptedIds.includes(draft.id);
+    return (
+      <details key={draft.id} className="card card-tight" style={{ padding: 10 }}>
+        <summary style={{ cursor: 'pointer', fontSize: 13 }}>
+          草稿 · 依据 {draft.trace.length} 条{unassigned ? ' · 未分配章节' : ''}
+          {adopted ? ' · 已采纳' : ''}
+        </summary>
+        <p className="small" style={{ marginTop: 8, whiteSpace: 'pre-wrap', lineHeight: 1.75 }}>
+          {draft.content}
+        </p>
+        <p className="tiny muted" style={{ marginTop: 6 }}>
+          来源：{draft.trace.slice(0, 4).join(' / ') || '未标注'}
+        </p>
+        <button
+          type="button"
+          className="btn btn-quiet"
+          onClick={() => void adoptDraft(draft)}
+          disabled={adopted}
+          style={{ marginTop: 8, padding: '3px 10px', fontSize: 12 }}
+        >
+          {adopted ? '已追加到正文' : unassigned ? '指派到本章并采纳' : '采纳到正文末尾'}
+        </button>
+      </details>
+    );
+  }
 
   const prev = siblings.find((s) => s.idx === chapter.idx - 1);
   const next = siblings.find((s) => s.idx === chapter.idx + 1);
@@ -207,7 +287,7 @@ export function ChapterEditor({
               className="input"
               value={title}
               onChange={(event) => {
-                mark();
+                mark({ title: event.target.value });
                 setTitle(event.target.value);
               }}
               placeholder="章标题：给结论，不提问"
@@ -223,10 +303,19 @@ export function ChapterEditor({
             />
           </div>
           <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-            <span className="tiny muted" aria-live="polite">
-              {saving ? '保存中…' : savedAt ? `已保存 ${savedAt}` : '自动保存'}
-              {error ? ` · ${error}` : ''}
+            <span
+              className="tiny muted"
+              aria-live="polite"
+              data-save-state={save.state}
+              style={save.state === 'error' ? { color: 'var(--inst-coral)' } : undefined}
+            >
+              {saveLabel(save)}
             </span>
+            {save.state === 'error' && (
+              <button type="button" className="btn btn-quiet" onClick={() => void persist()}>
+                重试保存
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-quiet editor-mobile-toggle"
@@ -277,7 +366,7 @@ export function ChapterEditor({
             className="textarea"
             value={claim}
             onChange={(event) => {
-              mark();
+              mark({ claim: event.target.value });
               setClaim(event.target.value);
             }}
             placeholder="一句话说清这一章给读者什么。写成一个能被反驳的判断。"
@@ -291,7 +380,7 @@ export function ChapterEditor({
           <textarea
             value={body}
             onChange={(event) => {
-              mark();
+              mark({ body: event.target.value });
               setBody(event.target.value);
             }}
             placeholder={
@@ -369,37 +458,25 @@ export function ChapterEditor({
       >
         {drafts.length > 0 && (
           <section className="card card-tight" style={{ padding: 12 }}>
-            <span className="inst-k">草稿建议 · AI 生成</span>
+            <span className="inst-k">本章草稿 · AI 生成</span>
             <p className="tiny muted" style={{ marginTop: 6 }}>
-              下面是带依据的草稿。采纳只会追加到正文末尾，不覆盖你已经写的内容。
+              带依据、且属于本章的草稿。采纳只追加到正文末尾，不覆盖你已经写的内容；
+              服务端会记住采纳状态，刷新和重复点击都不会重复插入。
             </p>
             <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
-              {drafts.map((draft) => {
-                const adopted = adoptedIds.includes(draft.id);
-                return (
-                  <details key={draft.id} className="card card-tight" style={{ padding: 10 }}>
-                    <summary style={{ cursor: 'pointer', fontSize: 13 }}>
-                      草稿 · 依据 {draft.trace.length} 条
-                      {adopted ? ' · 已采纳' : ''}
-                    </summary>
-                    <p className="small" style={{ marginTop: 8, whiteSpace: 'pre-wrap', lineHeight: 1.75 }}>
-                      {draft.content}
-                    </p>
-                    <p className="tiny muted" style={{ marginTop: 6 }}>
-                      来源：{draft.trace.slice(0, 4).join(' / ') || '未标注'}
-                    </p>
-                    <button
-                      type="button"
-                      className="btn btn-quiet"
-                      onClick={() => adoptDraft(draft)}
-                      disabled={adopted}
-                      style={{ marginTop: 8, padding: '3px 10px', fontSize: 12 }}
-                    >
-                      {adopted ? '已追加到正文' : '采纳到正文末尾'}
-                    </button>
-                  </details>
-                );
-              })}
+              {drafts.map((draft) => renderDraft(draft, false))}
+            </div>
+          </section>
+        )}
+        {unassignedDrafts.length > 0 && (
+          <section className="card card-tight" style={{ padding: 12 }}>
+            <span className="inst-k">未分配章节的历史草稿 · {unassignedDrafts.length} 条</span>
+            <p className="tiny muted" style={{ marginTop: 6 }}>
+              这些草稿生成时没有指定章节，按纪律不会自动绑定到本章。
+              确认要放进本章，再点下面的「指派到本章并采纳」。
+            </p>
+            <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+              {unassignedDrafts.map((draft) => renderDraft(draft, true))}
             </div>
           </section>
         )}

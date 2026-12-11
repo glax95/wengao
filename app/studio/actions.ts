@@ -20,6 +20,7 @@ import {
   type OutlineChapterInput,
 } from '@/lib/repo/writing';
 import { appendMessage, updateIdeaCard } from '@/lib/repo/conversation';
+import { adoptDraftToChapter } from '@/lib/repo/drafts';
 import { ensureFirstRun, firstOpeningDedupeKey } from '@/lib/repo/first-run';
 import { runFirstResponse } from '@/lib/agent/first-response';
 import {
@@ -129,6 +130,32 @@ export async function retryFirstResponseAction(
   if (!(await assertOwnsProject(ownerId, projectId))) return;
   await runFirstResponse({ ownerId, projectId, retry: true });
   revalidatePath(`/studio/${projectId}/workbench`);
+}
+
+/**
+ * UX-7.3：服务端幂等采纳草稿到章节正文。正文更新与采纳记录同事务，
+ * 刷新/重复点击/网络重试都由唯一键兜底，不重复追加。返回最新正文供客户端同步。
+ */
+export async function adoptDraftAction(
+  projectId: string,
+  chapterId: string,
+  messageId: string,
+  dedupeKey?: string,
+): Promise<ActionResult & { body?: string; already?: boolean }> {
+  const ownerId = await requireOwnerId();
+  if (!(await assertOwnsProject(ownerId, projectId))) return { ok: false, message: '找不到这本稿子' };
+  const result = await adoptDraftToChapter({
+    ownerId, projectId, chapterId, messageId,
+    ...(dedupeKey !== undefined ? { dedupeKey } : {}),
+  });
+  if (!result.ok) return { ok: false, message: result.reason };
+  revalidatePath(`/studio/${projectId}/chapter/${chapterId}`);
+  return {
+    ok: true,
+    message: result.already ? '这条草稿已追加，未重复插入' : '草稿已追加到正文末尾',
+    body: result.body,
+    already: result.already,
+  };
 }
 
 /** 立项页的保存：允许分次填，不强制一次填完。 */

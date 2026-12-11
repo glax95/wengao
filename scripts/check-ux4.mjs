@@ -37,10 +37,14 @@ try {
   assert(/退出专注/.test(editor) && /aria-pressed/.test(editor), '专注模式可退出且有可访问状态');
   assert(/shiftKey/.test(editor) && /=== 'f'/.test(editor), 'Ctrl/Cmd+Shift+F 快捷键切换专注');
   assert(/!focusMode &&/.test(editor), '专注态隐藏两侧栏');
-  assert(/appendDraftToBody/.test(editor), '采纳走「非覆盖」纯函数');
+  const draftsRepo = readFileSync(path.resolve('lib/repo/drafts.ts'), 'utf8');
+  // UX-7.3：采纳改走服务端 action + 仓储复用同一「非覆盖」纯函数，并持久化幂等；
+  // 编辑器不再直接改正文，避免重复追加。
+  assert(/appendDraftToBody/.test(draftsRepo), '采纳在服务端走「非覆盖」纯函数');
+  assert(/adoptDraftAction\(/.test(editor) && !/appendDraftToBody/.test(editor), '编辑器不直接改正文，采纳走服务端幂等');
   assert(/已采纳|已追加到正文/.test(editor), '采纳后有反馈，防重复采纳');
   assert(/<details>/.test(editor), '草稿与门禁可展开对比，默认收起减扰');
-  assert(/采纳只会追加到正文末尾，不覆盖/.test(editor), '编辑器明示非覆盖承诺');
+  assert(/追加到正文末尾，不覆盖/.test(editor), '编辑器明示非覆盖承诺');
 
   assert(/agentRole === 'writing-editor' && m.trace.length > 0/.test(page), '章节页复用工作台草稿判据（带 trace）');
   assert(/drafts={drafts}/.test(page), '草稿传入编辑器');
