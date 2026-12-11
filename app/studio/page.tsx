@@ -77,7 +77,7 @@ export default async function StudioPage({
             return (
               <Link
                 key={project.id}
-                href={`/studio/${project.id}`}
+                href={`/studio/${project.id}/workbench`}
                 className="inst-detail"
                 aria-label={`打开《${project.title}》`}
               >

@@ -63,6 +63,7 @@
 | TASK-028 | P7 连续思想写作能力：结构化思想资产（六类对象/五来源/三态、作者确认关联具体消息、排除不复活、AI 推断不冒充作者）+ 结构化大纲落地（提议→修改→确认→一次性建章、正文旧章保护、来源覆盖校验）；生产 Neon 驱动切事务型 | content-director-agent | 已完成（本地 20 套回归 + p7 8 组 + 真实模型 21 项全绿；规格 `docs/08` / 报告 `docs/09`；复审 3 Must + Should 全修） | TASK-027 | 2026-12-11 14:30 |
 | TASK-029 | UI/UX 2.0 · UX-0：按外部设计规格做现状盘点（20 页面/11 API/三套导航/组件依赖/冲突矩阵），出改造方案与三张低保真线框图，逐页保留/合并/改入口结论；交付 `docs/10-UIUX2.0-UX0现状盘点与方案.md`，Q15–Q18 用户拍板 | content-director-agent | 已完成（方案落盘定稿，Q15=暖色编辑部/Q16=全部收敛/Q17=恢复缩放/Q18=三主视图） | TASK-028 | 2026-12-12 09:20 |
 | TASK-030 | UI/UX 2.0 · UX-1：暖色编辑部设计系统（Light/Dark 令牌、基础组件与交互状态、改写 DESIGN.md 为新视觉真源、恢复浏览器缩放）；先令牌表与组件规范经检查后改代码 | content-director-agent | 已完成（typecheck/check 43-0-1/build 全绿；构建产物含新令牌、旧仪器色与禁缩放零残留；真实浏览器截图待有权限环境执行） | TASK-029 | 2026-12-12 10:05 |
+| TASK-031 | UI/UX 2.0 · UX-2 工作台与新手体验：自然语言开场（一句话开局、首句进对话）、五阶段条替代 10 项平级 Tab、新建/重进落点统一工作台、驾驶前台人话化、状态文字化；方案 `docs/12` 先设计后实现 | content-director-agent | 已完成（typecheck/check 43-0-1/build/check:ux2 4 组/check:pipeline 全绿；带会话新建页 200 实测；仅本地版不部署 REQ-003） | TASK-030 | 2026-12-12 16:05 |
 
 ## 3. 变更记录（Append-only）
 
@@ -132,6 +133,8 @@
 
 | 2026-12-12 10:05 | content-director-agent | `docs/11-UIUX2.0-UX1设计系统方案.md`（新增）、`app/globals.css`、`app/layout.tsx`、`lib/preferences.ts`、`DESIGN.md`、`LEDGER.md` | UX-1 落地暖色编辑部设计系统：按「先设计后实现」先出 `docs/11` 令牌表/组件规范/兼容策略，再改代码。①`globals.css` 令牌层重写——新增唯一真源 `--ui-*`（Light 暖纸白 `#f6f4ef` + 深绿 `#3f735f`，Dark `#191e1b` + `#6fb99a`），`--inst-*`/`--paper/--ink` 兼容别名指向新色让 30 存量组件即刻换肤；圆角 0→6/10/14、阴影 none→轻三级、body 15→16px/1.65→1.7；②Q17 恢复浏览器缩放：`layout.tsx` 移除 `maximumScale:1/userScalable:false`，themeColor 改暖色两套，字号三档保留为辅助放大；③`DESIGN.md` 全文重写为新视觉真源，旧「审校仪器」正式退役，三条不变纪律保留。验收：typecheck / check(43-0-1) / build 全绿，构建 CSS 含 `#f6f4ef`/`#3f735f`，源码零残留 `#57e0b0`/`#0d1517`、零禁缩放，服务首页 200；**真实浏览器截图因本机屏幕录制/辅助功能权限未授予标注待做，不冒充通过** | TASK-030 |
 
+| 2026-12-12 16:05 | content-director-agent | `docs/12-UIUX2.0-UX2工作台与新手体验方案.md`（新增）、`app/studio/new/page.tsx`、`components/features/OpeningForm.tsx`（新增）、`app/studio/actions.ts`、`lib/opening.ts`（新增）、`lib/validations/writing.ts`、`app/studio/page.tsx`、`components/features/StageNav.tsx`（新增）、`app/studio/[id]/layout.tsx`、`components/features/DriveControl.tsx`、`app/studio/[id]/workbench/page.tsx`、`app/globals.css`、`scripts/check-ux2.mjs`（新增）、`package.json`、`LEDGER.md` | UX-2 工作台与新手体验，按「先设计后实现」先出 `docs/12` 方案再改码。①自然语言开场：`/studio/new` server 页改「你现在最想写什么？」+ 三低门槛入口，新 `OpeningForm` client 表单收 opening 原话；`createProjectAction` 用 `lib/opening.ts` 纯函数派生工作名、建项目后 `appendMessage` 把首句落成 user 消息（trace 空、失败降级不影响建项目）。②Q16 导航收敛：新 `StageNav` 五阶段条（构思/结构/写作/审校/交付）替代 10 项平级 StageTabs，辅助工具收进「更多工具」；落点统一——新建与列表重进都落 `/workbench`。③驾驶控件前台用人话模式名+权限说明，L0–L4 降为小字标注，契约不动；工作台状态行文字化。④全路由保留无删除。验收：typecheck / check(43-0-1) / build / check:ux2(4 组) / check:pipeline(11 项) 全绿；带匿名签名会话 `/studio/new` HTTP 200 实测渲染开场提问+三入口+opening 框；真实浏览器截图因权限未授予标注待做不冒充通过。**REQ-003：本阶段只做本地版不部署公网** | TASK-031 |
+
 ## 4. 接口契约
 
 ### 备份与恢复（P6-4）
@@ -183,6 +186,7 @@
 |---|---|---|---|---|---|---|---|---|
 | REQ-001 | content-director-agent | 运营方 | v1 采用匿名会话（浏览器即作者），是否需要账号体系与跨设备同步 | 2026-12-06 21:00 | 待回复 | — | — | — |
 | REQ-002 | content-director-agent | 运营方 | 线上部署需要 Neon 连接串与域名；本地 `db:dev` 仅供开发，不可上生产 | 2026-12-06 21:00 | 待回复 | — | — | — |
+| REQ-003 | content-director-agent | 运营方 | UI/UX 2.0 全阶段（UX-0~UX-6）交付形态确认：是否只做本地版、暂不部署公网 | 2026-12-12 15:50 | 已回复 | 2026-12-12 15:50 用户拍板：目前所有阶段先做本地版，不部署公网；REQ-002 继续挂起，待后续单独通知上线 | content-director-agent（代运营方记录用户原话） | 2026-12-12 15:50 |
 
 状态流转：`待回复` → `已回复` → `已关闭`（提出方确认后关闭）。
 开工前先扫本章，找接收方是自己的 `待回复` 请求——这是接收任务的唯一入口。
@@ -230,5 +234,5 @@
 | DEBT-016 | nonce CSP 要求 `force-dynamic`，静态页优化与 CDN 缓存收益让出 | P6-4 全站动态渲染 | 首屏每次请求现渲染，吞吐与缓存效率低于静态生成 | 后续若上 CDN，评估 SRI 哈希 CSP 或按路由拆分静态/动态策略 | 待处理（P6-4 深审登记，功能与安全优先） |
 | DEBT-017 | 生产 Neon 已从 neon-http 切到 neon-serverless Pool（支持事务），但只在本地 pg TCP 驱动下跑过全量回归；真实 Neon WebSocket 事务路径未验证 | P7 独立深审 Should Fix #7；REQ-002 | 本地全绿不能证明生产 Neon 下大纲确认/消融事务可用；未部署前不宣称生产验证 | 拿到 Neon 连接串后先跑一次真实 Neon 事务冒烟（建项目→提议→确认建章→回滚演练），再部署 | 待处理（P7 登记，随 REQ-002 解决） |
 | DEBT-018 | P7 思想资产与大纲闭环已通过回归与真实模型四场景冒烟，但未做真实用户 5–10 人验收 | 审查报告阶段三 P7.1 要求 | 用户侧体验（确认交互是否顺手、大纲粒度是否合用）未验证 | 公网部署后按 P7.1 四场景邀请真实作者试用并回收反馈 | 待处理（P7 登记，随 REQ-002 部署后启动） |
-| DEBT-019 | UX-0 盘点确认三套导航并存（Header 4 项 + StageTabs 10 项平级 + 工作台 rail）、新建落 `/workbench` 与列表重进落概览不一致；Q16 已拍板「全部收敛」但 UX-2 实施前仍为现状 | UI/UX 2.0 规范 §2.2/§3.2/§13.3；`docs/10` | 用户在三套标签间需自行理解工作台与阶段页边界，新用户易迷失 | UX-2：新建/重进统一落工作台，项目内改五阶段条，辅助工具收进更多工具+上下文入口 | 待处理（UX-0 登记，UX-2 处理） |
+| DEBT-019 | 三套导航并存（Header + StageTabs 10 项平级 + 工作台 rail）、新建落 `/workbench` 与列表重进落概览不一致 | UI/UX 2.0 规范 §2.2/§3.2/§13.3；`docs/10` | 用户在多套标签间需自行理解工作台与阶段页边界 | UX-2：新建/重进统一落 `/workbench`；项目布局换五阶段条 `StageNav`，辅助工具收进「更多工具」；check:ux2 断言落点一致+旧路由全保留 | 已清偿（UX-2，TASK-031）。注：Header 全站顶栏与工作台 rail 仍并存，属规范 §3.2「全站一套主导航」剩余项，交 UX-5/UX-6 评估 |
 | DEBT-020 | `app/layout.tsx` `maximumScale:1 / userScalable:false` 禁用浏览器缩放，靠字号三档补偿；与 UI/UX 2.0 规范 §9.2/§10 冲突 | UI/UX 2.0 规范 §9.2/§10；`docs/10` C2 | 与可访问性要求冲突，低视力用户放大受限 | UX-1 已移除 `layout.tsx` viewport 的 `maximumScale/userScalable`，themeColor 改暖色两套，字号三档保留为辅助；DESIGN.md 同步改写 | 已清偿（UX-1，TASK-030） |

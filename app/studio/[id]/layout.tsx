@@ -3,8 +3,8 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { requireOwnerId } from '@/lib/auth/session';
-import { getProject } from '@/lib/repo/writing';
-import { StageTabs } from '@/components/features/StageTabs';
+import { getBookForExport, getProject } from '@/lib/repo/writing';
+import { StageNav } from '@/components/features/StageNav';
 
 type Props = {
   children: ReactNode;
@@ -23,6 +23,11 @@ export default async function ProjectLayout({ children, params }: Props) {
   const ownerId = await requireOwnerId();
   const project = await getProject(ownerId, id);
   if (!project) notFound();
+
+  // UX-2：五阶段条需要章节数与第一章 id（写作阶段入口），复用导出读模型。
+  const book = await getBookForExport(ownerId, id);
+  const chapters = book?.chapters ?? [];
+  const firstChapterId = chapters.find((c) => c.idx === 1)?.id ?? chapters[0]?.id;
 
   return (
     <div className="shell" style={{ paddingTop: 20 }}>
@@ -61,7 +66,7 @@ export default async function ProjectLayout({ children, params }: Props) {
         </span>
       </div>
 
-      <StageTabs projectId={project.id} />
+      <StageNav projectId={project.id} chapterCount={chapters.length} firstChapterId={firstChapterId} />
       {children}
     </div>
   );

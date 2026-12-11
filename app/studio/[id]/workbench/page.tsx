@@ -69,12 +69,19 @@ export default async function WorkbenchPage({ params }: Props) {
     gap: c.gap,
   }));
 
+  // UX-2：状态行全部用人话——当前阶段、当前任务、下一步；不展示术语与数字进度。
+  const currentTask = messages.length === 0
+    ? '先把你想写的东西说出来，主编会接着问你'
+    : chapters.length === 0
+      ? `已聊 ${messages.length} 条。想法够了就去「结构」搭框架`
+      : `已有 ${chapters.length} 章，可以继续写作或先审校`;
+
   return (
     <section style={{ marginTop: 18, display: 'grid', gap: 14 }}>
       <div className="inst-section-head">
-        <span className="inst-k">WORKBENCH / AI 原生思想写作工作台</span>
+        <span className="inst-k">构思 / 当前阶段</span>
         <h2 className="display-sm" style={{ fontSize: 22 }}>{project.title}</h2>
-        <p className="small muted">先把想法说出来，再决定谁来接手。四类来源分标签，每段草稿都能指回依据。</p>
+        <p className="small muted">{currentTask}</p>
       </div>
 
       {gaps.length > 0 && (

@@ -905,6 +905,104 @@ button {
   opacity: 0.7;
 }
 
+/* ---------- UX-2 五阶段导航（暖色编辑部） ---------- */
+.stage-nav {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.stage-nav-main {
+  display: flex;
+  flex: 1 1 480px;
+  gap: 4px;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--radius-md);
+  padding: 4px;
+}
+
+.stage-item {
+  flex: 1 1 0;
+  min-width: 84px;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--ui-ink-muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.stage-item:hover {
+  background: var(--ui-surface-muted);
+  color: var(--ui-ink);
+}
+
+.stage-item[data-active='true'] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-weight: 600;
+}
+
+.stage-num {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  opacity: 0.65;
+}
+
+.stage-name {
+  font-size: 15px;
+}
+
+.stage-hint {
+  font-size: 11px;
+  color: var(--ui-ink-faint);
+}
+
+.stage-nav-more {
+  position: relative;
+}
+
+.stage-nav-more > .btn[data-active='true'] {
+  color: var(--ui-accent);
+}
+
+.stage-more-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: var(--z-dropdown);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: 340px;
+  padding: 8px;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-2);
+}
+
+.stage-more-list .btn {
+  justify-content: flex-start;
+  white-space: nowrap;
+}
+
+.stage-more-list .btn[data-active='true'] {
+  color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+}
+
+.stage-current {
+  font-size: 12px;
+  color: var(--ui-ink-faint);
+}
+
 /* ---------- 首页 / 通用区块 ---------- */
 
 .hero {

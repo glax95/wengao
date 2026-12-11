@@ -4,6 +4,8 @@ import { z } from 'zod';
 
 export const projectDraftSchema = z.object({
   title: z.string().trim().min(1, '给这本稿子起个名字').max(60, '书名太长了'),
+  // UX-2 自然语言开场：作者的第一句话，原样入库、不摘要不改写。可选，兼容旧立项表单。
+  opening: z.string().trim().max(2000, '开头说的太多了，先说一句就好').default(''),
   premise: z.string().trim().max(200).default(''),
   reader: z.string().trim().max(400).default(''),
   promise: z.string().trim().max(400).default(''),

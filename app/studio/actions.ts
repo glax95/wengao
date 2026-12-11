@@ -19,7 +19,7 @@ import {
   OutlineValidationError,
   type OutlineChapterInput,
 } from '@/lib/repo/writing';
-import { updateIdeaCard } from '@/lib/repo/conversation';
+import { appendMessage, updateIdeaCard } from '@/lib/repo/conversation';
 import {
   createCustomRule,
   deleteCustomRule,
@@ -41,6 +41,7 @@ import {
   ruleMetaSchema,
 } from '@/lib/validations/writing';
 import { saveRuleMeta } from '@/lib/repo/ablation';
+import { titleFromOpening } from '@/lib/opening';
 import { auditBook, auditSummary } from '@/lib/standard/audit';
 import { checkChapter } from '@/lib/standard/gates';
 
@@ -61,13 +62,18 @@ function redirectWithNotice(formData: FormData, message: string, kind: 'ok' | 'e
   redirect(url.pathname + url.search);
 }
 
-/** 立项：一次提交全部字段，缺的留空，回头再补。 */
+/** 立项：一次提交全部字段，缺的留空，回头再补。UX-2 起 opening 可代替 title 开局。 */
 export async function createProjectAction(formData: FormData): Promise<void> {
   const ownerId = await requireOwnerId();
   const parts = [1, 2, 3, 4, 5].map((i) => String(formData.get(`part${i}`) ?? '').trim());
+  const opening = String(formData.get('opening') ?? '').trim();
+  const rawTitle = String(formData.get('title') ?? '').trim();
+  // 新建页只填 opening；旧立项表单仍传 title。两者都没有时用默认名。
+  const title = rawTitle || (opening ? titleFromOpening(opening) : '未命名稿子');
 
   const parsed = projectDraftSchema.safeParse({
-    title: String(formData.get('title') ?? ''),
+    title,
+    opening,
     premise: String(formData.get('premise') ?? ''),
     reader: String(formData.get('reader') ?? ''),
     promise: String(formData.get('promise') ?? ''),
@@ -78,13 +84,31 @@ export async function createProjectAction(formData: FormData): Promise<void> {
   });
 
   if (!parsed.success) {
-    redirect('/studio/new?error=' + encodeURIComponent('给稿子起个名字再开始'));
+    redirect('/studio/new?error=' + encodeURIComponent(opening ? '开头说的太多了，先说一句就好' : '先说说你想写什么'));
   }
 
   const project = await createProject(ownerId, parsed.data);
   await initializeProjectRules(ownerId, project.id);
+
+  // UX-2：作者第一句话原样落成工作台第一条 user 消息，进工作台就看到自己刚说的话。
+  // 写入失败不影响项目创建成功——降级为不写首句，工作台仍可用；trace 恒空（作者原话不是 AI 草稿）。
+  if (opening) {
+    try {
+      await appendMessage({
+        ownerId,
+        projectId: project.id,
+        role: 'user',
+        source: 'user',
+        content: opening,
+        trace: [],
+      });
+    } catch (err) {
+      console.error('[createProject] 首句落库失败（不影响建项目）', err);
+    }
+  }
+
   revalidatePath('/studio');
-  // 新流程：开题只起工作名，接着进工作台对话；完整立项表单留在 /setup 随时补。
+  // Q16：新建与从列表重进统一落工作台；完整立项表单留在 /setup 随时补。
   redirect(`/studio/${project.id}/workbench`);
 }
 
