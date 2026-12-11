@@ -10,6 +10,8 @@ import {
   requireExperiment,
 } from '@/lib/repo/ablation';
 import { AblationCompare } from '@/components/features/AblationCompare';
+import { ToolPageHeader } from '@/components/features/ToolPageHeader';
+import { experimentStatus } from '@/components/features/ablation-view';
 import type { ViewEvaluation, ViewVersion } from '@/components/features/ablation-view';
 import { getConclusion, getProvenance } from '@/lib/repo/ablation-evidence';
 
@@ -58,8 +60,26 @@ export default async function AblationDetailPage({ params }: Props) {
     }));
     const pref = prefs.find((p) => p.ruleId === exp.ruleId);
     const provConditions = (provenance?.conditions ?? {}) as Record<string, unknown>;
+    const status = experimentStatus(exp.status);
+    const changedRule = viewVersions.find((v) => v.variant === 'B')?.ruleChanges ?? [];
     return (
       <>
+      <ToolPageHeader
+        eyebrow="ABLATION / 规则消融对照"
+        title="这次实验，改了什么"
+        description={`本次实验状态：${status.label} —— ${status.hint}。原稿只读，实验版是独立副本，应用与否由你决定。`}
+        badge={<span className="badge">{status.label}</span>}
+        backTo={`/studio/${id}/ablation`}
+      />
+      {changedRule.length > 0 ? (
+        <section className="card ablation-changed">
+          <p className="eyebrow">本次改变了什么</p>
+          <ul className="ablation-changed-list">
+            {changedRule.map((change, i) => <li key={i} className="small">{change}</li>)}
+          </ul>
+          <p className="tiny muted">只有这些变化来自这次实验；多变量时会单独标出，不能归因到一条规则。</p>
+        </section>
+      ) : null}
       <section className="card" style={{ marginBottom: 18 }}>
         <div className="inst-section-head">
           <span className="inst-k">PROVENANCE / 本次生成条件</span>

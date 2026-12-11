@@ -5,9 +5,12 @@ import { requireOwnerId } from '@/lib/auth/session';
 import { getBookForExport, listAudits } from '@/lib/repo/writing';
 import { listEnabledRules, listRuleJudgments } from '@/lib/repo/rules';
 import { auditBook, auditSummary } from '@/lib/standard/audit';
-import { isCustomRule, ruleName } from '@/lib/standard/rules';
+import { isCustomRule } from '@/lib/standard/rules';
+import { ruleTierOf, toEditorialIssue } from '@/lib/audit-view';
 import { runAuditFormAction, saveRuleJudgmentAction } from '@/app/studio/actions';
 import { ActionNotice } from '@/components/features/ActionNotice';
+import { AuditIssueList } from '@/components/features/AuditIssueList';
+import { ToolPageHeader } from '@/components/features/ToolPageHeader';
 import { formatChineseDate } from '@/lib/format';
 
 export const metadata: Metadata = { title: '审校' };
@@ -32,33 +35,27 @@ export default async function AuditPage({ params, searchParams }: Props) {
   const history = await listAudits(project.id);
   const runAudit = runAuditFormAction.bind(null, project.id);
   const customRules = rules.filter(isCustomRule);
+  const editorialIssues = items.map((item) =>
+    toEditorialIssue(item, rules.find((r) => r.id === item.id), chapters),
+  );
+  const nameOf: Record<string, string> = Object.fromEntries(
+    rules.map((r) => [r.id, ruleTierOf(r)]),
+  );
 
   return (
     <div style={{ padding: '28px 0 80px' }}>
       <ActionNotice notice={notice} error={error} />
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'flex-end',
-          gap: 16,
-          flexWrap: 'wrap',
-          marginBottom: 18,
-        }}
-      >
-        <div>
-          <p className="eyebrow">阶段 05 · 审校</p>
-          <h2 className="display-sm" style={{ marginTop: 8, fontSize: 24 }}>
-            按启用的规则逐条判，通过要给证据。
-          </h2>
-          <p className="hint" style={{ marginTop: 6, maxWidth: '46em' }}>
-            判定不看作者是谁，也不接受「我觉得还行」。依据不足就算未通过，未通过项照写，不粉饰。要改判定范围，去规则页增删或开关。
-          </p>
-        </div>
-        <span className={`badge ${items.length > 0 && passCount === items.length ? 'badge-pass' : 'badge-fail'}`}>
-          {items.length > 0 && passCount === items.length ? '☑' : '□'} {passCount} / {items.length} 通过
-        </span>
-      </div>
+      <ToolPageHeader
+        eyebrow="阶段 05 · 审校 / AUDIT"
+        title="按启用的规则逐条判，通过要给证据。"
+        description="判定不看作者是谁，也不接受「我觉得还行」。依据不足就算未通过，未通过项照写，不粉饰。要改判定范围，去规则页增删或开关。"
+        badge={
+          <span className={`badge ${items.length > 0 && passCount === items.length ? 'badge-pass' : 'badge-fail'}`}>
+            {items.length > 0 && passCount === items.length ? '☑' : '□'} {passCount} / {items.length} 通过
+          </span>
+        }
+        backTo={`/studio/${project.id}/workbench`}
+      />
 
       <div className="card" style={{ marginBottom: 18, borderLeft: '2px solid var(--inst-line)' }}>
         <p className="eyebrow">结论</p>
@@ -89,47 +86,10 @@ export default async function AuditPage({ params, searchParams }: Props) {
         ) : null}
       </div>
 
-      <div style={{ display: 'grid', gap: 12 }}>
-        {items.map((item, index) => {
-          const rule = rules.find((r) => r.id === item.id);
-          return (
-            <article key={`${item.id}-${index}`} className="card" style={{ padding: 18 }}>
-              <div style={{ display: 'flex', gap: 12, alignItems: 'baseline', flexWrap: 'wrap' }}>
-                <span className="mono tiny muted">{String(index + 1).padStart(2, '0')}</span>
-                <span className={`badge ${item.pass ? 'badge-pass' : 'badge-fail'}`}>
-                  {item.pass ? '☑ 通过' : '□ 未通过'}
-                </span>
-                <span style={{ fontSize: 16.5, fontWeight: 600 }}>
-                  {ruleName(item.id, rules)}
-                </span>
-                <span className="tiny muted" style={{ marginLeft: 'auto' }}>
-                  {rule?.builtIn ? '预置' : '自定义'} · {item.id}
-                </span>
-              </div>
-              <p className="small" style={{ marginTop: 10, color: 'var(--inst-dim)' }}>
-                <strong style={{ color: 'var(--ink)' }}>证据：</strong>
-                {item.evidence}
-              </p>
-              {rule ? (
-                <>
-                  <p className="hint" style={{ marginTop: 8 }}>
-                    判定依据：{rule.check}
-                  </p>
-                  <p className="hint" style={{ marginTop: 4 }}>
-                    来源：{rule.origin}
-                  </p>
-                </>
-              ) : null}
-              {!item.pass && rule?.ask[0] ? (
-                <div className="coach-next" style={{ marginTop: 12 }}>
-                  <strong>先问自己：</strong>
-                  {rule.ask[0]}
-                </div>
-              ) : null}
-            </article>
-          );
-        })}
-      </div>
+      <section style={{ marginTop: 22 }}>
+        <p className="eyebrow" style={{ marginBottom: 10 }}>编辑意见 · 逐条看懂</p>
+        <AuditIssueList projectId={project.id} issues={editorialIssues} nameOf={nameOf} />
+      </section>
 
       {customRules.length > 0 ? (
         <section className="card" style={{ marginTop: 22 }}>

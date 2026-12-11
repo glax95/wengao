@@ -45,6 +45,8 @@
     "check:ux2": "node scripts/check-ux2.mjs",
     "check:ux3": "node scripts/check-ux3.mjs",
     "check:ux4": "node scripts/check-ux4.mjs",
+    "check:ux5": "node scripts/check-ux5.mjs",
+    "check:ux6": "node scripts/check-ux6.mjs",
     "check:p7:live": "node scripts/check-p7-live.mjs"
   },
   "dependencies": {

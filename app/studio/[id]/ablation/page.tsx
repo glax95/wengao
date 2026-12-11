@@ -6,6 +6,7 @@ import { listEnabledRules } from '@/lib/repo/rules';
 import { listExperiments } from '@/lib/repo/ablation';
 import { listWorks } from '@/lib/repo/growth';
 import { AblationList } from '@/components/features/AblationList';
+import { ToolPageHeader } from '@/components/features/ToolPageHeader';
 
 export const metadata: Metadata = { title: '写作规则消融实验' };
 
@@ -24,13 +25,12 @@ export default async function AblationPage({ params }: Props) {
   ]);
   return (
     <section style={{ marginTop: 18, display: 'grid', gap: 14 }}>
-      <div className="inst-section-head">
-        <span className="inst-k">ABLATION / 写作规则实验</span>
-        <h2 className="display-sm" style={{ fontSize: 22 }}>这条规则，真的适合你吗</h2>
-        <p className="small muted">
-          一次只关一条规则，看看变化。原稿全程只读，实验版存在独立副本里；你决定要不要应用。
-        </p>
-      </div>
+      <ToolPageHeader
+        eyebrow="ABLATION / 写作规则实验"
+        title="这条规则，真的适合你吗"
+        description="一次只关一条规则，看看变化。原稿全程只读，实验版存在独立副本里；你决定要不要应用。"
+        backTo={`/studio/${id}/workbench`}
+      />
       <AblationList
         projectId={id}
         rules={rules.map((r) => ({ id: r.uuid ?? r.id, name: r.name }))}

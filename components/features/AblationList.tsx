@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { experimentStatus } from '@/components/features/ablation-view';
 
 type ExperimentItem = {
   id: string;
@@ -102,13 +103,19 @@ export function AblationList({ projectId, rules, chapters, works, experiments }:
           <p className="small muted">还没做过实验。选一章正文和一条规则，开始第一次对照。</p>
         ) : (
           <div className="ablation-history">
-            {experiments.map((e) => (
-              <Link key={e.id} href={`/studio/${projectId}/ablation/${e.id}`} className="ablation-history-row">
-                <span className="mono">{e.createdAt.slice(0, 10)}</span>
-                <span>{ruleName(e.ruleId)}</span>
-                <span className="tiny muted">{e.status === 'cancelled' ? '未生成对照版' : e.multiVariable ? '多变量 · 不可归因' : `偏好 ${e.decidedVariant || '未选'}`}</span>
-              </Link>
-            ))}
+            {experiments.map((e) => {
+              const status = experimentStatus(e.status);
+              return (
+                <Link key={e.id} href={`/studio/${projectId}/ablation/${e.id}`} className="ablation-history-row">
+                  <span className="mono">{e.createdAt.slice(0, 10)}</span>
+                  <span>{ruleName(e.ruleId)}</span>
+                  <span className="tiny muted" title={status.hint}>
+                    {status.label}
+                    {e.multiVariable ? ' · 多变量不可归因' : ` · 偏好 ${e.decidedVariant || '未选'}`}
+                  </span>
+                </Link>
+              );
+            })}
           </div>
         )}
       </div>

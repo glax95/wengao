@@ -4,6 +4,7 @@ import { requireOwnerId } from '@/lib/auth/session';
 import { getProject } from '@/lib/repo/writing';
 import { listKnowledgeSources } from '@/lib/repo/conversation';
 import { KnowledgePanel } from '@/components/features/KnowledgePanel';
+import { ToolPageHeader } from '@/components/features/ToolPageHeader';
 
 export const metadata: Metadata = { title: '知识库' };
 
@@ -28,13 +29,12 @@ export default async function KnowledgePage({ params }: Props) {
 
   return (
     <section style={{ marginTop: 18, display: 'grid', gap: 14 }}>
-      <div className="inst-section-head">
-        <span className="inst-k">KNOWLEDGE / 个人知识接入</span>
-        <h2 className="display-sm" style={{ fontSize: 22 }}>知识库</h2>
-        <p className="small muted">
-          粘贴资料、上传文本或登记外部知识库连接。每条素材都保留出处，研究员检索时带来源与反证，不凭空编引用。
-        </p>
-      </div>
+      <ToolPageHeader
+        eyebrow="KNOWLEDGE / 个人知识接入"
+        title="知识库"
+        description="粘贴资料、上传文本或登记外部知识库连接。每条素材都保留出处，研究员检索时带来源与反证，不凭空编引用。"
+        backTo={`/studio/${id}/workbench`}
+      />
       <KnowledgePanel projectId={id} initialSources={sources} />
     </section>
   );

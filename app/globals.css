@@ -66,6 +66,7 @@
   --z-base: 0;
   --z-dropdown: 100;
   --z-sticky: 200;
+  --z-drawer: 250;
   --z-modal: 300;
   --z-toast: 400;
   --font-scale: 1;
@@ -2005,6 +2006,200 @@ button {
 @media (max-width: 720px) {
   .ablation-columns { grid-template-columns: 1fr; }
   .ablation-body { max-height: 320px; }
+}
+
+/* ---------- UX-5 工具统一页头 / 审校编辑意见 / 评价来源 ---------- */
+
+.tool-page-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 4px 0 6px;
+}
+.tool-page-head-main { max-width: 60ch; }
+.tool-page-title { font-size: 24px; margin-top: 8px; }
+.tool-page-desc { margin-top: 6px; }
+.tool-page-head-side {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.audit-local-note {
+  border-left: 2px solid var(--ui-accent);
+  padding: 8px 12px;
+  background: var(--ui-surface);
+}
+.audit-issue-grid { display: grid; gap: 12px; margin-top: 12px; }
+.audit-issue { padding: 18px; }
+.audit-issue[data-state='ignored'] { opacity: 0.6; }
+.audit-issue-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.audit-issue-name { font-size: 16px; }
+.audit-issue-body { margin: 14px 0 0; display: grid; gap: 10px; }
+.audit-issue-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 12px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.audit-issue-row dt {
+  color: var(--ui-ink-muted);
+  font-size: 12.5px;
+}
+.audit-issue-row dd { margin: 0; display: grid; gap: 2px; }
+.audit-issue-row a { color: var(--ui-accent); }
+.audit-basis-tag {
+  display: inline-block;
+  width: fit-content;
+  padding: 1px 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--radius-sm);
+  background: var(--ui-surface-muted);
+  color: var(--ui-ink-muted);
+}
+.audit-suggestions { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.audit-issue-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ui-line);
+}
+.audit-passed { margin-top: 16px; padding: 12px 18px; }
+.audit-passed-list { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.audit-passed-list li { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; font-size: 13.5px; }
+
+.eval-source-note {
+  border-left: 2px solid var(--ui-warning);
+  padding: 8px 12px;
+  background: var(--ui-warning-soft);
+  margin-top: 10px;
+}
+.eval-source-legend { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.eval-source-legend li { display: flex; gap: 10px; flex-wrap: wrap; }
+.eval-source-label { color: var(--ui-ink); font-weight: 600; min-width: 88px; }
+.ablation-changed { margin-bottom: 18px; padding: 16px 18px; }
+.ablation-changed-list { margin: 8px 0; padding-left: 18px; display: grid; gap: 5px; }
+
+@media (max-width: 560px) {
+  .audit-issue-row { grid-template-columns: 1fr; gap: 2px; }
+  .audit-issue-row dt { margin-top: 4px; }
+}
+
+/* ---------- UX-6 移动端三主视图 / 编辑器抽屉 / 触控与无障碍 ---------- */
+
+/* 桌面默认隐藏移动端专属控件，保持三栏不变 */
+.mobile-view-tabs { display: none; }
+.editor-mobile-toggle,
+.editor-mobile-scrim { display: none; }
+
+.mobile-view-tabs {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky, 20);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--radius-md);
+  padding: 4px;
+  gap: 4px;
+}
+.mobile-view-tab {
+  flex: 1 1 0;
+  display: grid;
+  gap: 1px;
+  place-items: center;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ui-ink-muted);
+  cursor: pointer;
+}
+.mobile-view-tab[data-active='true'] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-weight: 600;
+}
+.mobile-view-tab-label { font-size: 15px; }
+.mobile-view-tab-hint { font-size: 11px; opacity: 0.7; }
+
+@media (max-width: 980px) {
+  /* 工作台：按当前视图只显示一个面板，不是三栏堆叠 */
+  .workspace[data-mobile-view] .mobile-view-tabs { display: flex; }
+  .workspace[data-mobile-view] > [data-view] { display: none; }
+  .workspace[data-mobile-view='chat'] > [data-view='chat'],
+  .workspace[data-mobile-view='outline'] > [data-view='outline'],
+  .workspace[data-mobile-view='ideas'] > [data-view='ideas'] {
+    display: block;
+  }
+  .workspace[data-mobile-view] > [data-view='chat'] { min-width: 0; }
+
+  /* 主要操作单手可及：44px 最小点击区 */
+  .stage-item,
+  .stage-nav-more > .btn,
+  .stage-more-list .btn,
+  .mobile-view-tab,
+  .audit-issue-actions .btn,
+  .tool-page-head-side .btn {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+  /* 关键工具入口常驻，不依赖 hover */
+  .stage-nav-more .btn { opacity: 1; }
+
+  /* 编辑器：稿纸独占主区，左右栏改为可切换抽屉 */
+  .editor-mobile-root .editor-mobile-toggle { display: inline-flex; }
+  .editor-mobile-root .editor-mobile-aside {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    width: min(86vw, 340px);
+    max-width: 340px;
+    overflow: auto;
+    padding: 18px 16px calc(18px + env(safe-area-inset-bottom));
+    background: var(--ui-surface);
+    border-right: 1px solid var(--ui-line);
+    box-shadow: var(--shadow-2);
+    z-index: var(--z-drawer, 40);
+    transition: transform 160ms ease;
+  }
+  #editor-aside-chapters { left: 0; transform: translateX(-105%); }
+  #editor-aside-coaching { right: 0; border-right: 0; border-left: 1px solid var(--ui-line); transform: translateX(105%); }
+  .editor-mobile-root .editor-mobile-aside.is-open { transform: translateX(0); }
+  .editor-mobile-root[data-aside='none'] .editor-mobile-scrim { display: none; }
+  .editor-mobile-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    border: 0;
+    background: rgba(0, 0, 0, 0.35);
+    z-index: calc(var(--z-drawer, 40) - 1);
+  }
+}
+
+@media (max-width: 560px) {
+  /* 键盘弹出时稿纸输入区不被遮挡：工具栏不 sticky、正文可独立滚动 */
+  .editor-mobile-root .manuscript textarea { min-height: 55vh; }
+  .tool-page-title { font-size: 21px; }
+}
+
+/* 减少动态效果：抽屉瞬时切换，不播放滑入动画 */
+@media (prefers-reduced-motion: reduce) {
+  .editor-mobile-root .editor-mobile-aside { transition: none; }
+  .mobile-view-tab { transition: none; }
 }
 
 /* ---------- 打印：稿子是拿来读的 ---------- */

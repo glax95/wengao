@@ -16,6 +16,7 @@ import {
 } from '@/app/studio/actions';
 import { RULE_STAGES, type RuleStage } from '@/lib/standard/rules';
 import { BOOK_RULE_ID_PREFIX } from '@/lib/standard/book-rules';
+import { ToolPageHeader } from '@/components/features/ToolPageHeader';
 
 export const metadata: Metadata = { title: '规则' };
 
@@ -140,28 +141,13 @@ export default async function RulesPage({ params, searchParams }: Props) {
   return (
     <div style={{ padding: '28px 0 80px', maxWidth: 960 }}>
       <ActionNotice notice={notice} error={error} />
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'flex-end',
-          gap: 16,
-          flexWrap: 'wrap',
-        }}
-      >
-        <div>
-          <p className="eyebrow">规则配置 · RULES</p>
-          <h1 className="display-sm" style={{ fontSize: 24, marginTop: 8 }}>
-            这本书按哪几条写，你来定。
-          </h1>
-          <p className="hint" style={{ marginTop: 6, maxWidth: '52em' }}>
-            核心规则默认开启，有机械检测；书中规则默认关闭，按书挑选。关闭的规则不参与门禁、朱批和审校；书中规则和自定义规则都不会由工具代判，只记录你写下的证据。
-          </p>
-        </div>
-        <span className="badge">
-          {enabledCount} / {rules.length} 已启用
-        </span>
-      </div>
+      <ToolPageHeader
+        eyebrow="规则配置 · RULES"
+        title="这本书按哪几条写，你来定。"
+        description="核心规则默认开启，有机械检测；书中规则默认关闭，按书挑选。关闭的规则不参与门禁、朱批和审校；书中规则和自定义规则都不会由工具代判，只记录你写下的证据。"
+        badge={<span className="badge">{enabledCount} / {rules.length} 已启用</span>}
+        backTo={`/studio/${id}/workbench`}
+      />
 
       <section className="card" style={{ marginTop: 22 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>

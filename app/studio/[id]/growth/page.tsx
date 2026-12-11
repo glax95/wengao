@@ -8,6 +8,7 @@ import {
   listGrowthExperiments,
 } from '@/lib/repo/growth';
 import { GrowthPanel } from '@/components/features/GrowthPanel';
+import { ToolPageHeader } from '@/components/features/ToolPageHeader';
 import type { WorkView } from '@/components/features/growth-view';
 
 export const metadata: Metadata = { title: '作品增长中心' };
@@ -36,13 +37,12 @@ export default async function GrowthPage({ params }: Props) {
 
   return (
     <section style={{ marginTop: 18, display: 'grid', gap: 14 }}>
-      <div className="inst-section-head">
-        <span className="inst-k">GROWTH / 作品增长中心</span>
-        <h2 className="display-sm" style={{ fontSize: 22 }}>发布之后，继续成长</h2>
-        <p className="small muted">
-          补录真实数据、AI 复盘、单变量增长实验。不同平台口径不同，不横向比较，不给综合分，不编造平台数字。
-        </p>
-      </div>
+      <ToolPageHeader
+        eyebrow="GROWTH / 作品增长中心"
+        title="发布之后，继续成长"
+        description="补录真实数据、AI 复盘、单变量增长实验。不同平台口径不同，不横向比较，不给综合分，不编造平台数字。"
+        backTo={`/studio/${id}/workbench`}
+      />
       <GrowthPanel projectId={id} initialWorks={works} />
     </section>
   );

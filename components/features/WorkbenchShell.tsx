@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ChatWorkspace } from '@/components/features/ChatWorkspace';
 import { WorkPanel } from '@/components/features/WorkPanel';
+import { MobileViewTabs } from '@/components/features/MobileViewTabs';
+import { DEFAULT_MOBILE_VIEW, type MobileView } from '@/lib/mobile-view';
 import type { ViewChapter, ViewIdea, ViewMessage } from '@/components/features/workbench-view';
 
 /**
@@ -24,6 +26,8 @@ type Props = {
 export function WorkbenchShell({ projectId, initialMessages, initialIdeas, chapters, openQuestions = [] }: Props) {
   const [messages, setMessages] = useState<ViewMessage[]>(initialMessages);
   const [ideas, setIdeas] = useState<ViewIdea[]>(initialIdeas);
+  // UX-6：移动端三主视图（默认对话）。桌面由 CSS 保持三栏，状态只作用于移动端显隐。
+  const [mobileView, setMobileView] = useState<MobileView>(DEFAULT_MOBILE_VIEW);
 
   // P7：观点卡的确认/排除/标类别走 Server Action 重定向，服务端会重算 initialIdeas。
   // 客户端 state 不跟着 props 变会让卡片停留在旧状态，这里按 props 同步权威数据。
@@ -49,8 +53,9 @@ export function WorkbenchShell({ projectId, initialMessages, initialIdeas, chapt
   }
 
   return (
-    <div className="workspace">
-      <aside className="workspace-side">
+    <div className="workspace" data-mobile-view={mobileView}>
+      <MobileViewTabs view={mobileView} onChange={setMobileView} ideasCount={ideas.length} />
+      <aside className="workspace-side mobile-panel" id="mobile-panel-outline" data-view="outline">
         <p className="eyebrow" style={{ marginBottom: 10 }}>创作空间</p>
         <nav className="rail" aria-label="工作台导航">
           <Link href={`/studio/${projectId}`} className="rail-item">
@@ -88,9 +93,11 @@ export function WorkbenchShell({ projectId, initialMessages, initialIdeas, chapt
         </p>
       </aside>
 
-      <ChatWorkspace projectId={projectId} initialMessages={initialMessages} onMessages={onMessages} onIdeas={onIdeas} />
+      <div className="mobile-panel" id="mobile-panel-chat" data-view="chat">
+        <ChatWorkspace projectId={projectId} initialMessages={initialMessages} onMessages={onMessages} onIdeas={onIdeas} />
+      </div>
 
-      <aside className="workspace-side">
+      <aside className="workspace-side mobile-panel" id="mobile-panel-ideas" data-view="ideas">
         <WorkPanel ideas={ideas} messages={messages} openQuestions={openQuestions} chapterCount={chapters.length} />
       </aside>
     </div>

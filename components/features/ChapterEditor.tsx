@@ -8,6 +8,7 @@ import { buildBrief, type CoachProject } from '@/lib/coach/engine';
 import type { EditorialRule } from '@/lib/standard/rules';
 import type { ViewMessage } from '@/components/features/workbench-view';
 import { appendDraftToBody } from '@/lib/editor-draft';
+import type { EditorAside } from '@/lib/mobile-view';
 
 type Sibling = { id: string; idx: number; title: string; ready: boolean };
 
@@ -57,6 +58,8 @@ export function ChapterEditor({
   const [error, setError] = useState<string>('');
   const [focusMode, setFocusMode] = useState(false);
   const [adoptedIds, setAdoptedIds] = useState<string[]>([]);
+  // UX-6：移动端侧栏抽屉，默认收起；进入专注时自动关闭，二者互斥。
+  const [mobileAside, setMobileAside] = useState<EditorAside>('none');
   const dirty = useRef(false);
 
   const report = useMemo(
@@ -107,6 +110,7 @@ export function ChapterEditor({
       const mod = event.metaKey || event.ctrlKey;
       if (mod && event.shiftKey && event.key.toLowerCase() === 'f') {
         event.preventDefault();
+        setMobileAside('none');
         setFocusMode((v) => !v);
         return;
       }
@@ -140,9 +144,15 @@ export function ChapterEditor({
   const next = siblings.find((s) => s.idx === chapter.idx + 1);
 
   return (
-    <div className={focusMode ? 'workspace workspace-focus' : 'workspace'}>
+    <div
+      className={`${focusMode ? 'workspace workspace-focus' : 'workspace'} editor-mobile-root`}
+      data-aside={mobileAside}
+    >
       {!focusMode && (
-      <aside className="workspace-side">
+      <aside
+        className={`workspace-side editor-mobile-aside${mobileAside === 'chapters' ? ' is-open' : ''}`}
+        id="editor-aside-chapters"
+      >
         <p className="eyebrow" style={{ marginBottom: 10 }}>
           章节
         </p>
@@ -219,8 +229,29 @@ export function ChapterEditor({
             </span>
             <button
               type="button"
+              className="btn btn-quiet editor-mobile-toggle"
+              aria-expanded={mobileAside === 'chapters'}
+              aria-controls="editor-aside-chapters"
+              onClick={() => setMobileAside((v) => (v === 'chapters' ? 'none' : 'chapters'))}
+            >
+              章节
+            </button>
+            <button
+              type="button"
+              className="btn btn-quiet editor-mobile-toggle"
+              aria-expanded={mobileAside === 'coaching'}
+              aria-controls="editor-aside-coaching"
+              onClick={() => setMobileAside((v) => (v === 'coaching' ? 'none' : 'coaching'))}
+            >
+              朱批
+            </button>
+            <button
+              type="button"
               className="btn btn-quiet"
-              onClick={() => setFocusMode((v) => !v)}
+              onClick={() => {
+                setMobileAside('none');
+                setFocusMode((v) => !v);
+              }}
               aria-pressed={focusMode}
               title="专注模式：收起左右栏，只留正文（Ctrl/Cmd + Shift + F）"
               style={{ padding: '3px 10px', fontSize: 12 }}
@@ -321,8 +352,21 @@ export function ChapterEditor({
         ) : null}
       </div>
 
+      {/* UX-6：移动端抽屉遮罩，点击收起；桌面隐藏 */}
+      <button
+        type="button"
+        className="editor-mobile-scrim"
+        aria-label="关闭侧栏"
+        tabIndex={mobileAside === 'none' ? -1 : 0}
+        onClick={() => setMobileAside('none')}
+      />
+
       {!focusMode && (
-      <aside className="workspace-side" style={{ display: 'grid', gap: 20 }}>
+      <aside
+        className={`workspace-side editor-mobile-aside${mobileAside === 'coaching' ? ' is-open' : ''}`}
+        id="editor-aside-coaching"
+        style={{ display: 'grid', gap: 20 }}
+      >
         {drafts.length > 0 && (
           <section className="card card-tight" style={{ padding: 12 }}>
             <span className="inst-k">草稿建议 · AI 生成</span>
