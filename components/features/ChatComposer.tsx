@@ -1,26 +1,31 @@
 'use client';
 
-import { useState } from 'react';
 import { VoiceInputButton } from '@/components/features/Speech';
 
-/** 群聊输入区：快捷提示 + 文本框 + 发送/停止。输入状态自持，提交交给上层。 */
+/**
+ * 群聊输入区（受控组件）：快捷提示 + 文本框 + 发送/停止。
+ *
+ * UX-7.1：text 由上层 ChatWorkspace 持有，这样发送失败时输入内容不会因本地清空而丢失；
+ * 本组件只负责呈现与把编辑交给上层。停止按钮在 sending 时始终可点，用于中止生成。
+ */
 export function ChatComposer({
+  text,
   sending,
+  onChange,
   onSend,
   onStop,
 }: {
+  text: string;
   sending: boolean;
-  onSend: (text: string) => void;
+  onChange: (text: string) => void;
+  onSend: () => void;
   onStop: () => void;
 }) {
-  const [text, setText] = useState('');
   const prompts = ['我想到一个观点：', '帮我搭个框架', '按素材起草一段', '审查一下问题'];
 
   function submit() {
-    const content = text.trim();
-    if (!content || sending) return;
-    setText('');
-    onSend(content);
+    if (!text.trim() || sending) return;
+    onSend();
   }
 
   return (
@@ -32,19 +37,19 @@ export function ChatComposer({
             type="button"
             className="btn btn-quiet"
             disabled={sending}
-            onClick={() => setText(prompt)}
+            onClick={() => onChange(prompt)}
             style={{ padding: '3px 10px', fontSize: 12 }}
           >
             {prompt}
           </button>
         ))}
-        <VoiceInputButton onTranscript={(spoken) => setText((prev) => (prev ? `${prev} ${spoken}` : spoken))} />
+        <VoiceInputButton onTranscript={(spoken) => onChange(text ? `${text} ${spoken}` : spoken)} />
       </div>
       <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
         <textarea
           className="textarea"
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => onChange(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
               e.preventDefault();

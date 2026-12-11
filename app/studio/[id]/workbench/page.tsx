@@ -4,10 +4,13 @@ import { notFound } from 'next/navigation';
 import { requireOwnerId } from '@/lib/auth/session';
 import { getProject, getBookForExport } from '@/lib/repo/writing';
 import { ensureProjectRevision, listMessages, listIdeaCards } from '@/lib/repo/conversation';
+import { getFirstRun } from '@/lib/repo/first-run';
+import { retryFirstResponseAction } from '@/app/studio/actions';
 import { DRIVE_LEVELS, type DriveLevel } from '@/lib/agent/types';
 import { projectGaps } from '@/lib/coach/engine';
 import { extractSignals, extractOpenQuestions } from '@/lib/agent/writing-context';
 import { DriveControl } from '@/components/features/DriveControl';
+import { FirstRunStarter } from '@/components/features/FirstRunStarter';
 import { WorkbenchShell } from '@/components/features/WorkbenchShell';
 import type {
   ViewMessage,
@@ -33,9 +36,10 @@ export default async function WorkbenchPage({ params }: Props) {
 
   // Q5：旧数据读取时映射、不物理回填。章节直接读旧表，新表只存对话与新增素材。
   const book = await getBookForExport(ownerId, id);
-  const [rawMessages, rawIdeas] = await Promise.all([
+  const [rawMessages, rawIdeas, firstRun] = await Promise.all([
     listMessages(ownerId, id),
     listIdeaCards(ownerId, id),
+    getFirstRun(ownerId, id),
   ]);
 
   // UX-3 待解决区：复用 P7 的纯函数从消息提取未回答追问（不落库、不调 LLM）。
@@ -78,20 +82,48 @@ export default async function WorkbenchPage({ params }: Props) {
     gap: c.gap,
   }));
 
-  // UX-2：状态行全部用人话——当前阶段、当前任务、下一步；不展示术语与数字进度。
-  const currentTask = messages.length === 0
-    ? '先把你想写的东西说出来，主编会接着问你'
-    : chapters.length === 0
-      ? `已聊 ${messages.length} 条。想法够了就去「结构」搭框架`
-      : `已有 ${chapters.length} 章，可以继续写作或先审校`;
+  // UX-7.1：服务端读首轮状态，pending/processing 显示真实进度，failed 显示原因和重试入口。
+  // 触发由幂等路由完成；这里只读状态，不替作者伪造主编回应。
+  const firstRunning = firstRun?.status === 'pending' || firstRun?.status === 'processing';
+  const currentTask = firstRunning
+    ? '主编正在阅读你的想法…'
+    : messages.length === 0
+      ? '先把你想写的东西说出来，主编会接着问你'
+      : chapters.length === 0
+        ? `已聊 ${messages.length} 条。想法够了就去「结构」搭框架`
+        : `已有 ${chapters.length} 章，可以继续写作或先审校`;
+
+  // UX-7.1：老项目（无 first-run 行）只有首句、没有任何助手消息时，不自动补造首轮，
+  // 只提示可在对话区直接接着说（首轮幂等流程没有状态行可抢占，不能当常规重试入口用）。
+  const legacyCanResume = !firstRun
+    && messages.length === 1
+    && messages[0]?.role === 'user';
 
   return (
     <section style={{ marginTop: 18, display: 'grid', gap: 14 }}>
+      <FirstRunStarter projectId={id} status={firstRun?.status ?? 'none'} />
       <div className="inst-section-head">
         <span className="inst-k">构思 / 当前阶段</span>
         <h2 className="display-sm" style={{ fontSize: 22 }}>{project.title}</h2>
         <p className="small muted">{currentTask}</p>
       </div>
+
+      {firstRun?.status === 'failed' && (
+        <div className="small muted" role="status" style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+          <span style={{ flex: 1, minWidth: 240 }}>
+            主编首轮没接上：{firstRun.error || '未知原因'}。你的首句已原样保留。
+          </span>
+          <form action={retryFirstResponseAction.bind(null, id)}>
+            <button type="submit" className="btn btn-quiet">重试主编首轮</button>
+          </form>
+        </div>
+      )}
+
+      {legacyCanResume && (
+        <p className="small muted" role="status">
+          这是之前留下的稿子。下面直接接着说，主编会正常接话。
+        </p>
+      )}
 
       {gaps.length > 0 && (
         <div className="coach-next" style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>

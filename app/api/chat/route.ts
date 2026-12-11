@@ -4,6 +4,7 @@ import { requireOwnerId } from '@/lib/auth/session';
 import { resolveOwnerConfig } from '@/lib/repo/llm-settings';
 import { resolveConfig } from '@/lib/llm/client';
 import { runTurn } from '@/lib/agent/orchestrator';
+import { listMessages, ownsProject } from '@/lib/repo/conversation';
 import { getChapters } from '@/lib/repo/writing';
 import { listEnabledRules } from '@/lib/repo/rules';
 import { findExperimentOpportunity } from '@/lib/agent/ablation';
@@ -26,7 +27,36 @@ export const dynamic = 'force-dynamic';
 const bodySchema = z.object({
   projectId: z.string().uuid('projectId 格式不对'),
   text: z.string().trim().min(1, '说点什么再发送').max(8000, '一次最多 8000 字'),
+  // UX-7.1：请求级幂等键，失败重试复用同一个，服务端据此避免重复插用户消息。
+  dedupeKey: z.string().min(1).max(200).optional(),
+  // UX-7.1：基于已落库的用户消息重新生成回复；服务端校验归属与来源。
+  resumeFromUserMessageId: z.string().uuid().optional(),
 });
+
+/**
+ * UX-7.1：服务端消息真源。断线/失败后前端据此核实哪些消息已落库，
+ * 不把「没收到响应」当成「没写入」，也不重复插已落库的用户消息。
+ */
+export async function GET(request: Request) {
+  const ownerId = await requireOwnerId();
+  const projectId = new URL(request.url).searchParams.get('projectId') ?? '';
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(projectId)
+    || !(await ownsProject(ownerId, projectId))) {
+    return NextResponse.json({ error: '找不到这本稿子' }, { status: 404 });
+  }
+  const rows = await listMessages(ownerId, projectId);
+  return NextResponse.json({
+    messages: rows.map((m) => ({
+      id: m.id,
+      role: m.role,
+      source: m.source,
+      agentRole: m.agentRole,
+      content: m.content,
+      trace: m.trace,
+      createdAt: m.createdAt.toISOString(),
+    })),
+  });
+}
 
 export async function POST(request: Request) {
   const ownerId = await requireOwnerId();
@@ -64,6 +94,8 @@ export async function POST(request: Request) {
           text: parsed.data.text,
           config,
           signal: request.signal,
+          dedupeKey: parsed.data.dedupeKey,
+          resumeFromUserMessageId: parsed.data.resumeFromUserMessageId,
         });
         for (const message of result.messages) send('message', message);
         // P5 Q14=A：确定性提示实验机会（不调模型、L0 不打扰、一轮最多一次）。

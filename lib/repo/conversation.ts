@@ -57,7 +57,37 @@ const IDEA_OBJECT_TYPES = new Set(['claim', 'experience', 'evidence', 'counter',
 const IDEA_STATUSES = new Set(['pending', 'confirmed', 'excluded']);
 const IDEA_SOURCES = new Set(['user', 'confirmed', 'ai', 'knowledge', 'external']);
 
-/** 追加一条消息。content 非空，来源标签与 trace 由调用方按来源纪律填好。 */
+/** 数据库唯一键冲突（不同驱动的错误对象形状不同，只用可判定的字段识别）。 */
+function isUniqueViolation(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  const code = (err as { code?: unknown }).code;
+  return code === '23505' || /duplicate key|unique constraint/i.test(String(err));
+}
+
+/** 按项目+幂等键读回既有消息；没有就返回 null。 */
+async function findByDedupeKey(
+  ownerId: string,
+  projectId: string,
+  dedupeKey: string,
+): Promise<MessageRow | null> {
+  const rows = await db
+    .select()
+    .from(messages)
+    .where(
+      and(
+        eq(messages.projectId, projectId),
+        eq(messages.ownerId, ownerId),
+        eq(messages.dedupeKey, dedupeKey),
+      ),
+    )
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/**
+ * 追加一条消息。content 非空，来源标签与 trace 由调用方按来源纪律填好。
+ * 传 dedupeKey 时先读后写、冲突再读：重复请求返回既有行，不抛错、不重复插入。
+ */
 export async function appendMessage(input: {
   ownerId: string;
   projectId: string;
@@ -67,22 +97,37 @@ export async function appendMessage(input: {
   agentRole?: string;
   taskId?: string;
   trace?: string[];
+  dedupeKey?: string | undefined;
+  targetChapterId?: string | null | undefined;
 }): Promise<MessageRow> {
   await requireProject(input.ownerId, input.projectId);
   if (!input.content.trim()) throw new Error('消息内容不能为空');
-  const rows = await db
-    .insert(messages)
-    .values({
-      projectId: input.projectId,
-      ownerId: input.ownerId,
-      role: input.role,
-      source: input.source,
-      content: input.content,
-      agentRole: input.agentRole ?? null,
-      taskId: input.taskId ?? null,
-      trace: input.trace ?? [],
-    })
-    .returning();
+  if (input.dedupeKey) {
+    const existing = await findByDedupeKey(input.ownerId, input.projectId, input.dedupeKey);
+    if (existing) return existing;
+  }
+  const values: typeof messages.$inferInsert = {
+    projectId: input.projectId,
+    ownerId: input.ownerId,
+    role: input.role,
+    source: input.source,
+    content: input.content,
+    agentRole: input.agentRole ?? null,
+    taskId: input.taskId ?? null,
+    trace: input.trace ?? [],
+    dedupeKey: input.dedupeKey ?? null,
+    targetChapterId: input.targetChapterId ?? null,
+  };
+  let rows: MessageRow[];
+  try {
+    rows = await db.insert(messages).values(values).returning();
+  } catch (err) {
+    if (input.dedupeKey && isUniqueViolation(err)) {
+      const raced = await findByDedupeKey(input.ownerId, input.projectId, input.dedupeKey);
+      if (raced) return raced;
+    }
+    throw err;
+  }
   const row = rows[0];
   if (!row) throw new Error('写入消息失败');
   return row;

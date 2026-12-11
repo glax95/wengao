@@ -70,6 +70,10 @@ export type TurnInput = {
   config: LLMConfig | null;
   fetchImpl?: typeof fetch | undefined;
   signal?: AbortSignal | undefined;
+  /** UX-7.1：请求级幂等键，同一条用户消息重试时复用，避免重复落库 */
+  dedupeKey?: string | undefined;
+  /** UX-7.1：重新生成回复——复用已落库的用户消息，不再落一条新用户消息 */
+  resumeFromUserMessageId?: string | undefined;
 };
 
 export type TurnResult = {
@@ -91,9 +95,21 @@ export type TurnResult = {
 };
 
 export async function runTurn(input: TurnInput): Promise<TurnResult> {
-  const text = input.text.trim();
-  if (!text) throw new Error('消息不能为空');
   if (!(await ownsProject(input.ownerId, input.projectId))) throw new Error('找不到这本稿子');
+
+  // UX-7.1 重新生成回复：复用已落库的用户消息，不重复插入。
+  // 必须校验消息归属本作者+本项目且 role/source=user，防止拿别人的消息或 AI 消息重生成。
+  let resumedUser: MessageRow | null = null;
+  if (input.resumeFromUserMessageId) {
+    const history = await listMessages(input.ownerId, input.projectId);
+    resumedUser = history.find(
+      (m) => m.id === input.resumeFromUserMessageId && m.role === 'user' && m.source === 'user',
+    ) ?? null;
+    if (!resumedUser) throw new Error('找不到可重新生成的用户消息');
+  }
+
+  const text = resumedUser ? resumedUser.content : input.text.trim();
+  if (!text) throw new Error('消息不能为空');
 
   const revision = await ensureProjectRevision(input.ownerId, input.projectId);
   const level: DriveLevel = DRIVE_LEVELS.includes(revision.driveLevel as DriveLevel)
@@ -104,13 +120,15 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const addedIdeas: IdeaCardRow[] = [];
 
   // 作者原话先落：后面任何一步失败，这句都在。
+  // UX-7.1：重新生成时复用既有消息，并把它放回 messages[0]（确认卡/上下文按它关联）。
   messages.push(
-    await appendMessage({
+    resumedUser ?? await appendMessage({
       ownerId: input.ownerId,
       projectId: input.projectId,
       role: 'user',
       source: 'user',
       content: text,
+      dedupeKey: input.dedupeKey,
     }),
   );
 

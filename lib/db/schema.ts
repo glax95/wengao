@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -185,11 +186,18 @@ export const messages = pgTable(
     taskId: uuid('task_id'),
     /** 建议段落的可溯源 id 列表，JSON 数组 */
     trace: jsonb('trace').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    /** UX-7.3：草稿归属章节；NULL=历史消息/未分配，读时不按时间或角色猜章节 */
+    targetChapterId: uuid('target_chapter_id').references(() => chapters.id, { onDelete: 'set null' }),
+    /** UX-7.1：请求级幂等键；NULL 不参与部分唯一索引 */
+    dedupeKey: text('dedupe_key'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
     index('messages_project_idx').on(t.projectId),
     index('messages_owner_idx').on(t.ownerId),
+    uniqueIndex('messages_project_dedupe_unique')
+      .on(t.projectId, t.dedupeKey)
+      .where(sql`${t.dedupeKey} is not null`),
   ],
 );
 
@@ -657,6 +665,61 @@ export const ablationConclusions = pgTable(
   (t) => [primaryKey({ columns: [t.ownerId, t.projectId, t.ruleId] })],
 );
 
+/* ------------------------------------------------------------------ *
+ * UX-7.1：首轮启动状态与幂等。纯追加；老项目没有 first-run 行即无需自动首轮。
+ * ------------------------------------------------------------------ */
+
+export const FIRST_RUN_STATUSES = ['pending', 'processing', 'completed', 'failed'] as const;
+export type FirstRunStatus = (typeof FIRST_RUN_STATUSES)[number];
+
+/**
+ * 一本书最多一条首轮状态行。openingText 是作者首句的持久化副本，
+ * 即使 messages 写入失败也能在重试时原样落回消息流。
+ */
+export const projectFirstRuns = pgTable(
+  'project_first_runs',
+  {
+    projectId: uuid('project_id')
+      .primaryKey()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    ownerId: uuid('owner_id').notNull(),
+    status: text('status').$type<FirstRunStatus>().notNull().default('pending'),
+    openingText: text('opening_text').notNull(),
+    idempotencyKey: text('idempotency_key').notNull(),
+    taskId: uuid('task_id'),
+    attempts: integer('attempts').notNull().default(0),
+    version: integer('version').notNull().default(0),
+    leaseUntil: timestamp('lease_until', { withTimezone: true }),
+    error: text('error').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('project_first_runs_owner_idx').on(t.ownerId),
+    uniqueIndex('project_first_runs_idempotency_unique').on(t.projectId, t.idempotencyKey),
+    check('project_first_runs_status_check', sql`${t.status} in ('pending', 'processing', 'completed', 'failed')`),
+    check('project_first_runs_opening_text_check', sql`btrim(${t.openingText}) <> ''`),
+  ],
+);
+
+/** UX-7.3 采纳记录预留：本期只建表，不接采纳流程。 */
+export const draftAdoptions = pgTable(
+  'draft_adoptions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    chapterId: uuid('chapter_id').notNull(),
+    messageId: uuid('message_id').notNull(),
+    dedupeKey: text('dedupe_key').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('draft_adoptions_project_chapter_message_unique').on(t.projectId, t.chapterId, t.messageId),
+    index('draft_adoptions_owner_project_idx').on(t.ownerId, t.projectId),
+  ],
+);
+
 export type ProjectRow = typeof projects.$inferSelect;
 export type ChapterRow = typeof chapters.$inferSelect;
 export type InterviewRow = typeof interviews.$inferSelect;
@@ -686,3 +749,5 @@ export type AgentHandoffRow = typeof agentHandoffs.$inferSelect;
 export type LlmCallRow = typeof llmCalls.$inferSelect;
 export type AblationProvenanceRow = typeof ablationProvenance.$inferSelect;
 export type AblationConclusionRow = typeof ablationConclusions.$inferSelect;
+export type ProjectFirstRunRow = typeof projectFirstRuns.$inferSelect;
+export type DraftAdoptionRow = typeof draftAdoptions.$inferSelect;

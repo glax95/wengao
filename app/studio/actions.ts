@@ -20,6 +20,8 @@ import {
   type OutlineChapterInput,
 } from '@/lib/repo/writing';
 import { appendMessage, updateIdeaCard } from '@/lib/repo/conversation';
+import { ensureFirstRun, firstOpeningDedupeKey } from '@/lib/repo/first-run';
+import { runFirstResponse } from '@/lib/agent/first-response';
 import {
   createCustomRule,
   deleteCustomRule,
@@ -90,8 +92,8 @@ export async function createProjectAction(formData: FormData): Promise<void> {
   const project = await createProject(ownerId, parsed.data);
   await initializeProjectRules(ownerId, project.id);
 
-  // UX-2：作者第一句话原样落成工作台第一条 user 消息，进工作台就看到自己刚说的话。
-  // 写入失败不影响项目创建成功——降级为不写首句，工作台仍可用；trace 恒空（作者原话不是 AI 草稿）。
+  // UX-2 + UX-7.1：作者第一句话原样落成工作台第一条 user 消息，并先把原句存进
+  // project_first_runs.opening_text——即使 messages 落库失败，首句也不会丢，首轮可重试补写。
   if (opening) {
     try {
       await appendMessage({
@@ -101,15 +103,32 @@ export async function createProjectAction(formData: FormData): Promise<void> {
         source: 'user',
         content: opening,
         trace: [],
+        dedupeKey: firstOpeningDedupeKey(project.id),
       });
     } catch (err) {
-      console.error('[createProject] 首句落库失败（不影响建项目）', err);
+      console.error('[createProject] 首句落库失败（已留存在首轮状态行）', err);
+    }
+    try {
+      await ensureFirstRun({ ownerId, projectId: project.id, openingText: opening });
+    } catch (err) {
+      console.error('[createProject] 首轮状态初始化失败', err);
     }
   }
 
   revalidatePath('/studio');
   // Q16：新建与从列表重进统一落工作台；完整立项表单留在 /setup 随时补。
   redirect(`/studio/${project.id}/workbench`);
+}
+
+/** UX-7.1：失败后的显式重试入口；completed/pending 不重跑，重复点也受 CAS 约束。 */
+export async function retryFirstResponseAction(
+  projectId: string,
+  _formData?: FormData,
+): Promise<void> {
+  const ownerId = await requireOwnerId();
+  if (!(await assertOwnsProject(ownerId, projectId))) return;
+  await runFirstResponse({ ownerId, projectId, retry: true });
+  revalidatePath(`/studio/${projectId}/workbench`);
 }
 
 /** 立项页的保存：允许分次填，不强制一次填完。 */
