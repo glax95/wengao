@@ -20,9 +20,9 @@ function assert(cond, msg) {
 
 try {
   // ---------- 1. 三主视图纯函数 ----------
-  assert(MOBILE_VIEWS.join(',') === 'chat,outline,ideas', '三主视图：对话/大纲/思想');
+  assert(MOBILE_VIEWS.join(',') === 'chat,outline,ideas', '三主视图：对话/章节/思想（UX-7.5 起「大纲」按内容改「章节」，内部 key 不变）');
   assert(DEFAULT_MOBILE_VIEW === 'chat', '默认视图=对话');
-  assert(mobileViewLabel('outline') === '大纲', '标签中文');
+  assert(mobileViewLabel('outline') === '章节', '标签中文（UX-7.5：章节导航视图改名为「章节」）');
   assert(mobileViewLabel('nonsense') === '对话', '未知值回落默认，不崩');
   assert(isMobileView('ideas') && !isMobileView('x'), '视图类型守门');
   assert(EDITOR_ASIDES.join(',') === 'chapters,coaching', '编辑器两类抽屉');

@@ -52,7 +52,8 @@
     "check:p7:live": "node scripts/check-p7-live.mjs",
     "check:ux7-nav": "node scripts/check-ux7-nav.mjs",
     "check:ux7-editor": "node scripts/check-ux7-editor.mjs",
-    "check:ux7-density": "node scripts/check-ux7-density.mjs"
+    "check:ux7-density": "node scripts/check-ux7-density.mjs",
+    "check:ux7-mobile": "node scripts/check-ux7-mobile.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",

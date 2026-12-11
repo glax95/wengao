@@ -55,7 +55,14 @@ export function WorkbenchShell({ projectId, initialMessages, initialIdeas, chapt
   return (
     <div className="workspace" data-mobile-view={mobileView}>
       <MobileViewTabs view={mobileView} onChange={setMobileView} ideasCount={ideas.length} />
-      <aside className="workspace-side mobile-panel" id="mobile-panel-outline" data-view="outline">
+      <aside
+        className="workspace-side mobile-panel"
+        id="mobile-panel-outline"
+        data-view="outline"
+        role="tabpanel"
+        aria-labelledby="mobile-tab-outline"
+        tabIndex={0}
+      >
         <p className="eyebrow" style={{ marginBottom: 10 }}>创作空间</p>
         <nav className="rail" aria-label="工作台导航">
           <Link href={`/studio/${projectId}`} className="rail-item">
@@ -93,11 +100,25 @@ export function WorkbenchShell({ projectId, initialMessages, initialIdeas, chapt
         </p>
       </aside>
 
-      <div className="mobile-panel" id="mobile-panel-chat" data-view="chat">
+      <div
+        className="mobile-panel"
+        id="mobile-panel-chat"
+        data-view="chat"
+        role="tabpanel"
+        aria-labelledby="mobile-tab-chat"
+        tabIndex={0}
+      >
         <ChatWorkspace projectId={projectId} initialMessages={initialMessages} onMessages={onMessages} onIdeas={onIdeas} />
       </div>
 
-      <aside className="workspace-side mobile-panel" id="mobile-panel-ideas" data-view="ideas">
+      <aside
+        className="workspace-side mobile-panel"
+        id="mobile-panel-ideas"
+        data-view="ideas"
+        role="tabpanel"
+        aria-labelledby="mobile-tab-ideas"
+        tabIndex={0}
+      >
         <WorkPanel ideas={ideas} messages={messages} openQuestions={openQuestions} chapterCount={chapters.length} />
       </aside>
     </div>

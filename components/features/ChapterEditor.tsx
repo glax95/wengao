@@ -8,6 +8,7 @@ import { buildBrief, type CoachProject } from '@/lib/coach/engine';
 import type { EditorialRule } from '@/lib/standard/rules';
 import type { ViewMessage } from '@/components/features/workbench-view';
 import { type SaveView, reduceSave, saveLabel, needsLeaveWarning } from '@/lib/editor-save';
+import { useDrawerFocus } from '@/lib/use-drawer-focus';
 import type { EditorAside } from '@/lib/mobile-view';
 
 type Sibling = { id: string; idx: number; title: string; ready: boolean };
@@ -64,6 +65,16 @@ export function ChapterEditor({
   const [adoptedIds, setAdoptedIds] = useState<string[]>(initialAdoptedIds);
   // UX-6：移动端侧栏抽屉，默认收起；进入专注时自动关闭，二者互斥。
   const [mobileAside, setMobileAside] = useState<EditorAside>('none');
+  const chaptersPanelRef = useRef<HTMLElement | null>(null);
+  const coachingPanelRef = useRef<HTMLElement | null>(null);
+  const closeAside = useCallback(() => setMobileAside('none'), []);
+  // UX-7.5：抽屉打开时焦点进入、Tab 限制在内、Escape 关闭、焦点返回、滚动恢复。
+  // 两个抽屉互斥，把 hook 挂到当前打开的面板 ref 上（面板未打开时 ref.current 为 null）。
+  useDrawerFocus(
+    mobileAside !== 'none',
+    mobileAside === 'chapters' ? chaptersPanelRef : coachingPanelRef,
+    closeAside,
+  );
   const dirty = useRef(false);
   // 保存版本号：编辑会让在途回执过期，避免用旧内容的结果把新内容误标为 saved。
   const saveVersion = useRef(0);
@@ -230,8 +241,10 @@ export function ChapterEditor({
     >
       {!focusMode && (
       <aside
+        ref={chaptersPanelRef}
         className={`workspace-side editor-mobile-aside${mobileAside === 'chapters' ? ' is-open' : ''}`}
         id="editor-aside-chapters"
+        aria-label="章节列表"
       >
         <p className="eyebrow" style={{ marginBottom: 10 }}>
           章节
@@ -452,8 +465,10 @@ export function ChapterEditor({
 
       {!focusMode && (
       <aside
+        ref={coachingPanelRef}
         className={`workspace-side editor-mobile-aside${mobileAside === 'coaching' ? ' is-open' : ''}`}
         id="editor-aside-coaching"
+        aria-label="朱批与教练意见"
         style={{ display: 'grid', gap: 20 }}
       >
         {drafts.length > 0 && (

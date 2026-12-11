@@ -11,7 +11,9 @@ export type MobileView = (typeof MOBILE_VIEWS)[number];
 
 export const MOBILE_VIEW_LABELS: Record<MobileView, { label: string; hint: string }> = {
   chat: { label: '对话', hint: '当前任务' },
-  outline: { label: '大纲', hint: '章节' },
+  // UX-7.5 §9.3：这个视图实际呈现的是章节导航 + 辅助工具，不是真正的大纲结构，
+  // 按需求改名为「章节」，避免名称与内容不符。内部 key 保持 outline 不动路由/CSS。
+  outline: { label: '章节', hint: '导航' },
   ideas: { label: '思想', hint: '素材' },
 };
 
