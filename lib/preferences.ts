@@ -1,9 +1,11 @@
 /**
- * 展示偏好（P4，七条强制规范第 1/2/7 条）。
+ * 展示偏好（P4 建立；UI/UX 2.0 UX-1 更新注释）。
  *
  * 纯函数 + localStorage，不落数据库、不绑定账号：匿名会话下偏好随浏览器保存。
  * - theme：light | dark，默认跟随 prefers-color-scheme，用户手动切换后覆盖
- * - fontSize：三档，作用于根字号，真正影响正文与控件高度（禁双指缩放的补偿）
+ *   （Q15 后默认主题为暖色编辑部 Light；深色保留但非浅色反色照搬）
+ * - fontSize：三档，作用于根字号，真正影响正文与控件高度。
+ *   Q17（2026-12-12）已恢复浏览器正常缩放，字号三档作为缩放之外的辅助放大入口。
  * 服务端不读这些值；首屏由内联脚本在 hydration 前写入 <html>，避免闪烁。
  */
 
@@ -16,7 +18,7 @@ export type FontSize = (typeof FONT_SIZES)[number];
 export const STORAGE_THEME = 'wg-theme';
 export const STORAGE_FONT = 'wg-font-size';
 
-/** 根字号乘数：禁缩放后由这里提供可读放大，小/标准/大三档。 */
+/** 根字号乘数：浏览器缩放之外的辅助放大，小/标准/大三档。 */
 export const FONT_SCALE: Record<FontSize, number> = {
   small: 0.9,
   standard: 1,

@@ -1,79 +1,136 @@
 /* =========================================================================
-   问稿 · 审校仪器 / 全站设计系统
-   规范来源：DESIGN.md（2026-12-07；2026-12-10 增补双主题）。
-   黑白双色：黑天=深青黑屏+荧光绿信号；白天=白底近黑字+深绿信号。
-   同一组 --inst-* 语义变量两套取值，data-theme 切换，不新增第三套色。
-   旧 --paper/--ink/--vermilion 变量仅为兼容别名，不再代表纸墨语义。
+   问稿 · 暖色编辑部 / 全站设计系统（UI/UX 2.0 · UX-1）
+   规范来源：DESIGN.md（2026-12-12 改写）；方案 docs/11-UIUX2.0-UX1设计系统方案.md。
+   Q15 用户拍板：旧「审校仪器」（深青黑+荧光绿）方向退役，改暖色浅色「现代编辑部」。
+   唯一真源是 --ui-* 主令牌；--inst-* / --paper/--ink 仅为兼容别名，指向 --ui-*。
+   只有 Light（:root 默认）/ Dark（[data-theme='dark']）两套，不新增第三套。
+   新代码一律写 --ui-*；存量组件用 --inst-* 无需逐个改名即可换肤，UX-2~UX-5 逐页迁移。
    ========================================================================= */
 
 :root {
-  /* 黑天：仪器屏（默认，无脚本时仍完整可读） */
-  --inst-bg: #0d1517;
-  --inst-panel: #121e20;
-  --inst-panel-2: #162426;
-  --inst-line: #274046;
-  --inst-line-soft: rgba(39, 64, 70, 0.62);
-  --inst-ink: #dce7e6;
-  --inst-dim: #b7d0cd;
-  --inst-mute: #94b2af;
-  --inst-green: #57e0b0;
-  --inst-amber: #e6b96b;
-  --inst-coral: #f09a86;
-  --inst-on: #0d1517;
-  --inst-green-rgb: 87, 224, 176;
-  --inst-coral-rgb: 240, 154, 134;
-  --inst-amber-rgb: 230, 185, 107;
+  /* ---------- 主令牌：暖色编辑部 Light（默认）---------- */
+  --ui-canvas: #f6f4ef;
+  --ui-surface: #ffffff;
+  --ui-surface-muted: #eeece5;
+  --ui-ink: #252b29;
+  --ui-ink-muted: #626a65;
+  --ui-ink-faint: #8a918c;
+  --ui-line: #e2ded4;
+  --ui-accent: #3f735f;
+  --ui-accent-soft: #e7f0ea;
+  --ui-warning: #9a6226;
+  --ui-warning-soft: #f6ebdc;
+  --ui-danger: #ae4b42;
+  --ui-danger-soft: #f7e8e5;
+  --ui-success: #3f735f;
+  --ui-on-accent: #ffffff;
+  --ui-accent-rgb: 63, 115, 95;
+  --ui-danger-rgb: 174, 75, 66;
+  --ui-warning-rgb: 154, 98, 38;
 
-  --shadow-sm: none;
-  --shadow-md: none;
-
-  --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+  /* ---------- 字体 / 字号 / 行宽 ---------- */
+  --font-ui: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
     'Microsoft YaHei', sans-serif;
+  --font-sans: var(--font-ui);
+  --font-reading: var(--font-ui);
   --font-mono: 'SF Mono', ui-monospace, Menlo, Consolas, monospace;
-  /* 兼容别名：衬线体已停用，旧组件不再需要逐个改字体声明 */
-  --font-serif: var(--font-sans);
+  --font-serif: var(--font-sans); /* 兼容别名：衬线体停用 */
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 15px;
+  --fs-lg: 17px;
+  --fs-xl: 20px;
+  --fs-display: 28px;
+  --lh-reading: 1.8;
+  --measure: 720px;
 
-  --radius: 0;
-  --radius-lg: 0;
+  /* ---------- 间距 / 圆角 / 阴影 / 层级 ---------- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-7: 32px;
+  --sp-8: 48px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius: var(--radius-sm);
+  --radius-lg-legacy: var(--radius-lg);
+  --shadow-1: 0 1px 2px rgba(37, 43, 41, 0.06);
+  --shadow-2: 0 2px 8px rgba(37, 43, 41, 0.1);
+  --shadow-3: 0 8px 28px rgba(37, 43, 41, 0.16);
+  --shadow-sm: var(--shadow-1);
+  --shadow-md: var(--shadow-2);
+  --z-base: 0;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-modal: 300;
+  --z-toast: 400;
   --font-scale: 1;
+
+  /* ---------- 兼容别名：--inst-* 指向 --ui-* ---------- */
+  --inst-bg: var(--ui-canvas);
+  --inst-panel: var(--ui-surface);
+  --inst-panel-2: var(--ui-surface-muted);
+  --inst-line: var(--ui-line);
+  --inst-line-soft: rgba(var(--ui-accent-rgb), 0.14);
+  --inst-ink: var(--ui-ink);
+  --inst-dim: var(--ui-ink-muted);
+  --inst-mute: var(--ui-ink-faint);
+  --inst-green: var(--ui-accent);
+  --inst-amber: var(--ui-warning);
+  --inst-coral: var(--ui-danger);
+  --inst-on: var(--ui-on-accent);
+  --inst-green-rgb: var(--ui-accent-rgb);
+  --inst-coral-rgb: var(--ui-danger-rgb);
+  --inst-amber-rgb: var(--ui-warning-rgb);
 }
 
-[data-theme='light'] {
-  /* 白天：同一台仪器放到白底上。语义不变，色值按白底对比度重校（正文≥4.5:1） */
-  --inst-bg: #f4f6f5;
-  --inst-panel: #ffffff;
-  --inst-panel-2: #e8edea;
-  --inst-line: #b9c8c2;
-  --inst-line-soft: rgba(120, 140, 132, 0.42);
-  --inst-ink: #14201c;
-  --inst-dim: #3e514a;
-  --inst-mute: #5c6f68;
-  --inst-green: #0f7a52;
-  --inst-amber: #8a5a12;
-  --inst-coral: #b4462f;
-  --inst-on: #ffffff;
-  --inst-green-rgb: 15, 122, 82;
-  --inst-coral-rgb: 180, 70, 47;
-  --inst-amber-rgb: 138, 90, 18;
+/* Dark：同一套语义变量，深色取值（非浅色反色照搬） */
+[data-theme='dark'] {
+  --ui-canvas: #191e1b;
+  --ui-surface: #232a26;
+  --ui-surface-muted: #2c342f;
+  --ui-ink: #e9eeeb;
+  --ui-ink-muted: #a9b5ae;
+  --ui-ink-faint: #7e8c85;
+  --ui-line: #38433c;
+  --ui-accent: #6fb99a;
+  --ui-accent-soft: #24382e;
+  --ui-warning: #d19a5b;
+  --ui-warning-soft: #3a2e1e;
+  --ui-danger: #e07c70;
+  --ui-danger-soft: #3b2624;
+  --ui-success: #6fb99a;
+  --ui-on-accent: #12201a;
+  --ui-accent-rgb: 111, 185, 154;
+  --ui-danger-rgb: 224, 124, 112;
+  --ui-warning-rgb: 209, 154, 91;
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-2: 0 2px 8px rgba(0, 0, 0, 0.42);
+  --shadow-3: 0 8px 28px rgba(0, 0, 0, 0.55);
 }
 
-/* 兼容别名随主题自动切换：旧组件不必改名，新代码一律用 --inst-* */
+/* 二级兼容别名：--paper/--ink/--jade 等，随 --ui-* 自动切换 */
 :root {
-  --paper: var(--inst-bg);
-  --paper-raised: var(--inst-panel);
-  --paper-sunk: var(--inst-panel-2);
-  --ink: var(--inst-ink);
-  --ink-2: var(--inst-dim);
-  --ink-3: var(--inst-mute);
-  --rule: var(--inst-line);
-  --rule-strong: var(--inst-line);
-  --vermilion: var(--inst-coral);
-  --vermilion-deep: var(--inst-coral);
-  --vermilion-soft: rgba(var(--inst-coral-rgb), 0.1);
-  --jade: var(--inst-green);
-  --jade-soft: rgba(var(--inst-green-rgb), 0.1);
-  --amber: var(--inst-amber);
-  --amber-soft: rgba(var(--inst-amber-rgb), 0.1);
+  --paper: var(--ui-canvas);
+  --paper-raised: var(--ui-surface);
+  --paper-sunk: var(--ui-surface-muted);
+  --ink: var(--ui-ink);
+  --ink-2: var(--ui-ink-muted);
+  --ink-3: var(--ui-ink-faint);
+  --rule: var(--ui-line);
+  --rule-strong: var(--ui-line);
+  --vermilion: var(--ui-danger);
+  --vermilion-deep: var(--ui-danger);
+  --vermilion-soft: rgba(var(--ui-danger-rgb), 0.1);
+  --jade: var(--ui-accent);
+  --jade-soft: rgba(var(--ui-accent-rgb), 0.1);
+  --amber: var(--ui-warning);
+  --amber-soft: rgba(var(--ui-warning-rgb), 0.1);
 }
 
 *,
@@ -92,10 +149,10 @@ body {
   color: var(--inst-ink);
   font-family: var(--font-sans);
   /* 字号调节：缩放根容器，px 字号、控件高度、图标一起跟随，不只放大标题。
-     关闭双指缩放后这是唯一的放大入口；三档值见 lib/preferences.ts。 */
+     Q17 已恢复浏览器缩放；此处三档字号调节作为缩放之外的辅助放大入口。 */
   zoom: var(--font-scale, 1);
-  font-size: 15px;
-  line-height: 1.65;
+  font-size: 16px;
+  line-height: 1.7;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -282,7 +339,7 @@ button {
   justify-content: center;
   gap: 8px;
   padding: 10px 18px;
-  border-radius: 0;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   font-family: var(--font-mono);
   font-size: 13px;
@@ -423,7 +480,7 @@ button {
 .card {
   background: var(--inst-panel);
   border: 1px solid var(--inst-line);
-  border-radius: 0;
+  border-radius: var(--radius-md);
   padding: 22px 24px;
 }
 
@@ -490,7 +547,7 @@ button {
   padding: 10px 12px;
   background: var(--inst-bg);
   border: 1px solid var(--inst-line);
-  border-radius: 0;
+  border-radius: var(--radius-sm);
   color: var(--inst-ink);
   font-family: var(--font-sans);
   font-size: 15px;
@@ -543,7 +600,7 @@ button {
   align-items: center;
   gap: 5px;
   padding: 2px 8px;
-  border-radius: 0;
+  border-radius: var(--radius-sm);
   font-family: var(--font-mono);
   font-size: 11px;
   letter-spacing: 0.06em;

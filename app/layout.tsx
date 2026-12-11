@@ -46,15 +46,14 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  // 七条强制规范第 1 条：关闭双指缩放，放大由设置页字号调节补偿。
+  // Q17（2026-12-12 用户拍板）：恢复浏览器正常缩放，符合 UI/UX 2.0 规范 §9.2/§10。
+  // 设置页字号三档（--font-scale）保留为缩放之外的辅助放大入口。
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
-  // 两套主题各自的状态栏颜色，跟随系统偏好（用户手动覆盖在 body 令牌层生效）。
+  // 两套主题各自的状态栏颜色，暖色编辑部 Light/Dark（跟随系统偏好）。
   themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#f4f6f5' },
-    { media: '(prefers-color-scheme: dark)', color: '#0d1517' },
+    { media: '(prefers-color-scheme: light)', color: '#f6f4ef' },
+    { media: '(prefers-color-scheme: dark)', color: '#191e1b' },
   ],
 };
 

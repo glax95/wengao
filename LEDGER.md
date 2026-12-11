@@ -61,6 +61,8 @@
 | TASK-026 | P6-5 产品体验验收 + 生成 `docs/P6-ITERATION-REPORT.md` | content-director-agent | 已完成（验收全绿，报告已落盘并交付审查） | TASK-025 | 2026-12-11 00:18 |
 | TASK-027 | P6.1 核心链路修复与安全加固：按外部独立审查报告修复 SSRF 真实路径（`pinnedFetch` 致命签名）、WritingContext 真入起草且作者原话不混 AI、resume 阶段语义、消融完整性与来源纪律；三块独立深审 4 Must + 14 Should 全修并复审 PASS | content-director-agent | 已完成（18 项本地回归 + 5 条 live 全绿，报告 `docs/07` 落盘） | TASK-026 | 2026-12-11 04:20 |
 | TASK-028 | P7 连续思想写作能力：结构化思想资产（六类对象/五来源/三态、作者确认关联具体消息、排除不复活、AI 推断不冒充作者）+ 结构化大纲落地（提议→修改→确认→一次性建章、正文旧章保护、来源覆盖校验）；生产 Neon 驱动切事务型 | content-director-agent | 已完成（本地 20 套回归 + p7 8 组 + 真实模型 21 项全绿；规格 `docs/08` / 报告 `docs/09`；复审 3 Must + Should 全修） | TASK-027 | 2026-12-11 14:30 |
+| TASK-029 | UI/UX 2.0 · UX-0：按外部设计规格做现状盘点（20 页面/11 API/三套导航/组件依赖/冲突矩阵），出改造方案与三张低保真线框图，逐页保留/合并/改入口结论；交付 `docs/10-UIUX2.0-UX0现状盘点与方案.md`，Q15–Q18 用户拍板 | content-director-agent | 已完成（方案落盘定稿，Q15=暖色编辑部/Q16=全部收敛/Q17=恢复缩放/Q18=三主视图） | TASK-028 | 2026-12-12 09:20 |
+| TASK-030 | UI/UX 2.0 · UX-1：暖色编辑部设计系统（Light/Dark 令牌、基础组件与交互状态、改写 DESIGN.md 为新视觉真源、恢复浏览器缩放）；先令牌表与组件规范经检查后改代码 | content-director-agent | 已完成（typecheck/check 43-0-1/build 全绿；构建产物含新令牌、旧仪器色与禁缩放零残留；真实浏览器截图待有权限环境执行） | TASK-029 | 2026-12-12 10:05 |
 
 ## 3. 变更记录（Append-only）
 
@@ -126,6 +128,10 @@
 
 | 2026-12-11 14:30 | content-director-agent | `docs/08-P7连续思想写作规格.md`（新增/挑刺修订）、`docs/09-P7连续思想写作报告.md`（新增）、`docs/README.md`、`db/migrations/0004_p7.sql`（新增）、`db/schema.sql`、`lib/db/schema.ts`、`lib/db/client.ts`、`lib/repo/{conversation,writing}.ts`、`lib/agent/{writing-context,handlers,orchestrator,dna,roles,types}.ts`、`app/studio/actions.ts`、`app/studio/[id]/{outline,workbench}/page.tsx`、`components/features/{WorkPanel,WorkbenchShell,workbench-view}.tsx/ts`、`scripts/check-p7.mjs`（新增）/`check-p7-live.mjs`（新增）/`migrate.mjs`、`package.json`、`LEDGER.md` | 按外部独立审查报告阶段二做 P7 连续思想写作能力，严格不加 Agent、不做 RAG、不做消融 V2/V3、不公网。①规格先独立挑刺 NEEDS_CHANGES 6 Must+3 Should 全并入 `docs/08`，用户拍板 Q12/Q13/Q14；②思想资产：`idea_cards` 纯追加 object_type/status/confirmed_ref，六类对象+五来源+三态，`extractSignals` 作者确认关联前一条具体 AI 追问，孤立「对」不落 user 卡，AI 推断单列、excluded 全过滤，`updateIdeaCard` 四字段白名单；右栏观点卡就地确认/排除/标类别。③大纲闭环：新增 `outline_proposals` 只存提议不建章，`handleOutline` 按已确认思想对象分组，作者改文案/章号后 `confirmOutlineProposal` 校验来源白名单/覆盖/重复/章号，事务内两阶段 idx 建章+回写框架，幂等键 sourceRef，已写正文旧章不在新大纲时抛业务错整批回滚。④发现并修复生产致命隐患：Neon HTTP 驱动不支持 `db.transaction()`（4 处事务生产全抛错，本地 pg TCP 假绿），切 `neon-serverless` Pool（WebSocket 支持事务）+ globalThis 缓存 + engines.node>=22。⑤两路独立深审：UI/API PASS（0 Must）；数据/引擎 NEEDS_CHANGES 3 Must（排除的确认卡经 confirmedPoints 复活进起草、AI 大纲文案含「确认」被当作者确认目标、confirmed.length<5 全历史上限静默丢第 6 条起确认）+5 Should+3 Nit，主 Agent 逐条回读确认后全修，补专项断言锁死；Should 另修章号重复/越界业务文案、addIdeaCard 值域双层兜底、live 清理补 chapters、注释与实码对齐、live 起草最多 3 次重试消除真实模型 TRACE 格式偶发波动。回归：typecheck / build / check(43-0-1) / 20 套本地回归 / check:p7 8 组 / check:p7:live 21 项 / check:model:live 全绿；生产 Neon 未部署验证按 REQ-002 保持未宣称 | TASK-028 |
 
+| 2026-12-12 09:20 | content-director-agent | `docs/10-UIUX2.0-UX0现状盘点与方案.md`（新增）、`docs/README.md`、`LEDGER.md` | 按用户提供的 `wengao-ui-ux-2.0-design-spec.md` 启动 UX-0：先 `oil-explore` thorough 摸底（三路只读探索）+ `oil-plan` 出方案。核实 20 页面/11 API/三套并存导航（Header 4 项 + StageTabs 10 项平级 + 工作台 rail）、新建落 `/workbench` 与列表重进落 `/studio/[id]` 不一致、`app/layout.tsx:52-53` 禁缩放、`app/globals.css:955-957` 移动端三栏堆叠、DESIGN.md 锁定「审校仪器」与新规暖色编辑部冲突。交付逐页保留/合并/改入口结论、新版 IA、三张低保真线框；用户拍板 Q15=改为暖色编辑部（推翻旧锁定）/Q16=全部收敛/Q17=恢复缩放/Q18=三主视图，已回填定稿 | TASK-029 |
+
+| 2026-12-12 10:05 | content-director-agent | `docs/11-UIUX2.0-UX1设计系统方案.md`（新增）、`app/globals.css`、`app/layout.tsx`、`lib/preferences.ts`、`DESIGN.md`、`LEDGER.md` | UX-1 落地暖色编辑部设计系统：按「先设计后实现」先出 `docs/11` 令牌表/组件规范/兼容策略，再改代码。①`globals.css` 令牌层重写——新增唯一真源 `--ui-*`（Light 暖纸白 `#f6f4ef` + 深绿 `#3f735f`，Dark `#191e1b` + `#6fb99a`），`--inst-*`/`--paper/--ink` 兼容别名指向新色让 30 存量组件即刻换肤；圆角 0→6/10/14、阴影 none→轻三级、body 15→16px/1.65→1.7；②Q17 恢复浏览器缩放：`layout.tsx` 移除 `maximumScale:1/userScalable:false`，themeColor 改暖色两套，字号三档保留为辅助放大；③`DESIGN.md` 全文重写为新视觉真源，旧「审校仪器」正式退役，三条不变纪律保留。验收：typecheck / check(43-0-1) / build 全绿，构建 CSS 含 `#f6f4ef`/`#3f735f`，源码零残留 `#57e0b0`/`#0d1517`、零禁缩放，服务首页 200；**真实浏览器截图因本机屏幕录制/辅助功能权限未授予标注待做，不冒充通过** | TASK-030 |
+
 ## 4. 接口契约
 
 ### 备份与恢复（P6-4）
@@ -189,6 +195,7 @@
 | BLK-002 | 产品方向重构为 AI 原生思想写作工作台，L3 规格 `docs/00-改造计划-L3.md` 列出 11 个待拍板选择题（Q1–Q11），未拍板前不派发实现 | content-director-agent | 运营方 | 已关闭 | 2026-12-10 12:35 用户拍板：Q1 L0-L4 五级、Q2 免密钥+自备Key、Q5 只保留新工作台、Q9 核心作者签字/非核心 AI 可自判，其余按推荐。详见规格第 8 节 |
 | BLK-003 | 方向重构后原「不代写」硬约束（README/DESIGN/layout metadata/Header/门禁）需同步改写；当前代码仍是旧定位，文档与代码短期不一致属预期 | content-director-agent | 运营方 | 已关闭 | 2026-12-10 17:20 P4 已全量改写：README 六阶段全文、DESIGN 硬约束/令牌/稿纸屏/验收清单、layout metadata、Header「02 不代写」入口、Footer、关于页、package.json description；代码侧 P0 已松绑。三条不变纪律（无依据不落库/不给总分/核心规则作者签字）保留 |
 | BLK-004 | P5 消融实验三项产品决策：Q12 入口位置（规则页+章节提示 / 新增顶级标签）、Q13 实验分析角色（复用批判编辑 / 新增第 7 Agent）、Q14 V1 自动发现（确定性条件 / LLM 判定） | content-director-agent | 运营方 | 已关闭 | 2026-12-10 用户三项全部按推荐拍板：Q12=A（规则页+章节提示、不加顶级标签）、Q13=A（复用批判编辑、不动六角色枚举）、Q14=A（只做确定性提示、不调 LLM）；详见 `docs/04` 第 8 节，TASK-019 解除阻塞 |
+| BLK-005 | UI/UX 2.0 四项关键决策：Q15 视觉方向（新规暖色编辑部 vs 已锁定审校仪器）、Q16 导航与入口收束、Q17 浏览器缩放、Q18 移动端方案；未拍板前 UX-1 不改写视觉真源 | content-director-agent | 运营方 | 已关闭 | 2026-12-12 用户四项全部拍板：Q15=改为暖色编辑部（推翻 12-07「审校仪器」锁定，旧纸墨/仪器方向正式退役）、Q16=全部收敛（新建/重进统一落工作台，辅助工具收进更多工具+上下文入口）、Q17=恢复缩放、Q18=三主视图；详见 `docs/10` §7 定稿，TASK-030 解除阻塞 |
 
 ## 6. Agent 交接记录
 
@@ -223,3 +230,5 @@
 | DEBT-016 | nonce CSP 要求 `force-dynamic`，静态页优化与 CDN 缓存收益让出 | P6-4 全站动态渲染 | 首屏每次请求现渲染，吞吐与缓存效率低于静态生成 | 后续若上 CDN，评估 SRI 哈希 CSP 或按路由拆分静态/动态策略 | 待处理（P6-4 深审登记，功能与安全优先） |
 | DEBT-017 | 生产 Neon 已从 neon-http 切到 neon-serverless Pool（支持事务），但只在本地 pg TCP 驱动下跑过全量回归；真实 Neon WebSocket 事务路径未验证 | P7 独立深审 Should Fix #7；REQ-002 | 本地全绿不能证明生产 Neon 下大纲确认/消融事务可用；未部署前不宣称生产验证 | 拿到 Neon 连接串后先跑一次真实 Neon 事务冒烟（建项目→提议→确认建章→回滚演练），再部署 | 待处理（P7 登记，随 REQ-002 解决） |
 | DEBT-018 | P7 思想资产与大纲闭环已通过回归与真实模型四场景冒烟，但未做真实用户 5–10 人验收 | 审查报告阶段三 P7.1 要求 | 用户侧体验（确认交互是否顺手、大纲粒度是否合用）未验证 | 公网部署后按 P7.1 四场景邀请真实作者试用并回收反馈 | 待处理（P7 登记，随 REQ-002 部署后启动） |
+| DEBT-019 | UX-0 盘点确认三套导航并存（Header 4 项 + StageTabs 10 项平级 + 工作台 rail）、新建落 `/workbench` 与列表重进落概览不一致；Q16 已拍板「全部收敛」但 UX-2 实施前仍为现状 | UI/UX 2.0 规范 §2.2/§3.2/§13.3；`docs/10` | 用户在三套标签间需自行理解工作台与阶段页边界，新用户易迷失 | UX-2：新建/重进统一落工作台，项目内改五阶段条，辅助工具收进更多工具+上下文入口 | 待处理（UX-0 登记，UX-2 处理） |
+| DEBT-020 | `app/layout.tsx` `maximumScale:1 / userScalable:false` 禁用浏览器缩放，靠字号三档补偿；与 UI/UX 2.0 规范 §9.2/§10 冲突 | UI/UX 2.0 规范 §9.2/§10；`docs/10` C2 | 与可访问性要求冲突，低视力用户放大受限 | UX-1 已移除 `layout.tsx` viewport 的 `maximumScale/userScalable`，themeColor 改暖色两套，字号三档保留为辅助；DESIGN.md 同步改写 | 已清偿（UX-1，TASK-030） |
