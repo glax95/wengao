@@ -9,7 +9,8 @@
  * - 分析结论如反向沉淀为素材卡，一律标 source=ai，并带 work 出处，不与作者原话混。
  */
 
-import { chat, isConfigured, LLMError, type ChatOptions, type LLMConfig } from '@/lib/llm/client';
+import { isConfigured, type LLMConfig } from '@/lib/llm/client';
+import { invokeModel } from '@/lib/llm/invoke';
 import type { WorkMetricRow, WorkRow } from '@/lib/db/schema';
 
 export type RetrospectiveResult = {
@@ -18,6 +19,8 @@ export type RetrospectiveResult = {
   reason: string | null;
   /** 是否有可依据的真实指标 */
   hasData: boolean;
+  /** P6.1：落库失败时由路由调用；invokeModel 的 refund 幂等 */
+  refund?: () => Promise<void>;
 };
 
 /**
@@ -67,6 +70,9 @@ export async function generateRetrospective(input: {
   work: WorkRow;
   metrics: WorkMetricRow[];
   config: LLMConfig | null;
+  /** P6.1：审计与配额归属；旧调用方可省略，回退到作品自身的 owner/project */
+  ownerId?: string;
+  projectId?: string;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
 }): Promise<RetrospectiveResult> {
@@ -93,37 +99,49 @@ export async function generateRetrospective(input: {
     `2. 不同平台口径不同，不要跨平台直接比较；\n` +
     `3. 不要给综合分或评级，只说表现、可复盘的假设、下一次的具体创作建议；\n` +
     `4. 数据不足处明说「数据不足，无法判断」，不要硬下结论。\n\n${facts}`;
-  try {
-    const options: ChatOptions = {
-      messages: [
-        {
-          role: 'system',
-          content: '你是写作复盘助手。只依据作者提供的真实数据分析，不编造数字，不打综合分，不给跨平台比较结论。',
-        },
-        { role: 'user', content: prompt },
-      ],
-      config,
-    };
-    if (input.fetchImpl) options.fetchImpl = input.fetchImpl;
-    if (input.signal) options.signal = input.signal;
-    const result = await chat(options);
-    // 数据层硬闸门：分析里出现未补录的指标数字，一律不采纳，降级为数据摘要。
-    if (containsFabricatedNumber(result.text, input.metrics)) {
-      return {
-        text: `${facts}\n\n（AI 分析引用了未补录的数字，为免编造平台数据，本次未采纳；以上仅为真实数据摘要。）`,
-        degraded: true,
-        reason: 'AI 输出含未补录的数字',
-        hasData: true,
-      };
-    }
-    return { text: `${facts}\n\nAI 分析（source=ai）：\n${result.text}`, degraded: false, reason: null, hasData: true };
-  } catch (err) {
-    const reason = err instanceof LLMError ? err.message : '模型调用失败';
+  // P6.1：占额、重试、逐次审计与失败退款全部复用 invokeModel，
+  // 不再在路由里另占一次额度，避免同一请求被扣两遍。
+  const invoked = await invokeModel({
+    ownerId: input.ownerId ?? input.work.ownerId,
+    projectId: input.projectId ?? input.work.projectId,
+    purpose: 'retrospective',
+    config,
+    messages: [
+      {
+        role: 'system',
+        content: '你是写作复盘助手。只依据作者提供的真实数据分析，不编造数字，不打综合分，不给跨平台比较结论。',
+      },
+      { role: 'user', content: prompt },
+    ],
+    ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+    ...(input.signal ? { signal: input.signal } : {}),
+  });
+  if (invoked.kind !== 'success') {
+    const reason = invoked.errorKind === 'rate' ? '额度不足' : invoked.reason ?? '模型调用失败';
     return {
       text: `${facts}\n\n（AI 分析未完成：${reason}。以上仅为真实数据摘要，未生成分析。）`,
       degraded: true,
       reason,
       hasData: true,
+      refund: invoked.refund,
     };
   }
+  // 数据层硬闸门：分析里出现未补录的指标数字，一律不采纳，降级为数据摘要。
+  if (containsFabricatedNumber(invoked.text, input.metrics)) {
+    await invoked.markBusinessInvalid('复盘分析引用了未补录数字');
+    return {
+      text: `${facts}\n\n（AI 分析引用了未补录的数字，为免编造平台数据，本次未采纳；以上仅为真实数据摘要。）`,
+      degraded: true,
+      reason: 'AI 输出含未补录的数字',
+      hasData: true,
+      refund: invoked.refund,
+    };
+  }
+  return {
+    text: `${facts}\n\nAI 分析（source=ai）：\n${invoked.text}`,
+    degraded: false,
+    reason: null,
+    hasData: true,
+    refund: invoked.refund,
+  };
 }

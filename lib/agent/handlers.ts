@@ -23,7 +23,8 @@ import { isConfigured, type LLMConfig } from '@/lib/llm/client';
 import { quotaStatus } from '@/lib/llm/quota';
 import { invokeModel } from '@/lib/llm/invoke';
 import { SOURCE_LABELS, type DriveLevel, type SourceKind } from '@/lib/agent/types';
-import type { IdeaCardRow } from '@/lib/db/schema';
+import type { WritingContext, Sourced } from '@/lib/agent/writing-context';
+import type { IdeaCardRow, WritingContextSnapshotRow } from '@/lib/db/schema';
 
 export type HandlerResult = {
   content: string;
@@ -56,6 +57,10 @@ export type HandlerContext = {
   signal?: AbortSignal | undefined;
   /** P6-2：本轮上下文里作者自己的观点数（source=user 卡）；起草门禁用，undefined 表示未组装上下文（兼容旧调用） */
   corePointCount?: number | undefined;
+  /** P6.1：统一写作上下文直接进入 Handler，起草 Prompt 从这里生成，不再各自重新拼素材列表 */
+  context?: WritingContext | null;
+  /** P6.1：resume 用「本轮写快照之前」读到的历史快照，不读自己刚写的恢复快照 */
+  resumeSnapshot?: WritingContextSnapshotRow | null;
 };
 
 const TAG_LABELS: Record<string, string> = {
@@ -265,6 +270,38 @@ function parseDraft(text: string, validIds: Set<string>): { text: string; trace:
 }
 
 /**
+ * P6.1：把统一写作上下文直接变成起草 Prompt。
+ * 每条材料都带来源 id 与来源类型，作者/知识/AI 推断分栏列出，便于回归抓 fetch body 验证。
+ */
+export function buildDraftPrompt(context: WritingContext, latestWords: string): string {
+  const line = (item: Sourced<string>) => `[${item.sourceId}|${item.source}] ${item.value}`;
+  const section = (title: string, items: Sourced<string>[], empty = '（无）') =>
+    `${title}：\n${items.length > 0 ? items.map(line).join('\n') : empty}`;
+  const structure = context.structure.length > 0
+    ? context.structure.map((c) => `第${c.chapterIdx}章《${c.title}》：${c.claim}（缺口：${c.gap || '未标注'}）`).join('\n')
+    : '（无）';
+  const aiInferences = context.aiInferences.length > 0
+    ? context.aiInferences.map(line).join('\n')
+    : '（本轮无 AI 推断；不得把作者观点改写成 AI 结论）';
+  return [
+    '下面是本轮整理好的写作上下文。请把作者已经说过的观点连成一段 300–600 字的文章草稿。',
+    '硬性规则：只使用作者原话与知识素材里出现的事实，不新增案例、数字、引用；段落里按来源编号标注；末尾另起一行写 TRACE: 素材id,素材id（只填真正用到的）。',
+    `写作目标：${context.goal.title}｜命题：${context.goal.premise}｜读者：${context.goal.reader}｜承诺：${context.goal.promise}｜边界：${context.goal.boundary}｜框架：${context.goal.frameworkName}（${context.goal.frameworkParts.join('、') || '未拆分'}）`,
+    section('作者原话', context.userWords),
+    section('核心观点', context.corePoints),
+    section('已确认观点', context.confirmedPoints),
+    section('知识素材（含出处编号）', context.materials),
+    section('反证', context.counterEvidence),
+    section('未决问题', context.openQuestions),
+    section('避免表达', context.avoidExpressions),
+    section('检索结果', context.retrieval),
+    `章节结构：\n${structure}`,
+    `AI 推断（单独列示，不混入作者观点）：\n${aiInferences}`,
+    `本轮作者的话：${latestWords}`,
+  ].join('\n\n');
+}
+
+/**
  * 起草：只有「观点 + 模型」齐全才产出正文段落。
  * 没有模型配置/额度/网络时降级为人工草稿模式，只给提纲式建议，绝不生成假正文。
  */
@@ -272,8 +309,8 @@ export async function handleDraft(ctx: HandlerContext): Promise<HandlerResult> {
   const cards = await listIdeaCards(ctx.ownerId, ctx.projectId);
   // P6-2 起草门禁：核心观点不明确时先追问，不擅自补全、不调用模型。
   // corePointCount 由统一上下文提供（只数 source=user 的卡）；旧调用方没传则退回按 user 素材卡判断。
-  const authorPoints = ctx.corePointCount ?? cards.filter((c) => c.source === 'user').length;
-  if (cards.length === 0 || authorPoints === 0) {
+  const authorPoints = ctx.context?.corePoints.length ?? ctx.corePointCount ?? cards.filter((c) => c.source === 'user').length;
+  if (authorPoints === 0) {
     return {
       content: '还没有你自己的观点可以起草。先说一两句你的想法，我记下来再写成段落。',
       source: 'ai',
@@ -284,7 +321,7 @@ export async function handleDraft(ctx: HandlerContext): Promise<HandlerResult> {
   }
   if (!isConfigured(ctx.config)) {
     return {
-      content: `人工草稿模式：模型未接入，我不写正文。你已说过的 ${cards.length} 条观点可以自己连成段落，写完我来逐句审查。`,
+      content: `人工草稿模式：模型未接入，我不写正文。你已说过的 ${authorPoints} 条观点可以自己连成段落，写完我来逐句审查。`,
       source: 'ai',
       trace: [], // 降级说明不是草稿，不带 trace，避免被前端当可溯源正文
       degraded: true,
@@ -295,10 +332,16 @@ export async function handleDraft(ctx: HandlerContext): Promise<HandlerResult> {
   if (!config) {
     return { content: '模型未配置。', source: 'ai', trace: [], degraded: true, degradeReason: '模型未配置' };
   }
-  const sources = cards
-    .map((c, idx) => `[${idx + 1}] id=${c.id} (${c.source}) ${c.content.replace(/\s+/g, ' ').slice(0, 120)}`)
-    .join('\n');
-  const userPrompt = `下面是作者亲口说的素材，按编号引用。请把它们连成一段 300–600 字的文章草稿。\n规则：只使用素材里出现的事实，不新增案例、数字、引用；写明哪一节用了哪条素材。\n末尾另起一行写 TRACE: 素材id,素材id（只填真正用到的）。\n\n${sources}\n\n本轮作者的话：${ctx.text}`;
+  // P6.1：优先使用编排层组装好的统一上下文；旧调用方没传时保留原降级组装，不伪造证据。
+  const userPrompt = ctx.context
+    ? buildDraftPrompt(ctx.context, ctx.text)
+    : `下面是作者亲口说的素材，按编号引用。请把它们连成一段 300–600 字的文章草稿。
+规则：只使用素材里出现的事实，不新增案例、数字、引用；写明哪一节用了哪条素材。
+末尾另起一行写 TRACE: 素材id,素材id（只填真正用到的）。
+
+${cards.map((c, idx) => `[${idx + 1}] id=${c.id} (${c.source}) ${c.content.replace(/\s+/g, ' ').slice(0, 120)}`).join('\n')}
+
+本轮作者的话：${ctx.text}`;
 
   // P6-2：统一走 invokeModel（占用→有限重试→逐次审计→失败退还），不再各写一套退款。
   const invoked = await invokeModel({
@@ -348,7 +391,12 @@ export async function handleDraft(ctx: HandlerContext): Promise<HandlerResult> {
  * 读最近写作上下文快照与项目版本行阶段，如实说明恢复到哪里；无快照就说没有，不编造。
  */
 export async function handleResume(ctx: HandlerContext): Promise<HandlerResult> {
-  const snap = await latestContextSnapshot(ctx.ownerId, ctx.projectId).catch(() => null);
+  // P6.1：优先用编排层在本轮写新快照之前读到的历史快照，避免把自己刚写的恢复快照当成"上次"。
+  // 显式 null 表示编排层已确认无历史快照，不得再回退查库（否则会读到本轮刚写的快照）；
+  // 只有 undefined（旧调用方没传该字段）才回退查库兼容旧调用。
+  const snap = ctx.resumeSnapshot === undefined
+    ? await latestContextSnapshot(ctx.ownerId, ctx.projectId).catch(() => null)
+    : ctx.resumeSnapshot;
   const revision = await ensureProjectRevision(ctx.ownerId, ctx.projectId).catch(() => null);
   if (!snap) {
     return {
@@ -357,9 +405,17 @@ export async function handleResume(ctx: HandlerContext): Promise<HandlerResult> 
       trace: [],
     };
   }
-  const payload = snap.payload as { goal?: { title?: string }; structure?: unknown[]; corePoints?: unknown[] };
+  const payload = snap.payload as {
+    goal?: { title?: string };
+    structure?: unknown[];
+    corePoints?: unknown[];
+    stage?: string;
+    stageFromRevision?: string;
+  };
   const title = payload.goal?.title ?? '这本书';
-  const stageName = revision?.stage ?? '写作';
+  // P6.1：payload.stage / snap.stage 是 ContextStage 意图值（draft/resume/...），不是人类写作阶段；
+  // 真实阶段在 stageFromRevision（源自 revision.stage）。绝不显示「第 resume 阶段」。
+  const stageName = payload.stageFromRevision ?? revision?.stage ?? '未标注阶段';
   const pointCount = Array.isArray(payload.corePoints) ? payload.corePoints.length : 0;
   return {
     content: `接回《${title}》：上次停在第 ${stageName} 阶段，已记下 ${pointCount} 条观点，最近一条上下文在 ${snap.createdAt.toISOString().slice(0, 10)}。继续说你的想法，我接着整理。`,

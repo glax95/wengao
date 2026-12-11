@@ -38,14 +38,22 @@ for (const file of publicFiles) {
   check(!/不代写|NO GHOSTWRITING|未代写任何一句/.test(text), `${file} 无旧定位文案`);
 }
 
-// 3) 复盘扣额失败/降级/落库失败必须退还，且一次请求最多退一次
+// 3) P6.1：复盘占额/退款统一走 invokeModel；路由只在落库失败时调用幂等 refund。
+// 这里是接线静态检查（防止回退到旧双扣路径），不是退款行为断言——退款行为并未放宽，
+// 而是由 check:p6-1-3 的「复盘统一 invokeModel」用例以真配额验证：
+// 先记 beforeQuota，模型给出编造数字（business_invalid）后断言
+// quotaStatus(owner,'keyless').used === beforeQuota.used + 1（本次占用被退还）且留下审计行。
 const retrospectiveRoute = read('app/api/works/[workId]/retrospective/route.ts');
-check(retrospectiveRoute.includes('refundQuota'), '复盘路由引用退款函数');
-check(/refund[A-Za-z]*Once|refunded/.test(retrospectiveRoute), '复盘退款有一次上限保护');
-check(/result\.degraded\) await refundOnce/.test(retrospectiveRoute), '降级路径退还额度');
-check(/catch \{[\s\S]{0,80}refundOnce/.test(retrospectiveRoute), '异常路径退还额度');
-check(/refundQuota\(ownerId, config\.provider, consumedDay\)/.test(retrospectiveRoute), '退还到扣减当日，避免跨零点退错日');
-check(/console\.error\([^\n]*配额退还失败/.test(retrospectiveRoute), '退款失败留痕，不静默吞掉');
+const retrospectiveEngine = read('lib/agent/retrospective.ts');
+const p613 = read('scripts/check-p6-1-3.mjs');
+check(retrospectiveRoute.includes('generateRetrospective({') && retrospectiveRoute.includes('ownerId,'), '复盘路由传归属给引擎');
+check(!retrospectiveRoute.includes('consumeQuota'), '复盘路由不再自行占额（避免双扣）');
+check(retrospectiveRoute.includes('result.refund?.()'), '复盘落库失败调用幂等退款');
+check(/console\.error\([^\n]*退款异常/.test(retrospectiveRoute), '退款失败留痕，不静默吞掉');
+check(retrospectiveEngine.includes('invokeModel({') && retrospectiveEngine.includes('purpose: \'retrospective\''), '复盘引擎统一走 invokeModel');
+check(retrospectiveEngine.includes('refund: invoked.refund'), '复盘引擎回传幂等退款');
+// 锁住退款行为断言确实存在，防止某天把它删掉而本脚本仍全绿（不放宽既有测试）。
+check(p613.includes('beforeQuota') && /refundedQuota\.used === beforeQuota\.used \+ 1/.test(p613), 'check:p6-1-3 仍断言真实配额退还');
 
 // 4) env 示例必须声明 LLM 变量且不含真实值
 const envExample = read('.env.example');

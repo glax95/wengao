@@ -57,32 +57,52 @@ function clip(text: string, max = 400): string {
   return t.length > max ? `${t.slice(0, max)}…` : t;
 }
 
-/** 从作者消息里确定性提取「确认」「避免表达」；只认显式措辞，不靠语气猜测。 */
-function extractSignals(messages: MessageRow[]) {
+/**
+ * 从作者消息里确定性提取「确认」「避免表达」；只认显式措辞，不靠语气猜测。
+ * P6.1：确认必须关联到它前一条明确的教练追问/观点，而不是孤零零一句「对」。
+ */
+export function extractSignals(messages: MessageRow[]) {
   const confirmed: Sourced<string>[] = [];
   const avoid: Sourced<string>[] = [];
-  for (const m of messages) {
+  const answeredAgentIds = new Set<string>();
+  for (let i = 0; i < messages.length; i += 1) {
+    const m = messages[i]!;
     if (m.role !== 'user' || m.source !== 'user') continue;
     const text = m.content.trim();
     if (CONFIRM_RE.test(text) && confirmed.length < 5) {
-      confirmed.push({ value: text, source: 'user', sourceId: m.id });
+      let target: MessageRow | undefined;
+      for (let j = i - 1; j >= 0; j -= 1) {
+        const prev = messages[j]!;
+        if (prev.role === 'agent' && (prev.content.includes('？') || prev.content.includes('确认'))) {
+          target = prev;
+          break;
+        }
+      }
+      const targetText = target ? clip(target.content, 200) : '';
+      confirmed.push({
+        value: targetText ? `已确认：${targetText}` : text,
+        source: 'user',
+        sourceId: m.id,
+      });
+      if (target) answeredAgentIds.add(target.id);
     }
     if (AVOID_RE.test(text) && avoid.length < 5) {
       avoid.push({ value: clip(text), source: 'user', sourceId: m.id });
     }
   }
-  return { confirmed, avoid };
+  return { confirmed, avoid, answeredAgentIds };
 }
 
-/** 未确认问题：教练追问（agent 消息里的问句）若其后没有作者确认消息，视为未答。 */
-function extractOpenQuestions(messages: MessageRow[], confirmedCount: number): Sourced<string>[] {
+/**
+ * 未确认问题：教练追问（agent 消息里的问句）若没有被作者显式确认，就保留为未答。
+ * P6.1：历史确认只关掉它指向的那一条追问，不再让后续所有未决问题一起消失。
+ */
+export function extractOpenQuestions(messages: MessageRow[], answeredAgentIds: Set<string>): Sourced<string>[] {
   const out: Sourced<string>[] = [];
-  const lastUserIdx = messages.reduce((acc, m, i) => (m.role === 'user' && m.source === 'user' ? i : acc), -1);
   for (let i = messages.length - 1; i >= 0 && out.length < 5; i -= 1) {
-    const m = messages[i];
-    if (!m || m.role !== 'agent' || !m.content.includes('？')) continue;
-    // 追问出现在最后一条作者消息之后才算未答；确认信号多时不重复追问。
-    if (i < lastUserIdx || confirmedCount > 0) continue;
+    const m = messages[i]!;
+    if (m.role !== 'agent' || !m.content.includes('？')) continue;
+    if (answeredAgentIds.has(m.id)) continue;
     out.push({ value: clip(m.content), source: 'agent', sourceId: m.id });
   }
   return out.reverse();
@@ -105,8 +125,8 @@ export async function buildWritingContext(input: {
   ]);
   if (!project) throw new Error('找不到这本稿子');
 
-  const { confirmed, avoid } = extractSignals(messages);
-  const openQuestions = extractOpenQuestions(messages, confirmed.length);
+  const { confirmed, avoid, answeredAgentIds } = extractSignals(messages);
+  const openQuestions = extractOpenQuestions(messages, answeredAgentIds);
 
   const fromCard = (c: IdeaCardRow): Sourced<string> => ({
     value: clip(c.content),
@@ -123,9 +143,10 @@ export async function buildWritingContext(input: {
   }));
 
   const userMessages = messages.filter((m) => m.role === 'user' && m.source === 'user');
-  const early = userMessages.slice(0, 3);
   const recent = messages.slice(-RECENT_MESSAGES);
-  const userWords: Sourced<string>[] = [...early, ...recent]
+  // P6.1：作者原话只能来自作者本人。recent 里混有 agent/system 消息，
+  // 若直接标成 source='user' 会把教练/主编的话伪装成作者观点喂给起草模型。
+  const userWords: Sourced<string>[] = [...userMessages.slice(0, 3), ...userMessages.slice(-RECENT_MESSAGES)]
     .filter((m, i, arr) => arr.findIndex((x) => x.id === m.id) === i)
     .map((m) => ({ value: clip(m.content, 600), source: 'user', sourceId: m.id }));
 
@@ -209,10 +230,26 @@ function trimContext(ctx: WritingContext): WritingContext {
   return out;
 }
 
-/** 稳定哈希：同样的上下文得到同样的摘要，便于去重与溯源；不随对象键顺序变化。 */
+/**
+ * 递归规范化：JSON.stringify 的第二个参数是全局字段白名单，
+ * 只传顶层键会把嵌套对象的字段一起过滤掉（嵌套内容变了哈希却不变）。
+ * P6.1 改为逐层排序键后整体序列化。
+ */
+export function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      out[key] = canonicalize((value as Record<string, unknown>)[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+/** 稳定哈希：同样的上下文得到同样的摘要，嵌套任意层级的内容变化都会改变摘要。 */
 export function contextHash(ctx: WritingContext): string {
-  const canonical = JSON.stringify(ctx, Object.keys(ctx).sort());
-  return createHash('sha256').update(canonical).digest('hex');
+  return createHash('sha256').update(JSON.stringify(canonicalize(ctx))).digest('hex');
 }
 
 /** 组装并落快照；返回快照与上下文，供本轮起草/交接复用。 */
@@ -223,8 +260,10 @@ export async function snapshotWritingContext(input: {
   retrieval?: Sourced<string>[];
   /** 用户纠正时指向上一版快照；首版留空 */
   supersedesId?: string | null;
+  /** P6.1：复用编排层已组装好的同一份上下文，避免一轮内建两次导致起草与快照不一致、IO 翻倍 */
+  context?: WritingContext | null;
 }): Promise<{ context: WritingContext; snapshot: WritingContextSnapshotRow }> {
-  const context = await buildWritingContext(input);
+  const context = input.context ?? await buildWritingContext(input);
   const snapshot = await saveContextSnapshot({
     ownerId: input.ownerId,
     projectId: input.projectId,

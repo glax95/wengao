@@ -4,6 +4,7 @@ import { requireOwnerId } from '@/lib/auth/session';
 import { assertOwnsProject, getChapter } from '@/lib/repo/writing';
 import { listEnabledRules } from '@/lib/repo/rules';
 import { listIdeaCards } from '@/lib/repo/conversation';
+import { getWork } from '@/lib/repo/growth';
 import { resolveOwnerConfig } from '@/lib/repo/llm-settings';
 import { resolveConfig } from '@/lib/llm/client';
 import {
@@ -28,6 +29,8 @@ const createSchema = z.object({
   projectId: z.string().uuid('projectId 格式不对'),
   chapterId: z.string().uuid('chapterId 格式不对'),
   ruleId: z.string().min(1, '请选择一条规则'),
+  /** P6.1：可选关联作品；传播维度只读这件作品的真实指标 */
+  workId: z.string().uuid('workId 格式不对').optional(),
 });
 
 const listSchema = z.object({
@@ -65,8 +68,14 @@ export async function POST(request: Request) {
       { status: 400 },
     );
   }
-  const { projectId, chapterId, ruleId } = parsed.data;
+  const { projectId, chapterId, ruleId, workId } = parsed.data;
   try {
+    if (workId) {
+      const work = await getWork(ownerId, workId).catch(() => null);
+      if (!work || work.projectId !== projectId) {
+        return NextResponse.json({ error: '找不到这件作品' }, { status: 404 });
+      }
+    }
     if (!(await assertOwnsProject(ownerId, projectId))) {
       return NextResponse.json({ error: '找不到这本稿子' }, { status: 404 });
     }
@@ -98,6 +107,7 @@ export async function POST(request: Request) {
       projectId,
       chapterId,
       ruleId: rule.uuid ?? rule.id,
+      workId,
       hypothesis: design.hypothesis,
     });
 
@@ -119,10 +129,13 @@ export async function POST(request: Request) {
     const config = await resolveOwnerConfig(ownerId).catch(() => resolveConfig());
     const result = await generateVariant({
       ownerId,
+      projectId,
       config,
       design,
       chapter: source,
       ideaIds,
+      ideas: cards.map((c) => ({ id: c.id, content: c.content, source: c.source, sourceRef: c.sourceRef })),
+      workId,
     });
 
     // P6-3 溯源：无论成败都记录本次模型/Prompt哈希/生成条件/规则前后状态；

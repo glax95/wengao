@@ -15,6 +15,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import pg from 'pg';
+import { isProductionConnection } from './db-target.mjs';
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -22,24 +23,9 @@ if (!url) {
   process.exit(1);
 }
 
-/** 生产判定：非本机回环地址即视为生产，禁止 reset。 */
-function isProduction(conn) {
-  try {
-    const u = new URL(conn);
-    // pg 驱动会用 query 里的 host/port 覆盖 URL host；带这些参数一律按生产拒绝，
-    // 否则 `postgres://u@localhost/db?host=prod.neon.tech` 会绕过本地判定打到线上。
-    if (u.searchParams.has('host') || u.searchParams.has('port') || u.searchParams.has('hostaddr')) {
-      return true;
-    }
-    const host = u.hostname.replace(/^\[|\]$/g, ''); // URL.hostname 对 IPv6 会带方括号
-    return !['127.0.0.1', 'localhost', '::1'].includes(host);
-  } catch {
-    return true; // 解析不出来一律按生产处理，宁可拒绝
-  }
-}
-
+// P6.1：生产判定抽到 scripts/db-target.mjs，与 restore / backup 共用同一套保守规则。
 const reset = process.argv.includes('--reset');
-if (reset && isProduction(url)) {
+if (reset && isProductionConnection(url)) {
   console.error('[migrate] 拒绝：生产连接串（或带 host/port 覆盖参数）上执行 db:reset 会清空真实数据。已停止。');
   process.exit(2);
 }

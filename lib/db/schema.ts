@@ -412,6 +412,8 @@ export const ablationExperiments = pgTable(
     ownerId: uuid('owner_id').notNull(),
     chapterId: uuid('chapter_id').notNull(),
     ruleId: uuid('rule_id').notNull(),
+    /** P6.1：可选关联作品；为空的旧实验继续可查看，但不计入新结论证据 */
+    workId: uuid('work_id'),
     mode: text('mode').notNull().default('single'),
     hypothesis: text('hypothesis').notNull().default(''),
     /** 生成时若检测到目标以外的规则也变了，标 true 且结论不可归因 */

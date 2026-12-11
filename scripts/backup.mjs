@@ -4,12 +4,17 @@
  * 不依赖本机是否安装 pg_dump（本机 embedded-postgres 就不带它）；
  * 真实数据来自 DATABASE_URL，空表也会记录列信息，便于 restore.mjs 精确重建。
  *
+ * P6.1：所有表在同一个 REPEATABLE READ READ ONLY 快照中读取，避免逐表读取期间
+ * 数据漂移造成「表 A 是旧状态、表 B 是新状态」的不一致备份。
+ * 备份文件与校验和设为 0600（仅当前用户可读），含凭证密文，禁止提交进仓库。
+ *
  *   npm run db:backup
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import pg from 'pg';
+import { describeConnectionTarget } from './db-target.mjs';
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -19,9 +24,13 @@ if (!url) {
 
 const client = new pg.Client({ connectionString: url });
 const quote = (name) => `"${String(name).replace(/"/g, '""')}"`;
+const FILE_MODE = 0o600;
 
 try {
   await client.connect();
+  console.log(`[backup] 目标：${describeConnectionTarget(url)}`);
+  await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+
   const { rows: tableRows } = await client.query(
     `select table_name from information_schema.tables
      where table_schema='public' and table_type='BASE TABLE' order by table_name`,
@@ -41,6 +50,7 @@ try {
     };
     total += rows.length;
   }
+  await client.query('COMMIT');
 
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-');
   const dir = path.resolve(process.cwd(), 'backups');
@@ -51,11 +61,15 @@ try {
     null,
     2,
   );
-  await writeFile(file, body + '\n', 'utf8');
+  await writeFile(file, body + '\n', { encoding: 'utf8', mode: FILE_MODE });
   const checksum = createHash('sha256').update(body + '\n').digest('hex');
-  await writeFile(`${file}.sha256`, `${checksum}  ${path.basename(file)}\n`, 'utf8');
-  console.log(`[backup] ${path.relative(process.cwd(), file)}（${tableRows.length} 表 / ${total} 行）`);
-  console.log(`[backup] SHA-256 ${checksum}`);
+  await writeFile(`${file}.sha256`, `${checksum}  ${path.basename(file)}\n`, { encoding: 'utf8', mode: FILE_MODE });
+  console.log(`[backup] ${path.relative(process.cwd(), file)}（${tableRows.length} 表 / ${total} 行，快照事务）`);
+  console.log(`[backup] SHA-256 ${checksum}；文件权限 0600`);
+} catch (error) {
+  await client.query('ROLLBACK').catch(() => undefined);
+  console.error(`[backup] 失败：${error instanceof Error ? error.message : error}`);
+  process.exitCode = 1;
 } finally {
   await client.end();
 }

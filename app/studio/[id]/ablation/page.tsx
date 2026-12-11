@@ -4,6 +4,7 @@ import { requireOwnerId } from '@/lib/auth/session';
 import { getChapters, getProject } from '@/lib/repo/writing';
 import { listEnabledRules } from '@/lib/repo/rules';
 import { listExperiments } from '@/lib/repo/ablation';
+import { listWorks } from '@/lib/repo/growth';
 import { AblationList } from '@/components/features/AblationList';
 
 export const metadata: Metadata = { title: '写作规则消融实验' };
@@ -15,10 +16,11 @@ export default async function AblationPage({ params }: Props) {
   const ownerId = await requireOwnerId();
   const project = await getProject(ownerId, id);
   if (!project) notFound();
-  const [rules, chapters, experiments] = await Promise.all([
+  const [rules, chapters, experiments, works] = await Promise.all([
     listEnabledRules(ownerId, id),
     getChapters(id),
     listExperiments(ownerId, id),
+    listWorks(ownerId, id),
   ]);
   return (
     <section style={{ marginTop: 18, display: 'grid', gap: 14 }}>
@@ -35,6 +37,7 @@ export default async function AblationPage({ params }: Props) {
         chapters={chapters
           .filter((c) => c.body.trim().length > 0)
           .map((c) => ({ id: c.id, label: `第 ${c.idx} 章 · ${c.title || '未命名'}` }))}
+        works={works.map((w) => ({ id: w.id, title: w.title }))}
         experiments={experiments.map((e) => ({
           id: e.id,
           ruleId: e.ruleId,

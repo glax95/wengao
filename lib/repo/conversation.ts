@@ -360,6 +360,36 @@ export async function setDriveLevel(
   return row;
 }
 
+/**
+ * P6.1：只写写作阶段到同一版本行，不改驾驶等级。
+ * 与 setDriveLevel 同一套 CAS：带期望版本，UPDATE 内 WHERE version=expected 且原子自增；
+ * 并发下第二个请求版本不再匹配→报错，由编排层 catch 后留痕，不阻断一轮对话。
+ * resume 时传入的是历史快照的人类阶段，而不是本轮恢复标记。
+ */
+export async function setProjectStage(
+  ownerId: string,
+  projectId: string,
+  stage: string,
+  expectedVersion?: number,
+): Promise<ProjectRevisionRow> {
+  const current = await ensureProjectRevision(ownerId, projectId);
+  const expected = expectedVersion ?? current.version;
+  const rows = await db
+    .update(projectRevisions)
+    .set({ stage, version: sql`${projectRevisions.version} + 1`, updatedAt: new Date() })
+    .where(
+      and(
+        eq(projectRevisions.projectId, projectId),
+        eq(projectRevisions.ownerId, ownerId),
+        eq(projectRevisions.version, expected),
+      ),
+    )
+    .returning();
+  const row = rows[0];
+  if (!row) throw new Error('版本冲突：写入写作阶段失败，请刷新后重试');
+  return row;
+}
+
 /** 版本递增：写入前调用，返回递增后的版本号；冲突由调用方比对。 */
 export async function bumpRevision(ownerId: string, projectId: string): Promise<number> {
   await ensureProjectRevision(ownerId, projectId);

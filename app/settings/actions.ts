@@ -8,6 +8,7 @@ import {
   type LlmSettingsView,
 } from '@/lib/repo/llm-settings';
 import { visibleUsage } from '@/lib/llm/quota';
+import { resolveSafeEndpoint } from '@/lib/llm/endpoint-security';
 
 export type SettingsResult = { ok: boolean; message: string; view: LlmSettingsView };
 
@@ -31,13 +32,13 @@ export async function saveLlmKeyAction(input: {
   const ownerId = await requireOwnerId();
   const baseUrl = input.baseUrl?.trim() ?? '';
   const model = input.model?.trim() ?? '';
-  // 密钥会随每次请求发往这个地址，必须 https；仅本机开发放行 http://localhost。
-  const httpsOk = /^https:\/\//i.test(baseUrl);
-  const localhostOk = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//i.test(baseUrl);
-  if (!httpsOk && !localhostOk) {
+  // 密钥会随每次请求发往这个地址：静态规则 + DNS 解析结果都要过安全校验。
+  // 与 lib/llm/client.ts 共用同一套判定，不能只靠页面表单拦一层。
+  const endpoint = await resolveSafeEndpoint(baseUrl, { env: process.env });
+  if (!endpoint.ok) {
     return {
       ok: false,
-      message: 'Base URL 必须是 https:// 地址（本机开发可用 http://localhost）',
+      message: `Base URL 不安全：${endpoint.reason || '已拒绝'}`,
       view: await getLlmSettingsView(ownerId),
     };
   }

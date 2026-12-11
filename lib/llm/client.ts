@@ -1,4 +1,10 @@
 import 'server-only';
+import {
+  checkStaticEndpoint,
+  endpointOfShared,
+  pinnedFetch,
+  resolveSafeEndpoint,
+} from '@/lib/llm/endpoint-security';
 
 /**
  * LLM 统一接口（P0，决策 Q2）。
@@ -67,7 +73,10 @@ export function resolveConfig(input?: {
   maxTokens?: number;
   env?: Record<string, string | undefined>;
 }): LLMConfig | null {
-  const env = input?.env ?? process.env;
+  const env = input?.env ?? {
+    LLM_KEYLESS_ENDPOINT: process.env.LLM_KEYLESS_ENDPOINT,
+    LLM_KEYLESS_TOKEN: process.env.LLM_KEYLESS_TOKEN,
+  };
   const customUrl = input?.baseUrl?.trim() ?? '';
   const customKey = input?.apiKey?.trim() ?? '';
   const model = input?.model?.trim() || DEFAULT_MODEL;
@@ -95,15 +104,8 @@ export function isConfigured(config: LLMConfig | null): boolean {
   return config !== null;
 }
 
-/** 把 Base URL 归一到 chat/completions，兼容常见写法。 */
-export function endpointOf(baseUrl: string): string {
-  let base = baseUrl.trim().replace(/\s+/g, '');
-  base = base.replace(/\/+$/, '');
-  if (/\/chat\/completions$/.test(base)) return base;
-  if (/\/v1\/?$/.test(base)) return `${base.replace(/\/$/, '')}/chat/completions`;
-  if (/\/api\/v3$/.test(base)) return `${base}/chat/completions`;
-  return `${base}/v1/chat/completions`;
-}
+/** 把 Base URL 归一到 chat/completions；归一规则与安全校验共用同一实现。 */
+export const endpointOf = endpointOfShared;
 
 function friendly(status: number, body: string): LLMError {
   const short = String(body).slice(0, 300);
@@ -153,8 +155,23 @@ export async function chat(options: ChatOptions): Promise<ChatResult> {
   if (!isConfigured(config)) throw new LLMError('unconfigured', '模型未配置，请用人工草稿模式。');
   // 调用前已取消就不要发请求，避免把取消当成一次成功调用。
   if (options.signal?.aborted) throw new LLMError('aborted', '本次调用已取消。');
-  const endpoint = endpointOf(config.baseUrl);
-  const fetchImpl = options.fetchImpl ?? fetch;
+  // P6.1：静态规则一定检查；真实请求还要 DNS 校验并钉住已验证 IP。
+  // 注入 fetch 的测试不打真实网络，可跳过 DNS，但静态规则与重定向检查仍然生效。
+  const checked = checkStaticEndpoint(config.baseUrl, { env: process.env });
+  if (!checked.ok) throw new LLMError('config', checked.reason);
+  let fetchImpl: typeof fetch;
+  if (options.fetchImpl) {
+    fetchImpl = options.fetchImpl;
+  } else {
+    const safe = await resolveSafeEndpoint(config.baseUrl, { env: process.env });
+    if (!safe.ok || !safe.pinnedIp) {
+      throw new LLMError('config', safe.reason || '模型地址未通过安全检查');
+    }
+    const pinned = safe.pinnedIp;
+    fetchImpl = (input: RequestInfo | URL, init?: RequestInit) =>
+      pinnedFetch(typeof input === 'string' ? input : String(input), init ?? {}, pinned);
+  }
+  const endpoint = checked.endpoint;
   const controller = new AbortController();
   const timeout = options.timeoutMs ?? 30000;
   const timer = setTimeout(() => controller.abort(), timeout);
@@ -176,7 +193,12 @@ export async function chat(options: ChatOptions): Promise<ChatResult> {
         stream: false,
       }),
       signal: controller.signal,
+      // 禁跟随跳转：一个看似公网的端点不能把密钥带到内网地址。
+      redirect: 'manual',
     });
+    if (res.status >= 300 && res.status < 400) {
+      throw new LLMError('config', '模型地址发生跳转，已拒绝（禁止跟随重定向）');
+    }
     if (!res.ok) {
       const body = await res.text().catch(() => '');
       throw friendly(res.status, body);

@@ -102,6 +102,7 @@ try {
   );
   const degraded = await generateVariant({
     ownerId: owner,
+    projectId: project,
     config: resolveConfig({ env: {} }),
     design,
     chapter: { idx: 1, title: '第一章', claim: '核心观点', body: originalBody },
@@ -121,6 +122,7 @@ try {
   }), { status: 200, headers: { 'content-type': 'application/json' } });
   const variant = await generateVariant({
     ownerId: owner,
+    projectId: project,
     config: fakeConfig,
     design,
     chapter: { idx: 1, title: '第一章', claim: '核心观点', body: originalBody },
@@ -136,7 +138,7 @@ try {
     choices: [{ message: { content: '一段看起来不错的正文，但没有来源标记。' } }],
   }), { status: 200, headers: { 'content-type': 'application/json' } });
   const noTrace = await generateVariant({
-    ownerId: owner, config: fakeConfig, design,
+    ownerId: owner, projectId: project, config: fakeConfig, design,
     chapter: { idx: 1, title: '第一章', claim: '核心观点', body: originalBody },
     ideaIds: [idea.id], fetchImpl: badFetch,
   });
@@ -145,7 +147,7 @@ try {
 
   // 7) AI 意见标 opinionFlag + 不确定性话术，空证据拒绝入库
   const opinion = await analyzeDifference({
-    ownerId: owner, config: fakeConfig, design, original: originalBody, variant: variant.body,
+    ownerId: owner, projectId: project, config: fakeConfig, design, original: originalBody, variant: variant.body,
     knownMetrics: [], fetchImpl: async () => new Response(JSON.stringify({
       choices: [{ message: { content: '实验版读起来更自然一些。' } }],
     }), { status: 200, headers: { 'content-type': 'application/json' } }),
@@ -175,7 +177,7 @@ try {
 
   // 9) 多变量检测：正文引入别的规则强迹象时标 true
   const multi = await generateVariant({
-    ownerId: owner, config: fakeConfig, design,
+    ownerId: owner, projectId: project, config: fakeConfig, design,
     chapter: { idx: 1, title: '第一章', claim: '核心观点', body: originalBody },
     ideaIds: [idea.id],
     fetchImpl: async () => new Response(JSON.stringify({

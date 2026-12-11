@@ -1,5 +1,5 @@
 import 'server-only';
-import { createHash } from 'node:crypto';
+import { promptDigest } from '@/lib/llm/endpoint-security';
 import {
   chat,
   isRetryable,
@@ -32,9 +32,24 @@ export type InvokeKind =
   | 'business_invalid'
   | 'success';
 
+/** 审计/溯源共用的状态映射：调用方不用再猜 kind 对应哪条审计状态。 */
+export const INVOKE_STATUS: Record<InvokeKind, string> = {
+  unconfigured: 'unconfigured',
+  call_failed: 'call_failed',
+  empty_content: 'empty_content',
+  business_invalid: 'business_invalid',
+  success: 'success',
+};
+
+export function invokeStatusOf(kind: InvokeKind): string {
+  return INVOKE_STATUS[kind];
+}
+
 export type InvokeResult = {
   kind: InvokeKind;
   text: string;
+  /** 与 llm_calls.prompt_hash / ablation_provenance.prompt_hash 同一个摘要 */
+  promptHash: string;
   /** 给人看的准确原因，不冒充 AI 正文 */
   reason: string | null;
   errorKind: string | null;
@@ -62,17 +77,11 @@ export type InvokeInput = {
   params?: Record<string, unknown>;
 };
 
-function promptHash(messages: ChatMessage[]): string {
-  return createHash('sha256')
-    .update(JSON.stringify(messages.map((m) => [m.role, m.content])))
-    .digest('hex');
-}
-
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** 统一执行一次模型调用：占额→重试→逐次审计→失败退还，返回五类结果之一。 */
 export async function invokeModel(input: InvokeInput): Promise<InvokeResult> {
-  const hash = promptHash(input.messages);
+  const hash = promptDigest(input.messages);
   const baseAudit = {
     ownerId: input.ownerId,
     projectId: input.projectId,
@@ -91,7 +100,7 @@ export async function invokeModel(input: InvokeInput): Promise<InvokeResult> {
     await recordLlmCall({ ...baseAudit, status: 'unconfigured', errorKind: 'unconfigured', latencyMs: 0, attempt: 0 }).catch(() => undefined);
     return {
       kind: 'unconfigured', text: '', reason: '模型未配置', errorKind: 'unconfigured',
-      attempts: 0, refund: noopRefund, markBusinessInvalid: noopMark,
+      promptHash: hash, attempts: 0, refund: noopRefund, markBusinessInvalid: noopMark,
     };
   }
   const config = input.config;
@@ -99,7 +108,7 @@ export async function invokeModel(input: InvokeInput): Promise<InvokeResult> {
   if (!quota.allowed) {
     return {
       kind: 'call_failed', text: '', reason: quota.reason ?? '额度不足', errorKind: 'rate',
-      attempts: 0, refund: noopRefund, markBusinessInvalid: noopMark,
+      promptHash: hash, attempts: 0, refund: noopRefund, markBusinessInvalid: noopMark,
     };
   }
 
@@ -157,7 +166,7 @@ export async function invokeModel(input: InvokeInput): Promise<InvokeResult> {
         }).catch(() => undefined);
         await refund();
       };
-      return { kind: 'success', text: result.text, reason: null, errorKind: null, attempts: attempt, refund, markBusinessInvalid };
+      return { kind: 'success', text: result.text, reason: null, errorKind: null, promptHash: hash, attempts: attempt, refund, markBusinessInvalid };
     } catch (err) {
       const le = err instanceof LLMError ? err : new LLMError('network', err instanceof Error ? err.message : String(err));
       lastError = le;
@@ -182,6 +191,7 @@ export async function invokeModel(input: InvokeInput): Promise<InvokeResult> {
     text: '',
     reason: lastError?.message ?? '模型调用失败',
     errorKind: lastError?.kind ?? 'network',
+    promptHash: hash,
     attempts: attempt,
     refund, // 已退；再调用幂等无副作用
     markBusinessInvalid: noopMark, // 失败无正文，不存在业务采纳问题

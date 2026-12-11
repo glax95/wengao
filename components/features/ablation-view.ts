@@ -14,7 +14,7 @@ export type ViewVersion = {
 export type ViewEvaluation = {
   id: string;
   dimension: 'writing' | 'reading' | 'author' | 'reach';
-  source: 'ai' | 'author' | 'platform';
+  source: 'ai' | 'author' | 'platform' | 'system';
   summary: string;
   evidence: string[];
   opinionFlag: boolean;
@@ -63,6 +63,7 @@ export const DIMENSION_LABELS: Record<string, string> = {
 
 export const SOURCE_LABELS: Record<string, string> = {
   ai: '模型意见',
-  author: '确定性检测',
+  author: '作者偏好',
   platform: '已补录平台数据',
+  system: '系统测量',
 };

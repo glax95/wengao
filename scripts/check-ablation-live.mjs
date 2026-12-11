@@ -169,7 +169,29 @@ try {
   if (restoredState.rows[0].applied_variant !== '') fail('回滚后应用状态未清空');
   ok('回滚恢复原文快照');
 
-  // 7) 偏好落位：规则页逐规则显示实验次数与当前偏好，不给"已验证有效"
+  // 7) P6.1 完整性闸门：降级建立、B 无 trace 的实验不能直接记偏好；
+  // 补齐真实素材 trace + 溯源、标记完成后，偏好才落位。不靠放宽校验让旧用例变绿。
+  const incompletePref = await api(`/api/ablation/${experimentId}`, cookie, {
+    method: 'POST',
+    body: JSON.stringify({ action: 'preference', projectId: project, variant: 'A' }),
+  });
+  if (incompletePref.status !== 400 || !/尚未完成|溯源|A\/B/.test(String(incompletePref.data.error))) {
+    fail(`不完整实验应拒绝偏好：${incompletePref.status} ${JSON.stringify(incompletePref.data)}`);
+  }
+  ok('不完整实验不能记偏好');
+  const ideaId = crypto.randomUUID();
+  await client.query(
+    'insert into idea_cards (id,owner_id,project_id,tag,content,source,created_at) values ($1,$2,$3,$4,$5,$6,now())',
+    [ideaId, owner, project, 'evidence', '现场报修记录', 'user'],
+  );
+  await client.query('update ablation_versions set trace=$1 where experiment_id=$2 and variant=$3',
+    [JSON.stringify([ideaId]), experimentId, 'B']);
+  await client.query('update ablation_experiments set status=$1, version=version+1 where id=$2', ['done', experimentId]);
+  await client.query(
+    'insert into ablation_provenance (id,experiment_id,project_id,owner_id,rule_id,model,provider,prompt_hash,generation_status) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) on conflict (experiment_id, owner_id) do update set prompt_hash=excluded.prompt_hash, generation_status=excluded.generation_status, model=excluded.model, provider=excluded.provider',
+    [crypto.randomUUID(), experimentId, project, owner, ruleId, 'live-model', 'custom', 'a'.repeat(64), 'ok'],
+  );
+  // 7b) 偏好落位：规则页逐规则显示实验次数与当前偏好，不给"已验证有效"
   const pref = await api(`/api/ablation/${experimentId}`, cookie, {
     method: 'POST',
     body: JSON.stringify({ action: 'preference', projectId: project, variant: 'A' }),
@@ -216,6 +238,18 @@ try {
     'insert into ablation_experiments (id,project_id,owner_id,chapter_id,rule_id,hypothesis,status,decided_variant,multi_variable,version,created_at,updated_at) values ($1,$2,$3,$4,$5,$6,$7,$8,false,0,now(),now())',
     [laterExperiment, project, owner, chapterId, ruleId, '后续实验', 'planned', ''],
   );
+  // 新完整性规则下，后续实验也要先有 A/B 与溯源才能记偏好。
+  for (const variant of ['A', 'B']) {
+    await client.query(
+      'insert into ablation_versions (id,experiment_id,project_id,owner_id,variant,title,claim,body,rule_changes,trace,created_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now())',
+      [crypto.randomUUID(), laterExperiment, project, owner, variant, '第一章', '核心观点', `后续实验${variant}正文`, JSON.stringify([]), JSON.stringify(variant === 'B' ? [ideaId] : [])],
+    );
+  }
+  await client.query('update ablation_experiments set status=$1 where id=$2', ['done', laterExperiment]);
+  await client.query(
+    'insert into ablation_provenance (id,experiment_id,project_id,owner_id,rule_id,model,provider,prompt_hash,generation_status) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+    [crypto.randomUUID(), laterExperiment, project, owner, ruleId, 'live-model', 'custom', 'b'.repeat(64), 'ok'],
+  );
   const laterPref = await api(`/api/ablation/${laterExperiment}`, cookie, {
     method: 'POST',
     body: JSON.stringify({ action: 'preference', projectId: project, variant: 'B' }),
@@ -240,10 +274,11 @@ try {
     body: JSON.stringify({ action: 'complete', projectId: project, variant: 'B' }),
   });
   const multiState = await client.query('select decided_variant from ablation_experiments where id=$1', [experimentId]);
-  if (multiComplete.status !== 200 || multiState.rows[0].decided_variant !== 'A') {
-    fail('多变量实验 complete 覆盖了不可归因结论');
+  // P6.1：多变量实验连 complete 也不能推进，只有明确拒绝才算守住不可归因结论。
+  if (multiComplete.status !== 400 || multiState.rows[0].decided_variant !== 'A') {
+    fail(`多变量实验不应 complete：${multiComplete.status} ${JSON.stringify(multiComplete.data)}`);
   }
-  ok('多变量实验拒绝记录偏好，complete 不写不可归因决策');
+  ok('多变量实验拒绝偏好与 complete，不写不可归因决策');
 
   console.log('check:ablation:live 全部通过');
 } finally {

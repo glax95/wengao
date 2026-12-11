@@ -17,13 +17,16 @@ type Props = {
   projectId: string;
   rules: Array<{ id: string; name: string }>;
   chapters: Array<{ id: string; label: string }>;
+  /** P6.1：可选关联作品；传播指标只取这一件，不混入同项目其它作品 */
+  works: Array<{ id: string; title: string }>;
   experiments: ExperimentItem[];
 };
 
-export function AblationList({ projectId, rules, chapters, experiments }: Props) {
+export function AblationList({ projectId, rules, chapters, works, experiments }: Props) {
   const router = useRouter();
   const [ruleId, setRuleId] = useState(rules[0]?.id ?? '');
   const [chapterId, setChapterId] = useState(chapters[0]?.id ?? '');
+  const [workId, setWorkId] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -38,7 +41,7 @@ export function AblationList({ projectId, rules, chapters, experiments }: Props)
       const res = await fetch('/api/ablation', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ projectId, ruleId, chapterId }),
+        body: JSON.stringify({ projectId, ruleId, chapterId, ...(workId ? { workId } : {}) }),
       });
       const data = (await res.json()) as { experimentId?: string; error?: string; reason?: string; degraded?: boolean };
       if (!res.ok || !data.experimentId) {
@@ -76,6 +79,13 @@ export function AblationList({ projectId, rules, chapters, experiments }: Props)
           <select value={ruleId} onChange={(e) => setRuleId(e.target.value)} disabled={rules.length === 0}>
             {rules.length === 0 && <option value="">没有启用的规则</option>}
             {rules.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+          </select>
+        </label>
+        <label className="small">
+          关联作品（可选，用于传播效果）
+          <select value={workId} onChange={(e) => setWorkId(e.target.value)} disabled={works.length === 0}>
+            <option value="">不关联，暂不评价传播效果</option>
+            {works.map((w) => <option key={w.id} value={w.id}>{w.title}</option>)}
           </select>
         </label>
         <button type="button" className="btn" onClick={start} disabled={busy || chapters.length === 0 || rules.length === 0}>

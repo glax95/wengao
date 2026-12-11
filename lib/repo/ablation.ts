@@ -27,7 +27,7 @@ export const EXPERIMENT_STATUSES = ['planned', 'running', 'done', 'cancelled'] a
 export type ExperimentStatus = (typeof EXPERIMENT_STATUSES)[number];
 export const EVALUATION_DIMENSIONS = ['writing', 'reading', 'author', 'reach'] as const;
 export type EvaluationDimension = (typeof EVALUATION_DIMENSIONS)[number];
-export const EVALUATION_SOURCES = ['ai', 'author', 'platform'] as const;
+export const EVALUATION_SOURCES = ['ai', 'author', 'platform', 'system'] as const;
 export type EvaluationSource = (typeof EVALUATION_SOURCES)[number];
 export const PREFERENCES = ['keep', 'drop', 'undecided'] as const;
 export type Preference = (typeof PREFERENCES)[number];
@@ -91,6 +91,8 @@ export async function addExperiment(input: {
   projectId: string;
   chapterId: string;
   ruleId: string;
+  /** P6.1：可选关联作品；归属由调用路由用 getWork 校验后才传入 */
+  workId?: string | undefined;
   hypothesis?: string | undefined;
   multiVariable?: boolean | undefined;
 }): Promise<AblationExperimentRow> {
@@ -102,6 +104,7 @@ export async function addExperiment(input: {
       projectId: input.projectId,
       chapterId: input.chapterId,
       ruleId: input.ruleId,
+      workId: input.workId ?? null,
       hypothesis: input.hypothesis ?? '',
       multiVariable: input.multiVariable ?? false,
       status: 'planned',

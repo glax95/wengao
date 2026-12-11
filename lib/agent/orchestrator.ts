@@ -6,7 +6,9 @@ import {
   finishAgentTask,
   ownsProject,
   ensureProjectRevision,
+  setProjectStage,
 } from '@/lib/repo/conversation';
+import { latestContextSnapshot } from '@/lib/repo/agent-context';
 import type { IdeaCardRow, MessageRow } from '@/lib/db/schema';
 import {
   DRIVE_LEVELS,
@@ -44,6 +46,11 @@ import { handoffFromContext, persistHandoff } from '@/lib/agent/handoffs';
  * - L0 无任何 Agent 介入；等级不够的角色只说明原因，不偷偷降格执行；
  * - 降级消息标 source=ai 且写明「模型未接入/额度不足」，不冒充 AI 生成。
  */
+
+/** P6.1：只认人类写作阶段；ContextStage 意图值（尤其 resume）不是阶段，不得写回版本行。 */
+function humanStage(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() && value !== 'resume' ? value : null;
+}
 
 const ROUTE: Record<TurnIntent, AgentRole> = {
   capture: 'thought-coach',
@@ -125,12 +132,27 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     projectId: input.projectId,
     stage,
   }).catch(() => null);
+  // P6.1：resume 必须先拿到「本轮之前」的快照，再写本轮恢复快照，
+  // 否则 handleResume 会读到自己刚写的快照，报告错误的阶段。
+  const priorSnapshot = intent === 'resume'
+    ? await latestContextSnapshot(input.ownerId, input.projectId).catch(() => null)
+    : null;
+  // P6.1：恢复轮次沿用历史快照里的人类写作阶段（stageFromRevision，源自 revision.stage），
+  // 写回本轮快照 payload 与项目版本行；绝不把 ContextStage 意图值 resume 当成阶段。
+  // 取不到历史阶段时退回本轮读到的版本行阶段。
+  const restoredStage = intent === 'resume'
+    ? (humanStage((priorSnapshot?.payload as { stageFromRevision?: unknown } | undefined)?.stageFromRevision)
+        ?? humanStage(revision.stage))
+    : null;
+  if (context && restoredStage) context.stageFromRevision = restoredStage;
   let snapshotId: string | null = null;
   if (context) {
+    // P6.1：复用上面已组装的同一份上下文，避免一轮内 build 两次导致起草/快照不一致、IO 翻倍。
     const snap = await snapshotWritingContext({
       ownerId: input.ownerId,
       projectId: input.projectId,
       stage,
+      context,
     }).catch(() => null);
     snapshotId = snap?.snapshot.id ?? null;
   }
@@ -221,7 +243,10 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     config: input.config,
     fetchImpl: input.fetchImpl,
     signal: input.signal,
-    corePointCount: context ? context.confirmedPoints.length + context.corePoints.length : undefined,
+    // 确认信号是同一批观点的佐证，不再与 corePoints 双计；P6.1 直接把完整上下文交给 Handler。
+    corePointCount: context ? context.corePoints.length : undefined,
+    context,
+    resumeSnapshot: priorSnapshot,
   };
   const result = await dispatch(intent, ctx);
 
@@ -272,6 +297,17 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       taskId: task.id,
     }),
   );
+
+  // P6.1：把本轮写作阶段写回项目版本行。resume 用历史快照里的 stageFromRevision，
+  // 不把「resume」这个动作本身当成写作阶段；阶段写入失败只留痕，不丢已落盘消息。
+  const stageToPersist = intent === 'resume' ? (restoredStage ?? humanStage(revision.stage) ?? '未标注阶段') : stage;
+  try {
+    // P6.1：带期望版本走 CAS，避免无保护自增打断驾驶等级切换的版本比对。
+    const stageRevision = await ensureProjectRevision(input.ownerId, input.projectId);
+    await setProjectStage(input.ownerId, input.projectId, stageToPersist, stageRevision.version);
+  } catch (err) {
+    console.error('[orchestrator] 写入写作阶段失败', { projectId: input.projectId, stage: stageToPersist, err });
+  }
 
   // 取消边界（规格 3.4）：中途取消写 agent_tasks.status=cancelled，
   // 已落盘的消息与素材保留，未落盘的生成片段由 chat() 的 abort 丢弃。

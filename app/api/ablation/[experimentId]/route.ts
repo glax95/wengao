@@ -3,7 +3,6 @@ import { NextResponse } from 'next/server';
 import { requireOwnerId } from '@/lib/auth/session';
 import { getChapter } from '@/lib/repo/writing';
 import { listEnabledRules } from '@/lib/repo/rules';
-import { listWorks, listWorkMetrics } from '@/lib/repo/growth';
 import { resolveOwnerConfig } from '@/lib/repo/llm-settings';
 import { resolveConfig } from '@/lib/llm/client';
 import {
@@ -21,7 +20,13 @@ import {
   type ExperimentStatus,
 } from '@/lib/repo/ablation';
 import { analyzeDifference, evaluateDeterministic } from '@/lib/agent/ablation';
-import { getConclusion, getProvenance, refreshConclusionFromEvidence } from '@/lib/repo/ablation-evidence';
+import {
+  getConclusion,
+  getProvenance,
+  incompleteExperimentReason,
+  reachMetricsForExperiment,
+  syncAblationConclusion,
+} from '@/lib/repo/ablation-evidence';
 
 /**
  * 单次消融实验（P5）：GET 取全部对照/评价；POST 按 action 记偏好、生成评价、应用回写、回滚、导出。
@@ -48,30 +53,14 @@ function fail(err: unknown): NextResponse {
   return NextResponse.json({ error: message }, { status: notFound ? 404 : 400 });
 }
 
-/** P6-3：按本规则真实实验/偏好证据推进结论状态，不写回 decidedVariant 或偏好表。 */
+/** P6-3/P6.1：按本规则真实完整实验/偏好证据推进结论状态，不写回 decidedVariant 或偏好表。 */
 async function syncConclusion(
   ownerId: string,
   projectId: string,
   ruleId: string,
 ): Promise<void> {
   try {
-    const [experiments, preferences] = await Promise.all([
-      listExperiments(ownerId, projectId, ruleId),
-      listRulePreferences(ownerId, projectId),
-    ]);
-    const done = experiments.filter((e) => e.status === 'done');
-    const nonMultiDone = done.filter((e) => !e.multiVariable).length;
-    const explicit = preferences.filter(
-      (p) => p.ruleId === ruleId && (p.preference === 'keep' || p.preference === 'drop'),
-    ).length;
-    await refreshConclusionFromEvidence({
-      ownerId,
-      projectId,
-      ruleId,
-      doneExperiments: done.length,
-      nonMultiVariableDone: nonMultiDone,
-      explicitPreferences: explicit,
-    });
+    await syncAblationConclusion(ownerId, projectId, ruleId);
   } catch (err) {
     // 结论状态是辅助证据视图，失败不影响 P5 实验主流程，但必须留痕。
     console.error('[ablation] 推进结论状态失败', { ownerId, projectId, ruleId, err });
@@ -134,6 +123,11 @@ export async function POST(request: Request, { params }: Ctx) {
       if (exp.multiVariable) {
         return NextResponse.json({ error: '多变量实验不可归因，不记录偏好' }, { status: 400 });
       }
+      if (exp.status !== 'done') {
+        return NextResponse.json({ error: '实验尚未完成，不能记录偏好' }, { status: 400 });
+      }
+      const reason = await incompleteExperimentReason(ownerId, body.projectId, exp);
+      if (reason) return NextResponse.json({ error: reason }, { status: 400 });
       const decidedVariant = body.variant === 'undecided' ? '' : body.variant;
       const updated = await setExperimentStatus(ownerId, body.projectId, experimentId, {
         status: exp.status as ExperimentStatus,
@@ -165,6 +159,8 @@ export async function POST(request: Request, { params }: Ctx) {
     }
 
     if (body.action === 'complete') {
+      const reason = await incompleteExperimentReason(ownerId, body.projectId, exp);
+      if (reason) return NextResponse.json({ error: reason }, { status: 400 });
       // 决策只由 preference 写入；complete 仅标记实验完成，不替作者回写偏好。
       const updated = await setExperimentStatus(ownerId, body.projectId, experimentId, {
         status: 'done',
@@ -205,14 +201,13 @@ export async function POST(request: Request, { params }: Ctx) {
         evidence: deterministic.reading.evidence,
         opinionFlag: deterministic.reading.opinionFlag,
       });
-      // 传播维度：只读真实补录数据，无数据如实说暂无，不推断因果。
-      const works = await listWorks(ownerId, body.projectId);
-      const metrics = (
-        await Promise.all(works.map((w) => listWorkMetrics(ownerId, w.id)))
-      ).flat();
-      const reachSummary = metrics.length === 0
-        ? '暂无已补录的传播数据，无法评价这一维度。'
-        : `已补录 ${metrics.length} 条传播指标，仅作参考，不推断规则与传播效果的因果关系。`;
+      // 传播维度：P6.1 只取本实验关联的那一件作品，绝不把同项目其它作品的指标混进来。
+      const { metrics } = await reachMetricsForExperiment(ownerId, body.projectId, exp);
+      const reachSummary = !exp.workId
+        ? '本次实验未关联作品，无法评价传播效果。'
+        : metrics.length === 0
+          ? '这件作品暂无已补录的传播数据，无法评价这一维度。'
+          : `已补录 ${metrics.length} 条传播指标，仅作参考，不推断规则与传播效果的因果关系。`;
       await addEvaluation({
         ownerId,
         projectId: body.projectId,
@@ -233,7 +228,8 @@ export async function POST(request: Request, { params }: Ctx) {
           projectId: body.projectId,
           experimentId,
           dimension: 'author',
-          source: 'author',
+          // 只有确实读到作者偏好才标 author；「尚未表态」是系统陈述，标 system，不冒充作者。
+          source: mine ? 'author' : 'system',
           summary: mine
             ? mine.preference === 'keep'
               ? '作者本次偏好 A 版。'
@@ -249,6 +245,7 @@ export async function POST(request: Request, { params }: Ctx) {
       const config = await resolveOwnerConfig(ownerId).catch(() => resolveConfig());
       const opinion = await analyzeDifference({
         ownerId,
+        projectId: body.projectId,
         config,
         design: {
           ruleId: exp.ruleId,

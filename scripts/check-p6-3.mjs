@@ -137,7 +137,7 @@ try {
   assert(!JSON.stringify(result.provenance).includes('第一段正文') && !JSON.stringify(result.provenance).includes(SECRET), 'provenance 不含完整 Prompt 与密钥');
   // 降级也返回 provenance（状态 degraded），不冒充成功
   const degraded = await generateVariant({
-    ownerId: owner, config: null,
+    ownerId: owner, projectId: project, config: null,
     design: { ruleId, ruleName: '论据充分', hypothesis: 'x', evidenceHints: [] },
     chapter: { idx: 1, title: '', claim: '', body: '正文' }, ideaIds: [idea.id],
   });

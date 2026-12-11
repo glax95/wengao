@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
-import { chat, isConfigured, LLMError, type LLMConfig } from '@/lib/llm/client';
-import { consumeQuota, refundQuota } from '@/lib/llm/quota';
+import { isConfigured, type ChatMessage, type LLMConfig } from '@/lib/llm/client';
+import { promptDigest } from '@/lib/llm/endpoint-security';
+import { invokeModel, invokeStatusOf } from '@/lib/llm/invoke';
 import { checkChapter } from '@/lib/standard/gates';
 import { filterDrafts } from '@/lib/coach/engine';
 import { containsFabricatedNumber } from '@/lib/agent/retrospective';
@@ -15,6 +15,9 @@ import type { WorkMetricRow } from '@/lib/db/schema';
  * - 对照版本必须带 source=ai + trace 才落库；空 trace 不落库。
  * - AI 评价只是 model-opinion，附固定不确定性话术，不给总分、不冒充客观结论。
  * - 模型未配置/额度不足/失败一律降级，不伪造 AI 分析。
+ *
+ * P6.1：所有模型调用统一走 invokeModel（占额/重试/审计/退款）；
+ * provenance 复用 invokeModel 回传的 promptHash 与状态映射，不再各算一套哈希。
  */
 
 export type ChapterSource = { idx: number; title: string; claim: string; body: string };
@@ -103,21 +106,21 @@ export type VariantResult = {
   };
 };
 
-/** 对 Prompt 做稳定哈希，只存摘要不存全文。 */
-function promptFingerprint(system: string, user: string): string {
-  return createHash('sha256').update(JSON.stringify([system, user])).digest('hex');
-}
-
 /**
  * 生成实验版本 B：基于原章内容、结构与素材，只关目标规则。
  * 生成失败/无配置/额度不足时降级，body 为空且 degraded=true，不落库、不冒充。
  */
 export async function generateVariant(input: {
   ownerId: string;
+  projectId: string;
   config: LLMConfig | null;
   design: ExperimentDesign;
   chapter: ChapterSource;
   ideaIds: string[];
+  /** P6.1：素材正文与出处；不能只给 id，否则模型没有可引用的依据 */
+  ideas?: Array<{ id: string; content: string; source: string; sourceRef: string }>;
+  /** P6.1：实验关联的作品，用于传播维度只取该作品的真实指标 */
+  workId?: string | undefined;
   fetchImpl?: typeof fetch | undefined;
   signal?: AbortSignal | undefined;
 }): Promise<VariantResult> {
@@ -133,14 +136,24 @@ export async function generateVariant(input: {
       provider: input.config?.provider ?? '',
       promptHash,
       params: {},
-      conditions: { ideaCount: input.ideaIds.length, chapterIdx: input.chapter.idx },
+      conditions: {
+        ideaCount: input.ideaIds.length,
+        chapterIdx: input.chapter.idx,
+        ...(input.workId ? { workId: input.workId } : {}),
+      },
       generationStatus: status,
     },
   });
   if (!isConfigured(input.config)) return fail('模型未接入，本次只能手动对照', true, 'degraded');
   if (input.ideaIds.length === 0) return fail('没有可引用的素材，先存几条观点再实验', true, 'degraded');
 
-  const sources = input.ideaIds.map((id, i) => `[${i + 1}] ${id}`).join('\n');
+  const ideaById = new Map((input.ideas ?? []).map((item) => [item.id, item]));
+  const sources = input.ideaIds.map((id, i) => {
+    const idea = ideaById.get(id);
+    if (!idea) return `[${i + 1}] id=${id}（未取到素材正文，不能作为依据）`;
+    const origin = idea.sourceRef ? idea.sourceRef : '作者原话';
+    return `[${i + 1}] id=${id} (${idea.source}) ${idea.content.replace(/\s+/g, ' ').slice(0, 240)}（出处：${origin}）`;
+  }).join('\n');
   const system = [
     '你是写作实验助手。基于同一份内容与素材生成一个对照版本，只关闭目标规则，其余主题、观点、素材与结构尽量不变。',
     '严禁新增素材里没有的事实、案例、数字、引用。不要写"实验证明"这类结论。',
@@ -153,97 +166,88 @@ export async function generateVariant(input: {
     '原文正文：',
     input.chapter.body,
     '',
-    '可用素材编号：',
+    '可用素材编号（含正文与出处）：',
     sources,
   ].join('\n');
 
-  const promptHash = promptFingerprint(system, user);
-  const successProv = {
-    model: input.config!.model,
-    provider: input.config!.provider,
-    promptHash,
-    params: { temperature: input.config!.temperature, maxTokens: input.config!.maxTokens },
-    conditions: { ideaCount: input.ideaIds.length, chapterIdx: input.chapter.idx, targetRule: input.design.ruleId },
-    generationStatus: 'ok',
-  };
+  const messages: ChatMessage[] = [
+    { role: 'system', content: system },
+    { role: 'user', content: user },
+  ];
+  const fallbackHash = promptDigest(messages);
 
-  let charged = false;
-  let refunded = false;
-  let quotaDay = '';
-  try {
-    if (input.config!.provider === 'keyless') {
-      const quota = await consumeQuota(input.ownerId, input.config!.provider);
-      if (!quota.allowed) return fail('今天的免密钥额度已用完，可稍后重试或改用自备 Key', true, 'degraded', promptHash);
-      charged = quota.allowed;
-      quotaDay = quota.day;
-    }
-    const refundOnce = async () => {
-      if (!charged || refunded) return;
-      refunded = true;
-      try {
-        await refundQuota(input.ownerId, input.config!.provider, quotaDay);
-      } catch {
-        /* 退款失败不能盖掉原始错误 */
-      }
-    };
-    const result = await chat({
-      config: input.config!,
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: user },
-      ],
-      ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
-      ...(input.signal ? { signal: input.signal } : {}),
-    });
-    const marker = /TRACE:\s*([^\n]+)/i.exec(result.text);
-    const rawIds = marker?.[1]?.trim() ?? '';
-    const body = (marker ? result.text.slice(0, marker.index) : result.text).trim();
-    if (!body) {
-      await refundOnce();
-      return fail('模型这次没有给出可用正文，本次不落库', true, 'failed', promptHash);
-    }
-    if (!marker || rawIds === '无' || rawIds === '无。') {
-      await refundOnce();
-      return fail('模型没有给出可溯源的 TRACE，本次不落库', true, 'failed', promptHash);
-    }
-    const valid = new Set(input.ideaIds);
-    const trace = [...new Set(rawIds.split(/[,，\s]+/).filter((id) => valid.has(id)))];
-    if (trace.length === 0) {
-      await refundOnce();
-      return fail('TRACE 引用的素材不存在，本次不落库', true, 'failed', promptHash);
-    }
-    // 独立闸门：草稿必须带有效 trace，且不能因驾驶等级放宽。
-    const safe = filterDrafts([
-      { text: body, source: 'ai', trace, role: 'writing-editor', chapterIdx: input.chapter.idx },
-    ]);
-    if (safe.length === 0) {
-      await refundOnce();
-      return fail('草稿未通过来源闸门，本次不落库', true, 'failed', promptHash);
-    }
-    // 多变量检测：对照版本里出现别的规则强迹象即标不可归因。
-    const multiVariable = detectMultiVariable(body, input.design.ruleId, input.ideaIds);
-    return {
-      ok: true,
-      body: safe[0]!.text,
-      trace,
-      multiVariable,
-      degraded: false,
-      reason: '',
-      provenance: successProv,
-    };
-  } catch (err) {
-    const reason =
-      err instanceof LLMError ? err.message : err instanceof Error ? err.message : '模型调用失败';
-    if (charged && !refunded) {
-      refunded = true;
-      try {
-        await refundQuota(input.ownerId, input.config!.provider, quotaDay);
-      } catch {
-        /* 同上 */
-      }
-    }
-    return fail(reason, true, 'failed', promptHash);
+  const invoked = await invokeModel({
+    ownerId: input.ownerId,
+    projectId: input.projectId,
+    purpose: 'ablation-generate',
+    config: input.config!,
+    messages,
+    params: {
+      temperature: input.config!.temperature,
+      maxTokens: input.config!.maxTokens,
+      targetRule: input.design.ruleId,
+      ideaCount: input.ideaIds.length,
+      ...(input.workId ? { workId: input.workId } : {}),
+    },
+    ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+    ...(input.signal ? { signal: input.signal } : {}),
+  });
+
+  if (invoked.kind !== 'success') {
+    const status = invoked.kind === 'unconfigured' || invoked.errorKind === 'rate' ? 'degraded' : 'failed';
+    return fail(invoked.reason ?? invokeStatusOf(invoked.kind), true, status, invoked.promptHash || fallbackHash);
   }
+
+  const marker = /TRACE:\s*([^\n]+)/i.exec(invoked.text);
+  const rawIds = marker?.[1]?.trim() ?? '';
+  const body = (marker ? invoked.text.slice(0, marker.index) : invoked.text).trim();
+  if (!body) {
+    await invoked.markBusinessInvalid('模型这次没有给出可用正文');
+    return fail('模型这次没有给出可用正文，本次不落库', true, 'failed', invoked.promptHash);
+  }
+  if (!marker || rawIds === '无' || rawIds === '无。') {
+    await invoked.markBusinessInvalid('模型没有给出可溯源的 TRACE');
+    return fail('模型没有给出可溯源的 TRACE，本次不落库', true, 'failed', invoked.promptHash);
+  }
+  const valid = new Set(input.ideaIds);
+  const trace = [...new Set(rawIds.split(/[,，\s]+/).filter((id) => valid.has(id)))];
+  if (trace.length === 0) {
+    await invoked.markBusinessInvalid('TRACE 引用的素材不存在');
+    return fail('TRACE 引用的素材不存在，本次不落库', true, 'failed', invoked.promptHash);
+  }
+  // 独立闸门：草稿必须带有效 trace，且不能因驾驶等级放宽。
+  const safe = filterDrafts([
+    { text: body, source: 'ai', trace, role: 'writing-editor', chapterIdx: input.chapter.idx },
+  ]);
+  if (safe.length === 0) {
+    await invoked.markBusinessInvalid('草稿未通过来源闸门');
+    return fail('草稿未通过来源闸门，本次不落库', true, 'failed', invoked.promptHash);
+  }
+  // 多变量检测：对照版本里出现别的规则强迹象即标不可归因。
+  const multiVariable = detectMultiVariable(body, input.design.ruleId, input.ideaIds);
+  return {
+    ok: true,
+    body: safe[0]!.text,
+    trace,
+    multiVariable,
+    degraded: false,
+    reason: '',
+    provenance: {
+      model: input.config!.model,
+      provider: input.config!.provider,
+      promptHash: invoked.promptHash,
+      params: { temperature: input.config!.temperature, maxTokens: input.config!.maxTokens },
+      conditions: {
+        ideaCount: input.ideaIds.length,
+        chapterIdx: input.chapter.idx,
+        targetRule: input.design.ruleId,
+        multiVariable,
+        ...(input.workId ? { workId: input.workId } : {}),
+      },
+      // 实验溯源沿用 P6-3 的 'ok' 口径；审计表仍用 invokeModel 的 success 状态。
+      generationStatus: invoked.kind === 'success' ? 'ok' : invokeStatusOf(invoked.kind),
+    },
+  };
 }
 
 /** 检测是否同时改变了目标以外的规则迹象（保守判定：宁可标多变量，不误判归因）。 */
@@ -262,7 +266,7 @@ function detectMultiVariable(body: string, targetRuleId: string, ideaIds: string
 
 export type DimensionResult = {
   dimension: 'writing' | 'reading' | 'author' | 'reach';
-  source: 'ai' | 'author' | 'platform';
+  source: 'ai' | 'author' | 'platform' | 'system';
   summary: string;
   evidence: string[];
   opinionFlag: boolean;
@@ -295,7 +299,8 @@ export function evaluateDeterministic(input: {
   return {
     writing: {
       dimension: 'writing',
-      source: 'author',
+      // P6.1：这是程序测量，不是作者评价。
+      source: 'system',
       summary:
         changedGates.length > 0
           ? `两版在 ${changedGates.length} 项确定性检测上不同：${changedGates.join('；')}`
@@ -305,7 +310,7 @@ export function evaluateDeterministic(input: {
     },
     reading: {
       dimension: 'reading',
-      source: 'author',
+      source: 'system',
       summary: `原版 ${input.chapter.body.length} 字 / 实验版 ${input.variantBody.length} 字；小标题 ${(input.chapter.body.match(/^##\s/gm) ?? []).length} → ${(input.variantBody.match(/^##\s/gm) ?? []).length}`,
       evidence: ['字数', '小标题数'],
       opinionFlag: false,
@@ -316,6 +321,7 @@ export function evaluateDeterministic(input: {
 /** AI 差异分析：必须标 model-opinion + 不确定性话术；数字先过白名单闸门，调用计入 owner 配额。 */
 export async function analyzeDifference(input: {
   ownerId: string;
+  projectId: string;
   config: LLMConfig | null;
   design: ExperimentDesign;
   original: string;
@@ -325,41 +331,40 @@ export async function analyzeDifference(input: {
   signal?: AbortSignal | undefined;
 }): Promise<DimensionResult | null> {
   if (!isConfigured(input.config)) return null;
-  const quota = await consumeQuota(input.ownerId, input.config!.provider);
-  if (!quota.allowed) return null;
-  try {
-    const result = await chat({
-      config: input.config!,
-      messages: [
-        {
-          role: 'system',
-          content:
-            '你是批判编辑，负责对照两版差异并给出简短意见。禁止给出总分或百分比；禁止使用原文和补录数据里没有的数字；禁止写"实验证明"。输出不超过 200 字。',
-        },
-        {
-          role: 'user',
-          content: `实验关闭的规则：${input.design.ruleName}\n原版：\n${input.original}\n\n实验版：\n${input.variant}`,
-        },
-      ],
-      ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
-      ...(input.signal ? { signal: input.signal } : {}),
-    });
-    if (containsFabricatedNumber(result.text, input.knownMetrics)) {
-      await refundQuota(input.ownerId, input.config!.provider, quota.day);
-      return null;
-    }
-    const summary = `${result.text.trim()}\n（这只是模型评价，不能证明真实读者更喜欢这种写法。）`;
-    return {
-      dimension: 'reading',
-      source: 'ai',
-      summary,
-      evidence: [input.design.ruleId],
-      opinionFlag: true,
-    };
-  } catch {
-    await refundQuota(input.ownerId, input.config!.provider, quota.day);
+  const messages: ChatMessage[] = [
+    {
+      role: 'system',
+      content:
+        '你是批判编辑，负责对照两版差异并给出简短意见。禁止给出总分或百分比；禁止使用原文和补录数据里没有的数字；禁止写"实验证明"。输出不超过 200 字。',
+    },
+    {
+      role: 'user',
+      content: `实验关闭的规则：${input.design.ruleName}\n原版：\n${input.original}\n\n实验版：\n${input.variant}`,
+    },
+  ];
+  const invoked = await invokeModel({
+    ownerId: input.ownerId,
+    projectId: input.projectId,
+    purpose: 'ablation-analysis',
+    config: input.config!,
+    messages,
+    params: { ruleId: input.design.ruleId },
+    ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+    ...(input.signal ? { signal: input.signal } : {}),
+  });
+  if (invoked.kind !== 'success') return null;
+  if (containsFabricatedNumber(invoked.text, input.knownMetrics)) {
+    await invoked.markBusinessInvalid('AI 差异分析引用了未补录数字');
     return null;
   }
+  const summary = `${invoked.text.trim()}\n（这只是模型评价，不能证明真实读者更喜欢这种写法。）`;
+  return {
+    dimension: 'reading',
+    source: 'ai',
+    summary,
+    evidence: [input.design.ruleId],
+    opinionFlag: true,
+  };
 }
 
 export const UNCERTAINTY_NOTE = '这只是模型评价，不能证明真实读者更喜欢这种写法。';

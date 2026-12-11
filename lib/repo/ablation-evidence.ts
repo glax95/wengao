@@ -5,10 +5,18 @@ import {
   ablationConclusions,
   ablationProvenance,
   type AblationConclusionRow,
+  type AblationExperimentRow,
   type AblationProvenanceRow,
+  type WorkMetricRow,
 } from '@/lib/db/schema';
 import { assertOwnsProject } from '@/lib/repo/writing';
-import { requireExperiment } from '@/lib/repo/ablation';
+import {
+  listExperiments,
+  listRulePreferences,
+  listVersions,
+  requireExperiment,
+} from '@/lib/repo/ablation';
+import { getWork, listWorkMetrics } from '@/lib/repo/growth';
 
 /**
  * P6-3 消融溯源与结论仓储。
@@ -112,6 +120,69 @@ export async function getProvenance(
 }
 
 /**
+ * P6.1 实验完整性：A/B 两版齐全、B 成功且带溯源、非多变量的实验才可推进结论。
+ * 放在仓储审计层，路由的 complete/preference 与结论汇总共用同一判定，避免两处口径漂移。
+ * 旧 done 实验不回填、不自动补票。
+ */
+export async function incompleteExperimentReason(
+  ownerId: string,
+  projectId: string,
+  exp: AblationExperimentRow,
+): Promise<string | null> {
+  if (exp.multiVariable) return '多变量实验不可归因，不能作为有效结论';
+  const [versions, provenance] = await Promise.all([
+    listVersions(ownerId, projectId, exp.id),
+    getProvenance(ownerId, projectId, exp.id),
+  ]);
+  const a = versions.find((v) => v.variant === 'A');
+  const b = versions.find((v) => v.variant === 'B');
+  if (!a?.body.trim() || !b?.body.trim()) return '还没有完整的 A/B 两版';
+  if (!Array.isArray(b.trace) || b.trace.length === 0) return 'B 版没有可溯源的素材，不能当作成功生成';
+  if (!provenance || provenance.generationStatus !== 'ok' || !provenance.promptHash.trim()) {
+    return '本实验没有完整的生成溯源，不能推进结论';
+  }
+  return null;
+}
+
+/**
+ * 路由与回归共用的结论汇总：只数完整的非多变量实验，以及挂在完整实验上的明确偏好。
+ * 旧 done / 缺 B / 缺溯源的实验不补票；返回计数供回归断言。
+ */
+export async function syncAblationConclusion(
+  ownerId: string,
+  projectId: string,
+  ruleId: string,
+): Promise<{ doneExperiments: number; nonMultiVariableDone: number; explicitPreferences: number }> {
+  const [experiments, preferences] = await Promise.all([
+    listExperiments(ownerId, projectId, ruleId),
+    listRulePreferences(ownerId, projectId),
+  ]);
+  const done = experiments.filter((e) => e.status === 'done');
+  const flags = await Promise.all(done.map((e) => incompleteExperimentReason(ownerId, projectId, e)));
+  const completeIds = new Set(done.filter((_, i) => flags[i] === null).map((e) => e.id));
+  const completeDone = done.filter((e) => completeIds.has(e.id));
+  const nonMultiVariableDone = completeDone.filter((e) => !e.multiVariable).length;
+  const explicitPreferences = preferences.filter(
+    (p) => p.ruleId === ruleId
+      && (p.preference === 'keep' || p.preference === 'drop')
+      && p.experimentId && completeIds.has(p.experimentId),
+  ).length;
+  await refreshConclusionFromEvidence({
+    ownerId,
+    projectId,
+    ruleId,
+    doneExperiments: completeDone.length,
+    nonMultiVariableDone,
+    explicitPreferences,
+  });
+  return {
+    doneExperiments: completeDone.length,
+    nonMultiVariableDone,
+    explicitPreferences,
+  };
+}
+
+/**
  * 按真实实验/偏好证据重算并推进结论状态；不直接改 decidedVariant 或偏好表。
  * 证据数 = 非多变量且已完成的实验数 + 明确偏好（keep/drop）的实验数。
  * 一次完成只到 preliminary；多次实验与长期偏好才升到 supported/long_term。
@@ -210,6 +281,21 @@ export async function getConclusion(
     )
     .limit(1);
   return row ?? null;
+}
+
+/**
+ * P6.1 传播指标范围：只取实验关联的那一件作品的真实指标。
+ * 未关联、跨项目或越权都返回空，不混入同项目其它作品。
+ */
+export async function reachMetricsForExperiment(
+  ownerId: string,
+  projectId: string,
+  exp: AblationExperimentRow,
+): Promise<{ workId: string | null; metrics: WorkMetricRow[] }> {
+  if (!exp.workId) return { workId: null, metrics: [] };
+  const work = await getWork(ownerId, exp.workId).catch(() => null);
+  if (!work || work.projectId !== projectId) return { workId: exp.workId, metrics: [] };
+  return { workId: exp.workId, metrics: await listWorkMetrics(ownerId, work.id) };
 }
 
 /** 列出某本书所有规则的结论状态。 */

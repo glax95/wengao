@@ -11,6 +11,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import pg from 'pg';
+import { describeConnectionTarget, isProductionConnection } from './db-target.mjs';
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -24,9 +25,10 @@ if (!file || !args.includes('--i-know-this-overwrites')) {
   console.error('用法：node scripts/restore.mjs --file <备份.json> --i-know-this-overwrites');
   process.exit(2);
 }
-const targetHost = new URL(url).hostname;
-if (!['127.0.0.1', 'localhost', '::1', '[::1]'].includes(targetHost) && process.env.ALLOW_PRODUCTION_RESTORE !== '1') {
-  console.error('拒绝恢复到非本机库：确认是灾备演练后，另设 ALLOW_PRODUCTION_RESTORE=1 再执行。');
+// P6.1：与 migrate 共用生产目标判定，覆盖参数 ?host/port/hostaddr 不再能绕过。
+console.log(`[restore] 目标：${describeConnectionTarget(url)}`);
+if (isProductionConnection(url) && process.env.ALLOW_PRODUCTION_RESTORE !== '1') {
+  console.error('拒绝恢复到非本机库或生产库：确认是灾备演练后，另设 ALLOW_PRODUCTION_RESTORE=1 再执行。');
   process.exit(2);
 }
 
