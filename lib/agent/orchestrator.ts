@@ -4,6 +4,7 @@ import {
   addIdeaCard,
   createAgentTask,
   finishAgentTask,
+  getAgentTask,
   listMessages,
   ownsProject,
   ensureProjectRevision,
@@ -21,6 +22,7 @@ import { availableAgents } from '@/lib/agent/roles';
 import { detectIntent, type TurnIntent } from '@/lib/agent/intents';
 import { filterDrafts } from '@/lib/coach/engine';
 import type { LLMConfig } from '@/lib/llm/client';
+import { LLMError } from '@/lib/llm/client';
 import {
   handleCapture,
   handleOutline,
@@ -51,6 +53,19 @@ import { handoffFromContext, persistHandoff } from '@/lib/agent/handoffs';
 /** P6.1：只认人类写作阶段；ContextStage 意图值（尤其 resume）不是阶段，不得写回版本行。 */
 function humanStage(value: unknown): string | null {
   return typeof value === 'string' && value.trim() && value !== 'resume' ? value : null;
+}
+
+/**
+ * P8.2：把异常分类成可安全展示的类别与摘要，绝不把密钥/完整 Prompt/连接串/堆栈回传前端。
+ * 只保留白名单类别，其余统一归 handler。
+ */
+function classifyTaskError(err: unknown): { errorKind: string; summary: string } {
+  if (err instanceof LLMError) {
+    const kind = ['auth', 'rate', 'server', 'network', 'config', 'empty', 'aborted'].includes(err.kind)
+      ? err.kind : 'model';
+    return { errorKind: kind, summary: `模型调用未完成（${kind}），已保留已完成的内容，可重试。` };
+  }
+  return { errorKind: 'handler', summary: '本轮处理中断，已保留作者原话与已保存的内容，请重试。' };
 }
 
 const ROUTE: Record<TurnIntent, AgentRole> = {
@@ -92,6 +107,8 @@ export type TurnResult = {
   needsConfirmation?: boolean;
   /** P7：结构编辑本轮的章节提议（已落 outline_proposals），透传给前端展示/确认 */
   proposedOutline?: OutlineProposalChapter[] | undefined;
+  /** P8.3：本轮创建的 Agent 任务 id，供幂等记录关联；L0 无任务为 null */
+  taskId?: string | null;
 };
 
 export async function runTurn(input: TurnInput): Promise<TurnResult> {
@@ -142,7 +159,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         content: chiefNote(intent, level, null),
       }),
     );
-    return { messages, addedIdeas, intent, level, agentRole: null, degraded: false, degradedReason: null };
+    return { messages, addedIdeas, intent, level, agentRole: null, degraded: false, degradedReason: null, taskId: null };
   }
 
   // P6-2：L1+ 每轮组装一次统一写作上下文并落快照。L0 早退路径不写快照、不写交接。
@@ -192,6 +209,9 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     taskInput: { intent, chars: text.length, contextSnapshotId: snapshotId },
   });
 
+  // P8.2：任务一旦创建，后续任意步骤抛错都必须进入终态；settled 标记正常收尾已完成，避免重复迁移。
+  let settled = false;
+  try {
   const allowed = availableAgents(level).some((a) => a.role === target);
   if (!allowed) {
     const note = `这句话原本该交给${AGENT_ROLE_LABELS[target]}，但当前是 ${level}，该角色不介入。调高驾驶等级即可。`;
@@ -214,7 +234,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       status: 'done',
       output: { intent, routed: false, reason: 'level-too-low' },
     });
-    return { messages, addedIdeas, intent, level, agentRole: null, degraded: false, degradedReason: null };
+    settled = true;
+    return { messages, addedIdeas, intent, level, agentRole: null, degraded: false, degradedReason: null, taskId: task.id };
   }
 
   // P6-2 起草前确认：观点或结构为空时，主编在说明里附一条核对提示（不阻断本轮）。
@@ -356,6 +377,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     taskId: task.id,
     expectedVersion: task.version,
     status: cancelled ? 'cancelled' : 'done',
+    ...(cancelled ? { errorKind: 'aborted' } : {}),
     output: {
       intent,
       routed: true,
@@ -365,6 +387,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       cancelled,
     },
   });
+  settled = true;
 
   return {
     messages,
@@ -377,7 +400,35 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     cancelled,
     needsConfirmation,
     proposedOutline: result.proposedOutline,
+    taskId: task.id,
   };
+  } catch (err) {
+    // P8.2：异常路径统一失败收尾。读回最新版本走 CAS，避免覆盖并发更新；
+    // 已落库的用户消息与思想对象不动，只把任务标为终态并记录安全摘要。
+    if (!settled) {
+      const { errorKind, summary } = classifyTaskError(err);
+      const aborted = input.signal?.aborted === true;
+      try {
+        const current = await getAgentTask(input.ownerId, input.projectId, task.id);
+        if (current && current.version === task.version && current.status === 'running') {
+          await finishAgentTask({
+            ownerId: input.ownerId,
+            projectId: input.projectId,
+            taskId: task.id,
+            expectedVersion: task.version,
+            status: aborted ? 'cancelled' : 'failed',
+            errorKind: aborted ? 'aborted' : errorKind,
+            error: summary,
+            output: { intent, routed: false, failedStage: 'orchestrator' },
+          });
+        }
+      } catch (finishErr) {
+        // 收尾本身失败只留痕：僵尸回收会在阈值后兜底标 failed，绝不自动重放 LLM。
+        console.error('[orchestrator] 任务失败收尾写入失败', { taskId: task.id, finishErr });
+      }
+    }
+    throw err;
+  }
 }
 
 async function dispatch(intent: TurnIntent, ctx: HandlerContext): Promise<HandlerResult> {

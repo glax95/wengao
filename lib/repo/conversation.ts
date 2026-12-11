@@ -144,14 +144,19 @@ export async function listAgentTasks(ownerId: string, projectId: string): Promis
     .orderBy(desc(agentTasks.createdAt));
 }
 
-/** 创建一条运行中的 Agent 任务，供长任务状态机追踪。 */
+/**
+ * 创建一条运行中的 Agent 任务，供长任务状态机追踪。
+ * P8.2：写 startedAt/heartbeatAt，接受可选 turnId；任务从创建起就有活动时间戳，供僵尸检测判定。
+ */
 export async function createAgentTask(input: {
   ownerId: string;
   projectId: string;
   agentRole: string;
   taskInput?: Record<string, unknown>;
+  turnId?: string | undefined;
 }): Promise<AgentTaskRow> {
   await requireProject(input.ownerId, input.projectId);
+  const now = new Date();
   const rows = await db
     .insert(agentTasks)
     .values({
@@ -160,6 +165,9 @@ export async function createAgentTask(input: {
       agentRole: input.agentRole,
       input: input.taskInput ?? {},
       status: 'running',
+      turnId: input.turnId ?? null,
+      startedAt: now,
+      heartbeatAt: now,
     })
     .returning();
   const row = rows[0];
@@ -168,17 +176,27 @@ export async function createAgentTask(input: {
 }
 
 /**
- * 带版本比对的任务状态更新：期望版本不匹配就抛错，由上层保留双方内容并提示冲突。
- * 这是规格 2.3 的「project_revisions 版本比对 + 消息 id 唯一约束」在任务层的落点。
+ * P8.2：任务状态机统一入口。所有状态迁移必须走这里，Handler 不自己拼状态 SQL。
+ * 合法迁移：pending→running/cancelled；running→done/failed/cancelled；终态不可再迁移。
+ * 带 CAS（版本条件），并发下只有一个迁移成功。
  */
-export async function finishAgentTask(input: {
+const TASK_TRANSITIONS: Record<string, string[]> = {
+  pending: ['running', 'cancelled'],
+  running: ['done', 'failed', 'cancelled'],
+  done: [],
+  failed: [],
+  cancelled: [],
+};
+
+export async function transitionAgentTask(input: {
   ownerId: string;
   projectId: string;
   taskId: string;
   expectedVersion: number;
-  status: 'done' | 'cancelled' | 'failed';
+  status: 'pending' | 'running' | 'done' | 'cancelled' | 'failed';
   output?: Record<string, unknown>;
   error?: string;
+  errorKind?: string;
 }): Promise<AgentTaskRow> {
   await requireProject(input.ownerId, input.projectId);
   return db.transaction(async (tx) => {
@@ -196,13 +214,20 @@ export async function finishAgentTask(input: {
     const task = rows[0];
     if (!task) throw new Error('找不到该任务');
     if (task.version !== input.expectedVersion) throw new Error('任务已被其他 Agent 更新，冲突待处理');
-    // CAS：update 带版本条件，并发下只有一个事务能成功，避免两个都读 v0 后双写 v1。
+    const allowed = TASK_TRANSITIONS[task.status] ?? [];
+    if (!allowed.includes(input.status)) {
+      throw new Error(`任务状态 ${task.status} 不允许迁移到 ${input.status}`);
+    }
+    const isTerminal = input.status === 'done' || input.status === 'failed' || input.status === 'cancelled';
     const updated = await tx
       .update(agentTasks)
       .set({
         status: input.status,
         output: input.output ?? task.output,
         error: input.error ?? '',
+        errorKind: input.errorKind ?? null,
+        finishedAt: isTerminal ? new Date() : task.finishedAt,
+        heartbeatAt: new Date(),
         version: sql`${agentTasks.version} + 1`,
         updatedAt: new Date(),
       })
@@ -219,6 +244,121 @@ export async function finishAgentTask(input: {
     if (!row) throw new Error('任务已被其他 Agent 更新，冲突待处理');
     return row;
   });
+}
+
+/** 心跳：只更新活动时间，不改状态、不递增版本（避免与终态 CAS 冲突）。 */
+export async function heartbeatAgentTask(
+  ownerId: string,
+  projectId: string,
+  taskId: string,
+): Promise<boolean> {
+  await requireProject(ownerId, projectId);
+  const rows = await db
+    .update(agentTasks)
+    .set({ heartbeatAt: new Date(), updatedAt: new Date() })
+    .where(
+      and(
+        eq(agentTasks.id, taskId),
+        eq(agentTasks.projectId, projectId),
+        eq(agentTasks.ownerId, ownerId),
+        eq(agentTasks.status, 'running'),
+      ),
+    )
+    .returning({ id: agentTasks.id });
+  return rows.length > 0;
+}
+
+/**
+ * 带版本比对的任务状态更新：期望版本不匹配就抛错，由上层保留双方内容并提示冲突。
+ * 这是规格 2.3 的「project_revisions 版本比对 + 消息 id 唯一约束」在任务层的落点。
+ */
+export async function finishAgentTask(input: {
+  ownerId: string;
+  projectId: string;
+  taskId: string;
+  expectedVersion: number;
+  status: 'done' | 'cancelled' | 'failed';
+  output?: Record<string, unknown>;
+  error?: string;
+  /** P8.2：失败类别（handler/network/model/db/aborted 等），成功可不传 */
+  errorKind?: string;
+}): Promise<AgentTaskRow> {
+  // P8.2：统一走状态机，带终态守卫与 finishedAt/errorKind；签名向后兼容既有调用方。
+  return transitionAgentTask({
+    ownerId: input.ownerId,
+    projectId: input.projectId,
+    taskId: input.taskId,
+    expectedVersion: input.expectedVersion,
+    status: input.status,
+    ...(input.output !== undefined ? { output: input.output } : {}),
+    ...(input.error !== undefined ? { error: input.error } : {}),
+    ...(input.errorKind !== undefined ? { errorKind: input.errorKind } : {}),
+  });
+}
+
+/** 读取一条任务；归属不符返回 null，不抛错。供异常收尾与状态查询使用。 */
+export async function getAgentTask(
+  ownerId: string,
+  projectId: string,
+  taskId: string,
+): Promise<AgentTaskRow | null> {
+  await requireProject(ownerId, projectId);
+  const rows = await db
+    .select()
+    .from(agentTasks)
+    .where(
+      and(
+        eq(agentTasks.id, taskId),
+        eq(agentTasks.projectId, projectId),
+        eq(agentTasks.ownerId, ownerId),
+      ),
+    )
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+/**
+ * P8.2 僵尸任务回收：超过阈值仍 running 的任务标记为 failed(error_kind=stale)，
+ * 绝不重新调用 LLM、不重放生成；只处理 running，已终态任务不受影响。
+ * 返回被标记的任务数。阈值可注入，默认 15 分钟。
+ */
+export async function reclaimStaleTasks(
+  staleMs: number = 15 * 60 * 1000,
+  now: Date = new Date(),
+): Promise<{ reclaimed: number }> {
+  const cutoff = new Date(now.getTime() - staleMs);
+  const stale = await db
+    .select({ id: agentTasks.id, ownerId: agentTasks.ownerId, projectId: agentTasks.projectId })
+    .from(agentTasks)
+    .where(
+      and(
+        eq(agentTasks.status, 'running'),
+        sql`${agentTasks.heartbeatAt} < ${cutoff}`,
+      ),
+    );
+  let reclaimed = 0;
+  for (const task of stale) {
+    const rows = await db
+      .update(agentTasks)
+      .set({
+        status: 'failed',
+        errorKind: 'stale',
+        error: '任务超时未结束，已标记为失败；如需继续请重新发起。',
+        finishedAt: new Date(),
+        updatedAt: new Date(),
+        version: sql`${agentTasks.version} + 1`,
+      })
+      .where(
+        and(
+          eq(agentTasks.id, task.id),
+          eq(agentTasks.status, 'running'),
+          sql`${agentTasks.heartbeatAt} < ${cutoff}`,
+        ),
+      )
+      .returning({ id: agentTasks.id });
+    if (rows[0]) reclaimed += 1;
+  }
+  return { reclaimed };
 }
 
 /* --------------------------- 思想素材卡 --------------------------- */

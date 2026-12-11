@@ -53,7 +53,10 @@
     "check:ux7-nav": "node scripts/check-ux7-nav.mjs",
     "check:ux7-editor": "node scripts/check-ux7-editor.mjs",
     "check:ux7-density": "node scripts/check-ux7-density.mjs",
-    "check:ux7-mobile": "node scripts/check-ux7-mobile.mjs"
+    "check:ux7-mobile": "node scripts/check-ux7-mobile.mjs",
+    "check:p8-quota": "node scripts/check-p8-quota.mjs",
+    "check:p8-tasks": "node scripts/check-p8-tasks.mjs",
+    "check:p8-idempotency": "node scripts/check-p8-idempotency.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",

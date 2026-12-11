@@ -9,7 +9,7 @@ import {
   type LLMConfig,
   type Provider,
 } from '@/lib/llm/client';
-import { consumeQuota, refundQuota } from '@/lib/llm/quota';
+import { commitReservation, consumeQuota, refundReservation } from '@/lib/llm/quota';
 import { recordLlmCall } from '@/lib/repo/agent-context';
 
 /**
@@ -75,6 +75,8 @@ export type InvokeInput = {
   maxAttempts?: number;
   taskId?: string;
   params?: Record<string, unknown>;
+  /** P8.10：本调用归属的逻辑轮次，写入审计供 turnId 联查 */
+  turnId?: string;
 };
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -82,6 +84,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 /** 统一执行一次模型调用：占额→重试→逐次审计→失败退还，返回五类结果之一。 */
 export async function invokeModel(input: InvokeInput): Promise<InvokeResult> {
   const hash = promptDigest(input.messages);
+  // reservationId 在占额后才知道；审计调用点用展开补齐，不在 baseAudit 固定。
   const baseAudit = {
     ownerId: input.ownerId,
     projectId: input.projectId,
@@ -92,6 +95,11 @@ export async function invokeModel(input: InvokeInput): Promise<InvokeResult> {
     params: input.params ?? {},
     taskId: input.taskId ?? null,
   };
+  let activeReservationId: string | null = null;
+  const withAuditLinks = () => ({
+    ...(activeReservationId ? { reservationId: activeReservationId } : {}),
+    ...(input.turnId ? { turnId: input.turnId } : {}),
+  });
 
   const noopRefund = async () => undefined;
   const noopMark = async () => undefined;
@@ -104,23 +112,42 @@ export async function invokeModel(input: InvokeInput): Promise<InvokeResult> {
     };
   }
   const config = input.config;
+  // P8.1：accepted 才是「本次是否占到额度」；allowed 是占额后的余量，最后一格时为 false 但仍应调用。
   const quota = await consumeQuota(input.ownerId, config.provider as Provider);
-  if (!quota.allowed) {
+  if (!quota.accepted) {
     return {
       kind: 'call_failed', text: '', reason: quota.reason ?? '额度不足', errorKind: 'rate',
       promptHash: hash, attempts: 0, refund: noopRefund, markBusinessInvalid: noopMark,
     };
   }
+  const reservationId = quota.reservationId;
+  activeReservationId = reservationId;
 
-  let refunded = false;
+  // P8.1：退款幂等在数据库层（reservation 状态条件迁移），不再依赖进程内布尔。
+  // 双重保险：闭包内 still 保留一次性标记，减少重复写库；真正兜底是 refundReservation 的 WHERE status。
+  let refundAttempted = false;
   const refund = async () => {
-    if (refunded) return;
-    refunded = true;
+    if (refundAttempted) return;
+    refundAttempted = true;
+    if (!reservationId) return; // custom 或历史路径无预留，无需退
     try {
-      await refundQuota(input.ownerId, config.provider, quota.day);
+      await refundReservation(input.ownerId, reservationId);
     } catch (err) {
-      console.error('[invokeModel] 配额退还失败，需人工补退', {
-        ownerId: input.ownerId, provider: config.provider, day: quota.day, err,
+      console.error('[invokeModel] 配额退还失败，需 GC 兜底', {
+        ownerId: input.ownerId, provider: config.provider, reservationId, day: quota.day, err,
+      });
+    }
+  };
+  // 调用成功即结算为 committed，避免被过期 GC 误退；业务未采纳时 refund 再从 committed 退回。
+  let committed = false;
+  const commit = async () => {
+    if (committed || !reservationId) return;
+    committed = true;
+    try {
+      await commitReservation(input.ownerId, reservationId);
+    } catch (err) {
+      console.error('[invokeModel] 预留结算失败，GC 可能按超时退还', {
+        ownerId: input.ownerId, reservationId, err,
       });
     }
   };
@@ -145,12 +172,15 @@ export async function invokeModel(input: InvokeInput): Promise<InvokeResult> {
       const result = await chat(options);
       await recordLlmCall({
         ...baseAudit,
+        ...withAuditLinks(),
         status: 'success',
         errorKind: null,
         usage: result.usage ? (result.usage as unknown as Record<string, unknown>) : null,
         latencyMs: Date.now() - started,
         attempt,
       }).catch(() => undefined);
+      // 模型确有返回：结算预留为 committed，避免超时 GC 误退；业务未采纳再由 markBusinessInvalid 退。
+      await commit();
       let marked = false;
       const markBusinessInvalid = async (reason: string) => {
         if (marked) return;
@@ -158,6 +188,7 @@ export async function invokeModel(input: InvokeInput): Promise<InvokeResult> {
         // append-only：原 success 行表示模型确有返回，这条表示业务未采纳。
         await recordLlmCall({
           ...baseAudit,
+          ...withAuditLinks(),
           status: 'business_invalid',
           errorKind: 'business_invalid',
           params: { ...baseAudit.params, reason: reason.slice(0, 300) },
@@ -172,6 +203,7 @@ export async function invokeModel(input: InvokeInput): Promise<InvokeResult> {
       lastError = le;
       await recordLlmCall({
         ...baseAudit,
+        ...withAuditLinks(),
         status: le.kind === 'empty' ? 'empty_content' : 'call_failed',
         errorKind: le.kind,
         latencyMs: Date.now() - started,

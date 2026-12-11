@@ -32,6 +32,8 @@ export async function saveContextSnapshot(input: {
   contextHash: string;
   supersedesId?: string | null;
   payload: Record<string, unknown>;
+  /** P8.10：本快照归属的逻辑轮次；不传为 NULL（旧行兼容） */
+  turnId?: string | null;
 }): Promise<WritingContextSnapshotRow> {
   await requireProject(input.ownerId, input.projectId);
   // supersedesId 若指定，必须同 owner+project 且确实存在，防止跨书串联快照。
@@ -58,6 +60,7 @@ export async function saveContextSnapshot(input: {
       contextHash: input.contextHash,
       supersedesId: input.supersedesId ?? null,
       payload: input.payload,
+      turnId: input.turnId ?? null,
     })
     .returning();
   const row = rows[0];
@@ -101,6 +104,8 @@ export async function appendHandoff(input: {
   toRole: string;
   intent: string;
   payload: Record<string, unknown>;
+  /** P8.10：本交接归属的逻辑轮次 */
+  turnId?: string | null;
 }): Promise<AgentHandoffRow> {
   await requireProject(input.ownerId, input.projectId);
   // taskId 必须属于同一 owner+project，防止跨书交接串味。
@@ -126,6 +131,7 @@ export async function appendHandoff(input: {
       toRole: input.toRole,
       intent: input.intent,
       payload: input.payload,
+      turnId: input.turnId ?? null,
     })
     .returning();
   const row = rows[0];
@@ -169,6 +175,10 @@ export type LlmCallAudit = {
   latencyMs: number;
   attempt: number;
   taskId?: string | null;
+  /** P8.1：本次逻辑调用对应的配额预留 id */
+  reservationId?: string | null;
+  /** P8.10：本调用归属的逻辑轮次 */
+  turnId?: string | null;
 };
 
 /** 追加一条模型调用审计；校验 taskId 归属，不写明文 Key 与完整 Prompt。 */
@@ -206,6 +216,8 @@ export async function recordLlmCall(audit: LlmCallAudit): Promise<LlmCallRow> {
       latencyMs: audit.latencyMs,
       attempt: audit.attempt,
       taskId: audit.taskId ?? null,
+      reservationId: audit.reservationId ?? null,
+      turnId: audit.turnId ?? null,
     })
     .returning();
   const row = rows[0];

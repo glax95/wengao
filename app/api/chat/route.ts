@@ -2,8 +2,13 @@ import { z } from 'zod';
 import { NextResponse } from 'next/server';
 import { requireOwnerId } from '@/lib/auth/session';
 import { resolveOwnerConfig } from '@/lib/repo/llm-settings';
-import { resolveConfig } from '@/lib/llm/client';
+import { resolveConfig, type LLMConfig } from '@/lib/llm/client';
 import { runTurn } from '@/lib/agent/orchestrator';
+import {
+  beginChatOperation,
+  finishChatOperation,
+} from '@/lib/agent/chat-idempotency';
+import { attachOperationTask } from '@/lib/repo/idempotency';
 import { listMessages, ownsProject } from '@/lib/repo/conversation';
 import { getChapters } from '@/lib/repo/writing';
 import { listEnabledRules } from '@/lib/repo/rules';
@@ -69,8 +74,64 @@ export async function POST(request: Request) {
     );
   }
 
-  // DB 抖动/未迁移时回落 env 配置，不让整条群聊接口 500（深审 Should Fix）。
+  // P8.3 服务端幂等：同 key 连续/并发提交只执行一次；同 key 不同内容 409；
+  // 已完成原样重放消息，执行中返回可识别的 in_progress。无 key 走旧路径（兼容老前端）。
+  const key = parsed.data.dedupeKey;
+  if (key) {
+    const decision = await beginChatOperation({
+      ownerId,
+      projectId: parsed.data.projectId,
+      text: parsed.data.text,
+      key,
+      resumeFromUserMessageId: parsed.data.resumeFromUserMessageId,
+    });
+    if (decision.decision === 'conflict') {
+      return NextResponse.json(
+        { error: '这条请求的内容与同一编号的上一次提交不同，请使用新的编号重试。' },
+        { status: 409 },
+      );
+    }
+    if (decision.decision === 'in_progress') {
+      return NextResponse.json({ status: 'in_progress', taskId: decision.taskId });
+    }
+    if (decision.decision === 'replay') {
+      const all = await listMessages(ownerId, parsed.data.projectId);
+      const idSet = new Set(decision.messageIds);
+      const rows = idSet.size > 0
+        ? all.filter((m) => idSet.has(m.id))
+        : all.filter((m) => m.dedupeKey === key);
+      return NextResponse.json({
+        status: decision.status === 'done' ? 'done' : decision.status,
+        taskId: decision.taskId,
+        messages: rows.map((m) => ({
+          id: m.id, role: m.role, source: m.source, agentRole: m.agentRole,
+          content: m.content, trace: m.trace, createdAt: m.createdAt.toISOString(),
+        })),
+      });
+    }
+    // proceed：把 operation id 带入 SSE 流，在成功/失败分支结算。
+    const operationId = decision.outcome.state === 'started' ? decision.outcome.record.id : null;
+    return chatStream({
+      request, ownerId, parsed: parsed.data,
+      config: await resolveOwnerConfig(ownerId).catch(() => resolveConfig()),
+      operationId,
+    });
+  }
+
+  // 无幂等键：兼容旧前端，走原路径。
   const config = await resolveOwnerConfig(ownerId).catch(() => resolveConfig());
+  return chatStream({ request, ownerId, parsed: parsed.data, config, operationId: null });
+}
+
+/** 组装群聊 SSE 流；operationId 非空时在收尾结算幂等记录。 */
+function chatStream(input: {
+  request: Request;
+  ownerId: string;
+  parsed: { projectId: string; text: string; dedupeKey?: string | undefined; resumeFromUserMessageId?: string | undefined };
+  config: LLMConfig | null;
+  operationId: string | null;
+}) {
+  const { request, ownerId, parsed, config, operationId } = input;
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -90,22 +151,27 @@ export async function POST(request: Request) {
       try {
         const result = await runTurn({
           ownerId,
-          projectId: parsed.data.projectId,
-          text: parsed.data.text,
+          projectId: parsed.projectId,
+          text: parsed.text,
           config,
           signal: request.signal,
-          dedupeKey: parsed.data.dedupeKey,
-          resumeFromUserMessageId: parsed.data.resumeFromUserMessageId,
+          dedupeKey: parsed.dedupeKey,
+          resumeFromUserMessageId: parsed.resumeFromUserMessageId,
         });
+        // P8.3：把任务 id 回填幂等记录，供 in_progress 重复请求识别原任务。
+        if (operationId && result.taskId) {
+          await attachOperationTask(operationId, result.taskId).catch(() => undefined);
+        }
+        const messageIds = result.messages.map((m) => m.id);
         for (const message of result.messages) send('message', message);
         // P5 Q14=A：确定性提示实验机会（不调模型、L0 不打扰、一轮最多一次）。
         // 提示失败不能影响主对话，故整段吞错。
         if (!closed && result.level !== 'L0') {
           try {
-            const chapters = await getChapters(parsed.data.projectId);
+            const chapters = await getChapters(parsed.projectId);
             const chapter = chapters.find((c) => c.body.trim().length > 0);
             if (chapter) {
-              const rules = await listEnabledRules(ownerId, parsed.data.projectId);
+              const rules = await listEnabledRules(ownerId, parsed.projectId);
               const offer = findExperimentOpportunity(
                 rules.map((r) => ({ ...r, enabled: true })),
                 { idx: chapter.idx, title: chapter.title, claim: chapter.claim, body: chapter.body },
@@ -123,6 +189,15 @@ export async function POST(request: Request) {
           } catch {
             /* 提示是增强项，失败不影响群聊闭环 */
           }
+        }
+        // P8.3：结算幂等记录（取消算 cancelled，正常 done），供同 key 重复请求原样重放。
+        if (operationId) {
+          await finishChatOperation({
+            id: operationId,
+            status: result.cancelled === true ? 'cancelled' : 'done',
+            taskId: result.taskId ?? null,
+            messageIds,
+          }).catch(() => undefined);
         }
         // 断连（取消）时不强推 done：消息已落库，前端重进页面会重新读到。
         if (!closed) {
@@ -147,6 +222,12 @@ export async function POST(request: Request) {
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : '本轮处理失败，请重试';
+        if (operationId) {
+          await finishChatOperation({
+            id: operationId, status: 'failed', taskId: null, messageIds: [],
+            error: message.slice(0, 300),
+          }).catch(() => undefined);
+        }
         send('error', { message });
       } finally {
         request.signal.removeEventListener('abort', onAbort);

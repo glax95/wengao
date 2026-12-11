@@ -190,6 +190,8 @@ export const messages = pgTable(
     targetChapterId: uuid('target_chapter_id').references(() => chapters.id, { onDelete: 'set null' }),
     /** UX-7.1：请求级幂等键；NULL 不参与部分唯一索引 */
     dedupeKey: text('dedupe_key'),
+    /** P8.10：一轮对话的统一追踪 id */
+    turnId: uuid('turn_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
@@ -218,12 +220,21 @@ export const agentTasks = pgTable(
     error: text('error').notNull().default(''),
     /** 并发版本：写入前比对，冲突保留双方 */
     version: integer('version').notNull().default(0),
+    /** P8.10：一个逻辑轮次贯穿消息/任务/快照/交接/调用 */
+    turnId: uuid('turn_id'),
+    /** P8.2：创建/最近活动/结束时间与失败类别 */
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    heartbeatAt: timestamp('heartbeat_at', { withTimezone: true }),
+    errorKind: text('error_kind'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
     index('agent_tasks_project_idx').on(t.projectId),
     index('agent_tasks_owner_idx').on(t.ownerId),
+    index('agent_tasks_stale_idx').on(t.status, t.heartbeatAt),
+    index('agent_tasks_turn_idx').on(t.turnId),
   ],
 );
 
@@ -251,6 +262,8 @@ export const ideaCards = pgTable(
     status: text('status').notNull().default('pending'),
     /** P7 作者确认关联到的具体消息 id；旧卡为空串 */
     confirmedRef: text('confirmed_ref').notNull().default(''),
+    /** P8.10：产生这张卡的轮次 */
+    turnId: uuid('turn_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
@@ -401,6 +414,64 @@ export const llmQuotas = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [uniqueIndex('llm_quotas_owner_day_unique').on(t.ownerId, t.day)],
+);
+
+/**
+ * P8.1 额度预留：reserved/committed/refunded/expired 四态，状态迁移走条件 UPDATE。
+ * 一次逻辑模型调用一条；跨 UTC 零点退款按本行 day，不按当前日期。
+ */
+export const llmQuotaReservations = pgTable(
+  'llm_quota_reservations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    /** 占额当日 YYYY-MM-DD */
+    day: text('day').notNull(),
+    /** keyless（custom 不占额不写本表） */
+    kind: text('kind').notNull().default('keyless'),
+    /** 可选业务幂等键 */
+    reservationKey: text('reservation_key'),
+    /** reserved | committed | refunded | expired */
+    status: text('status').notNull().default('reserved'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    committedAt: timestamp('committed_at', { withTimezone: true }),
+    refundedAt: timestamp('refunded_at', { withTimezone: true }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('llm_quota_reservations_owner_day_idx').on(t.ownerId, t.day),
+    index('llm_quota_reservations_status_expires_idx').on(t.status, t.expiresAt),
+    uniqueIndex('llm_quota_reservations_key_unique')
+      .on(t.ownerId, t.reservationKey)
+      .where(sql`${t.reservationKey} is not null`),
+  ],
+);
+
+/**
+ * P8.3 服务端幂等记录：owner + operation + opKey 唯一。
+ * 同 key 同摘要返回原状态；同 key 不同摘要 409；清理记录不删业务数据。
+ */
+export const idempotencyOperations = pgTable(
+  'idempotency_operations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    operation: text('operation').notNull(),
+    opKey: text('op_key').notNull(),
+    requestHash: text('request_hash').notNull(),
+    /** in_progress | done | failed | cancelled */
+    status: text('status').notNull().default('in_progress'),
+    taskId: uuid('task_id'),
+    resultRef: jsonb('result_ref').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    error: text('error').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('idempotency_operations_unique').on(t.ownerId, t.operation, t.opKey),
+    index('idempotency_operations_owner_created_idx').on(t.ownerId, t.createdAt),
+  ],
 );
 
 /** 项目版本：并发写入比对用，按项目单调递增。 */
@@ -554,6 +625,8 @@ export const writingContextSnapshots = pgTable(
     /** 纠正/覆盖时指向上一版快照；空表示首版 */
     supersedesId: uuid('supersedes_id'),
     payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    /** P8.10：本快照归属的逻辑轮次 */
+    turnId: uuid('turn_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
@@ -574,6 +647,8 @@ export const agentHandoffs = pgTable(
     toRole: text('to_role').notNull(),
     intent: text('intent').notNull(),
     payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    /** P8.10：本交接归属的逻辑轮次 */
+    turnId: uuid('turn_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
@@ -606,6 +681,10 @@ export const llmCalls = pgTable(
     latencyMs: integer('latency_ms').notNull().default(0),
     attempt: integer('attempt').notNull().default(1),
     taskId: uuid('task_id'),
+    /** P8.1：本次逻辑调用对应的配额预留 */
+    reservationId: uuid('reservation_id'),
+    /** P8.10：本调用归属的逻辑轮次 */
+    turnId: uuid('turn_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
@@ -737,6 +816,8 @@ export type WorkRow = typeof works.$inferSelect;
 export type WorkMetricRow = typeof workMetrics.$inferSelect;
 export type GrowthExperimentRow = typeof growthExperiments.$inferSelect;
 export type LlmQuotaRow = typeof llmQuotas.$inferSelect;
+export type LlmQuotaReservationRow = typeof llmQuotaReservations.$inferSelect;
+export type IdempotencyOperationRow = typeof idempotencyOperations.$inferSelect;
 export type ProjectRevisionRow = typeof projectRevisions.$inferSelect;
 export type LlmSettingRow = typeof llmSettings.$inferSelect;
 export type RuleMetaRow = typeof ruleMeta.$inferSelect;
