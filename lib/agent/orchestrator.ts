@@ -165,7 +165,13 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     ? (humanStage((priorSnapshot?.payload as { stageFromRevision?: unknown } | undefined)?.stageFromRevision)
         ?? humanStage(revision.stage))
     : null;
-  if (context && restoredStage) context.stageFromRevision = restoredStage;
+  // P6.1：快照记录的是「本轮结束后」的写作阶段，而不是本轮开始时读到的版本行阶段。
+  // 否则起草轮把版本行从 outline 推到 draft，但快照仍写 outline，下一次 resume 会读回旧阶段。
+  // resume 沿用历史快照里的阶段；非 resume 用本轮路由阶段，与下面写回版本行的值保持一致。
+  const stageToPersist = intent === 'resume'
+    ? (restoredStage ?? humanStage(revision.stage) ?? '未标注阶段')
+    : stage;
+  if (context) context.stageFromRevision = stageToPersist;
   let snapshotId: string | null = null;
   if (context) {
     // P6.1：复用上面已组装的同一份上下文，避免一轮内 build 两次导致起草/快照不一致、IO 翻倍。
@@ -333,7 +339,6 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
 
   // P6.1：把本轮写作阶段写回项目版本行。resume 用历史快照里的 stageFromRevision，
   // 不把「resume」这个动作本身当成写作阶段；阶段写入失败只留痕，不丢已落盘消息。
-  const stageToPersist = intent === 'resume' ? (restoredStage ?? humanStage(revision.stage) ?? '未标注阶段') : stage;
   try {
     // P6.1：带期望版本走 CAS，避免无保护自增打断驾驶等级切换的版本比对。
     const stageRevision = await ensureProjectRevision(input.ownerId, input.projectId);

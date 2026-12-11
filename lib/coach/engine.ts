@@ -14,7 +14,7 @@ import { DEFAULT_RULES } from '@/lib/standard/default-rules';
 import { ruleById, type EditorialRule } from '@/lib/standard/rules';
 import { countHan, splitParagraphs, type GateReport } from '@/lib/standard/gates';
 import { QUESTION_BANK, type QuestionItem, type QuestionTag } from '@/lib/coach/questions';
-import { allowsDraft, type DraftSuggestion } from '@/lib/agent/types';
+import { allowsDraft, type DraftSuggestion, type DriveLevel } from '@/lib/agent/types';
 
 export type CoachProject = {
   id: string;
@@ -148,7 +148,7 @@ export function buildBrief(input: {
   chapterCount: number;
   rules?: EditorialRule[];
   /** 驾驶等级；仅用于决定是否接纳注入草稿，不影响默认判定链路 */
-  driveLevel?: import('@/lib/agent/types').DriveLevel;
+  driveLevel?: DriveLevel;
   /** 由外部 Agent 注入的建议段落；引擎不生成，只按来源纪律过滤 */
   drafts?: DraftSuggestion[];
 }): CoachBrief {

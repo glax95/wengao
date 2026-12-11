@@ -42,6 +42,13 @@ function parseDone(body) {
   try { return JSON.parse(match[1]); } catch { return null; }
 }
 
+// UX-7.4/7.5 后工作台标题改为自然中文，移动端三视图补齐 tabpanel；
+// 这里验真实结构与当前文案，不再匹配已退役的仪器标签。
+function hasWorkbenchThreeColumns(html) {
+  return ['和主编聊聊', '想到了什么', 'id="mobile-panel-outline"', 'id="mobile-panel-chat"', 'id="mobile-panel-ideas"']
+    .every((marker) => html.includes(marker));
+}
+
 async function chat(text) {
   const res = await fetch(`${base}/api/chat`, {
     method: 'POST',
@@ -148,12 +155,12 @@ try {
     headers: { cookie, 'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/120' },
   });
   const dHtml = await desktop.text();
-  assert(desktop.status === 200 && dHtml.includes('主对话空间') && dHtml.includes('动态工作区'), '桌面工作台三栏渲染');
+  assert(desktop.status === 200 && hasWorkbenchThreeColumns(dHtml), '桌面工作台三栏渲染');
   const mobile = await fetch(`${base}/studio/${project}/workbench`, {
     headers: { cookie, 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148' },
   });
   const mHtml = await mobile.text();
-  assert(mobile.status === 200 && mHtml.includes('主对话空间') && mHtml.includes('动态工作区'), '移动端工作台三栏可达');
+  assert(mobile.status === 200 && hasWorkbenchThreeColumns(mHtml), '移动端工作台三栏可达');
   const css = readFileSync('app/globals.css', 'utf8');
   assert(
     /\.nav\s*\{[^}]*width:\s*100%/.test(css) && /\.site-header-inner\s*\{[^}]*height:\s*auto/.test(css),

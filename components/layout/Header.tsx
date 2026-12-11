@@ -17,16 +17,16 @@ export function Header() {
           </span>
           问稿
         </Link>
-        <span className="brand-sub">WENGAO / COACH</span>
+        <span className="brand-sub">写作工作台</span>
         <nav className="nav" aria-label="主导航">
           <Link href="/standards" className="nav-hide" data-active={active('/standards')}>
-            01 预置规则
+            写作标准
           </Link>
           <Link href="/about" className="nav-hide" data-active={active('/about')}>
-            02 它怎么想
+            关于问稿
           </Link>
           <Link href="/settings" className="nav-hide" data-active={active('/settings')}>
-            03 设置
+            设置
           </Link>
           <Link href="/studio" className="nav-cta" data-active={active('/studio')}>
             我的稿子

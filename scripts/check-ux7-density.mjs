@@ -18,6 +18,8 @@ const layout = read('app/studio/[id]/layout.tsx');
 const page = read('app/studio/[id]/workbench/page.tsx');
 const panel = read('components/features/WorkPanel.tsx');
 const chat = read('components/features/ChatWorkspace.tsx');
+const header = read('components/layout/Header.tsx');
+const footer = read('components/layout/Footer.tsx');
 
 // 1) 标题唯一：布局有且仅有一个 h1，工作台不再渲染第二个项目标题。
 assert((layout.match(/<h1\b/g) ?? []).length === 1, '布局只有一个 h1 项目标题');
@@ -33,7 +35,9 @@ for (const [file, name] of [[chat, 'ChatWorkspace'], [panel, 'WorkPanel'], [page
 }
 assert(/和主编聊聊/.test(chat), '对话区用自然中文标题');
 assert(/想到了什么/.test(panel), '工作区用自然中文标题');
-ok('主流程仪器标签改为自然中文');
+assert(!/WENGAO \/|0[123] 预|0[123] 它/.test(header + footer), '全站页头页脚无英文仪器标签与旧阶段编号');
+assert(/写作标准|关于问稿/.test(header) && /无依据不落库/.test(footer), '页头页脚用自然中文且保留三条纪律');
+ok('主流程与全站页头页脚仪器标签改为自然中文');
 
 // 3) 导航与主要按钮不普遍套等宽字体。
 assert(!/fontFamily: 'var\(--font-mono\)'/.test(panel), '工作区切换按钮不用等宽字体');

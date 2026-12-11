@@ -53,7 +53,10 @@ try {
 
   const wb = await fetch(`${base}/studio/${project}/workbench`, { headers: { cookie }, redirect: 'manual' });
   const html = await wb.text();
-  if (wb.status !== 200 || !html.includes('主对话空间') || !html.includes('动态工作区')) {
+  // UX-7.4/7.5 后工作台改用自然中文标题与三视图 tabpanel，旧的仪器标签已退役。
+  const workbenchReady = ['和主编聊聊', '想到了什么', 'id="mobile-panel-outline"', 'id="mobile-panel-chat"', 'id="mobile-panel-ideas"']
+    .every((marker) => html.includes(marker));
+  if (wb.status !== 200 || !workbenchReady) {
     fail(`工作台渲染异常：status=${wb.status}`);
   } else {
     ok('真实会话工作台三栏与驾驶控件渲染正常');

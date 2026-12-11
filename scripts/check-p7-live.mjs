@@ -174,7 +174,8 @@ try {
     assert(resumeTurn.intent === 'resume', 'E: 继续写作被识别为 resume', `intent=${resumeTurn.intent}`);
     const resumeText = resumeTurn.messages.map((m) => m.content).join('\n');
     assert(resumeText.includes('P7冒烟D-大纲到写作'), 'E: 接回的是暂停前同一篇文章');
-    assert(resumeText.includes('第 draft 阶段'), 'E: 恢复到暂停前的写作阶段，不是 resume 或错误阶段');
+    assert(resumeText.includes('第 draft 阶段'), 'E: 恢复到暂停前的写作阶段，不是 resume 或错误阶段',
+      resumeText.slice(0, 200).replace(/\s+/g, ' '));
     assert(resumeText.includes('第一章（用户改过）'), 'E: 恢复说明带出暂停前的具体章节');
     assert(!hasDraft(resumeTurn.messages), 'E: 恢复轮只恢复上下文，不擅自重新起草');
     const { rows: newestSnap } = await client.query(
@@ -182,7 +183,8 @@ try {
       [pD],
     );
     assert(newestSnap[0]?.stage === 'resume' && newestSnap[0]?.payload?.stageFromRevision === 'draft',
-      'E: 恢复快照区分 ContextStage=resume 与真实写作阶段 draft');
+      'E: 恢复快照区分 ContextStage=resume 与真实写作阶段 draft',
+      `stage=${newestSnap[0]?.stage}/from=${newestSnap[0]?.payload?.stageFromRevision}`);
     const { rows: chaptersAfterResume } = await client.query(
       'SELECT idx,title FROM chapters WHERE project_id=$1 ORDER BY idx',
       [pD],

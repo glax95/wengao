@@ -58,6 +58,7 @@ function degradedText(error: string): string {
   return `主编这轮没能接话：${error}。作者首句已原样保留；这条说明不是主编的回应。`;
 }
 
+/** 主编首轮专用回应：复用作者原话只追问，不落新首句；无模型配置时诚实降级不伪造 AI 回复。 */
 export async function runFirstResponse(input: FirstResponseInput): Promise<FirstResponseResult> {
   if (!(await ownsProject(input.ownerId, input.projectId))) throw new Error('找不到这本稿子');
 

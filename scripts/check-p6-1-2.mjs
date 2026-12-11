@@ -125,6 +125,11 @@ try {
   assert(!authorSection.includes('你刚说的现场细节') && !authorSection.includes('那这个例子的边界条件'),
     '作者原话栏不得混入 AI 教练消息');
   assert(turn.messages.some((m) => m.content.includes('草稿正文')), '有效草稿应落库到消息');
+  // 防回归：快照必须记录本轮结束后的阶段（draft），不能停在轮次开始时的 outline，
+  // 否则下一次 resume 会读回旧阶段并报告「上次停在第 outline 阶段」。
+  const afterDraftSnap = await latestContextSnapshot(owner, project);
+  assert(afterDraftSnap?.stage === 'draft' && afterDraftSnap?.payload?.stageFromRevision === 'draft',
+    '起草轮快照记录本轮结束后阶段 draft，供下一次 resume 正确恢复');
   ok('起草：Handler 真消费 WritingContext，fetch body 含观点/出处/反证/结构/推断');
 
   // 4) resume 读历史快照、不读自己刚写的，并把历史阶段写回项目版本行。

@@ -141,6 +141,6 @@ try {
   }
   await client.query('delete from chapters where project_id = $1', [project]);
   await client.query('delete from projects where id = $1', [project]);
-  await client.query('delete from users where id = any($1::uuid[])', [[owner, other]]);
+  for (const id of [owner, other]) await client.query('delete from users where id = $1', [id]);
   await client.end();
 }

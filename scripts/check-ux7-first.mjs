@@ -259,10 +259,10 @@ try {
     'project_first_runs', 'draft_adoptions', 'messages', 'agent_tasks', 'llm_calls',
     'project_revisions', 'interviews', 'audits', 'project_rules', 'rule_judgments',
   ]) {
-    await client.query(`delete from ${table} where project_id = any($1::uuid[])`, [projects]);
+    for (const projectId of projects) await client.query(`delete from ${table} where project_id = $1`, [projectId]);
   }
-  await client.query('delete from projects where id = any($1::uuid[])', [projects]);
-  await client.query('delete from llm_settings where owner_id = any($1::uuid[])', [[owner, other]]);
-  await client.query('delete from users where id = any($1::uuid[])', [[owner, other]]);
+  for (const projectId of projects) await client.query('delete from projects where id = $1', [projectId]);
+  for (const id of [owner, other]) await client.query('delete from llm_settings where owner_id = $1', [id]);
+  for (const id of [owner, other]) await client.query('delete from users where id = $1', [id]);
   await client.end();
 }

@@ -6,6 +6,8 @@
  * Agent 归一化的答案句放 answer，两者不互相覆盖。
  */
 
+import type { AgentRole } from '@/lib/agent/types';
+
 export type QuestionTag =
   | 'scene'
   | 'mechanism'
@@ -25,7 +27,7 @@ export type QuestionItem = {
   /** 挂在哪条标准上 */
   ruleId: string;
   /** 由哪个 Agent 角色提出；静态题库没有值时视为思想教练 */
-  agentRole?: import('@/lib/agent/types').AgentRole;
+  agentRole?: AgentRole;
   /** Agent 归一化的答案句；作者原话仍存 interviews.answer，不用它覆盖 */
   answer?: string;
 };

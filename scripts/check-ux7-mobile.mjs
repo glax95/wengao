@@ -66,6 +66,10 @@ assert(!/maximumScale:\s*1/.test(layout) && !/userScalable:\s*false/.test(layout
 assert(/width: 'device-width'/.test(layout), 'viewport 使用 device-width');
 assert(/workspace\[data-mobile-view='chat'\]/.test(css), '移动端按视图显隐，避免三栏同时挤出溢出');
 assert(/prefers-reduced-motion/.test(css), '减少动态偏好被尊重');
-ok('44px 触控、缩放正常、视图显隐与减少动态均在');
+// UX-7.6 真实浏览器走查发现 390px 五阶段导航溢出（stage-nav-main 566px），已修：
+assert(/@media \(max-width: 520px\)/.test(css) && /\.stage-nav-main \{[^}]*min-width: 0/.test(css), '窄屏阶段导航可收缩不溢出');
+assert(/\.stage-item\[data-active='true'\] \{ box-shadow: inset 0 -2px 0/.test(css), '当前阶段加下划线，不只靠颜色区分');
+assert(/\.stage-hint \{ display: none; \}/.test(css), '窄屏隐藏阶段提示文字换空间');
+ok('44px 触控、缩放正常、视图显隐、窄屏阶段导航不溢出与减少动态均在');
 
 console.log('check:ux7-mobile 全部通过');

@@ -23,6 +23,7 @@ export type SaveView = {
 
 export const INITIAL_SAVE_VIEW: SaveView = { state: 'dirty', savedAt: '', error: '' };
 
+/** 用编辑/保存/成功/失败四类事件推进保存状态；失败保留 dirty，不冒充已保存。 */
 export function reduceSave(view: SaveView, event: SaveEvent): SaveView {
   switch (event.type) {
     case 'edit':
