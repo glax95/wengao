@@ -17,9 +17,11 @@ type Props = {
   initialMessages: ViewMessage[];
   initialIdeas: ViewIdea[];
   chapters: ViewChapter[];
+  /** UX-3：服务端从消息提取的未回答追问，只作展示，不落库。 */
+  openQuestions?: string[];
 };
 
-export function WorkbenchShell({ projectId, initialMessages, initialIdeas, chapters }: Props) {
+export function WorkbenchShell({ projectId, initialMessages, initialIdeas, chapters, openQuestions = [] }: Props) {
   const [messages, setMessages] = useState<ViewMessage[]>(initialMessages);
   const [ideas, setIdeas] = useState<ViewIdea[]>(initialIdeas);
 
@@ -89,7 +91,7 @@ export function WorkbenchShell({ projectId, initialMessages, initialIdeas, chapt
       <ChatWorkspace projectId={projectId} initialMessages={initialMessages} onMessages={onMessages} onIdeas={onIdeas} />
 
       <aside className="workspace-side">
-        <WorkPanel ideas={ideas} messages={messages} />
+        <WorkPanel ideas={ideas} messages={messages} openQuestions={openQuestions} chapterCount={chapters.length} />
       </aside>
     </div>
   );

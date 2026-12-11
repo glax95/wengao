@@ -43,6 +43,7 @@
     "check:model:live": "node scripts/check-model-live.mjs",
     "check:p7": "node scripts/check-p7.mjs",
     "check:ux2": "node scripts/check-ux2.mjs",
+    "check:ux3": "node scripts/check-ux3.mjs",
     "check:p7:live": "node scripts/check-p7-live.mjs"
   },
   "dependencies": {

@@ -6,6 +6,7 @@ import { getProject, getBookForExport } from '@/lib/repo/writing';
 import { ensureProjectRevision, listMessages, listIdeaCards } from '@/lib/repo/conversation';
 import { DRIVE_LEVELS, type DriveLevel } from '@/lib/agent/types';
 import { projectGaps } from '@/lib/coach/engine';
+import { extractSignals, extractOpenQuestions } from '@/lib/agent/writing-context';
 import { DriveControl } from '@/components/features/DriveControl';
 import { WorkbenchShell } from '@/components/features/WorkbenchShell';
 import type {
@@ -36,6 +37,14 @@ export default async function WorkbenchPage({ params }: Props) {
     listMessages(ownerId, id),
     listIdeaCards(ownerId, id),
   ]);
+
+  // UX-3 待解决区：复用 P7 的纯函数从消息提取未回答追问（不落库、不调 LLM）。
+  // 排除被作者排除的确认卡关联目标，避免从消息历史复活（P7 深审锁死的纪律）。
+  const excludedTargets = new Set(
+    rawIdeas.filter((c) => c.status === 'excluded' && c.confirmedRef).map((c) => c.confirmedRef as string),
+  );
+  const { answeredAgentIds } = extractSignals(rawMessages, excludedTargets);
+  const openQuestions = extractOpenQuestions(rawMessages, answeredAgentIds).map((q) => q.value);
 
   const messages: ViewMessage[] = rawMessages.map((m) => ({
     id: m.id,
@@ -104,6 +113,7 @@ export default async function WorkbenchPage({ params }: Props) {
         initialMessages={messages}
         initialIdeas={ideas}
         chapters={chapters}
+        openQuestions={openQuestions}
       />
     </section>
   );

@@ -16,7 +16,7 @@ import { checkChapter } from '@/lib/standard/gates';
 import { listEnabledRules } from '@/lib/repo/rules';
 import { ActionNotice } from '@/components/features/ActionNotice';
 
-export const metadata: Metadata = { title: '章纲' };
+export const metadata: Metadata = { title: '结构' };
 
 type Props = {
   params: Promise<{ id: string }>;
@@ -60,7 +60,7 @@ export default async function OutlinePage({ params, searchParams }: Props) {
         }}
       >
         <div>
-          <p className="eyebrow">阶段 04 · 章纲</p>
+          <p className="eyebrow">结构阶段</p>
           <h2 className="display-sm" style={{ marginTop: 8, fontSize: 24 }}>
             每章一句结论，一个删除缺口。
           </h2>

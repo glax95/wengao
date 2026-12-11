@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { SOURCE_LABELS } from '@/lib/agent/types';
 import { confirmIdeaAction } from '@/app/studio/actions';
@@ -66,12 +67,16 @@ const TAG_LABELS: Record<string, string> = {
 /** P7 六类思想对象；旧卡 objectType 为 null，只显示来源与状态，不猜类别。 */
 const OBJECT_TYPE_LABELS: Record<string, string> = {
   claim: '核心观点',
-  experience: '用户经历',
+  experience: '个人经历',
   evidence: '支持论据',
   counter: '反面观点',
   fact: '待验证事实',
   preference: '作者偏好',
 };
+
+/** UX-3 分组顺序：按规范 §4.3「目前理解了什么」的六类，另设未分类组兜底旧卡。 */
+const GROUP_ORDER = ['claim', 'experience', 'evidence', 'counter', 'fact', 'preference', 'uncategorized'];
+const GROUP_LABELS: Record<string, string> = { ...OBJECT_TYPE_LABELS, uncategorized: '未分类' };
 
 const STATUS_LABELS: Record<string, string> = {
   pending: '待确认',
@@ -82,9 +87,13 @@ const STATUS_LABELS: Record<string, string> = {
 export function WorkPanel({
   ideas,
   messages,
+  openQuestions = [],
+  chapterCount = 0,
 }: {
   ideas: ViewIdea[];
   messages: ViewMessage[];
+  openQuestions?: string[];
+  chapterCount?: number;
 }) {
   const [tab, setTab] = useState<Tab>('ideas');
   const pathname = usePathname();
@@ -125,74 +134,129 @@ export function WorkPanel({
       </div>
 
       {tab === 'ideas' && (
-        <div style={{ display: 'grid', gap: 8 }}>
+        <div style={{ display: 'grid', gap: 12 }}>
+          {/* UX-3 待解决区：未回答的追问（来自消息）+ 待验证事实（来自思想卡），两类来源分开写 */}
+          <section className="card card-tight" style={{ padding: 12, borderLeft: '3px solid var(--ui-warning)' }}>
+            <span className="inst-k">待解决</span>
+            {openQuestions.length === 0 && ideas.filter((i) => i.objectType === 'fact' && i.status !== 'excluded').length === 0 ? (
+              <p className="small muted" style={{ marginTop: 8 }}>
+                目前没有挂着的问题。继续说想法，主编有疑问会在这里追问。
+              </p>
+            ) : (
+              <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+                {openQuestions.length > 0 && (
+                  <div>
+                    <p className="tiny muted">主编还想问你</p>
+                    <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                      {openQuestions.map((q, i) => (
+                        <li key={i} className="small" style={{ lineHeight: 1.7 }}>{q}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {ideas.filter((i) => i.objectType === 'fact' && i.status !== 'excluded').length > 0 && (
+                  <div>
+                    <p className="tiny muted">还没核实的说法</p>
+                    <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                      {ideas
+                        .filter((i) => i.objectType === 'fact' && i.status !== 'excluded')
+                        .map((i) => <li key={i.id} className="small" style={{ lineHeight: 1.7 }}>{i.content}</li>)}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* UX-3 文章结构：章节数 + 去结构页入口 */}
+          <section className="card card-tight" style={{ padding: 12 }}>
+            <span className="inst-k">文章结构</span>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginTop: 6 }}>
+              <span className="small">当前 {chapterCount} 章</span>
+              <Link href={`/studio/${projectId}/outline`} className="btn btn-quiet" style={{ padding: '2px 8px', fontSize: 12 }}>
+                去结构页调整 →
+              </Link>
+            </div>
+          </section>
+
+          {/* UX-3 六类分组：旧卡 objectType=null 进「未分类」，不按 tag 猜 */}
           {ideas.length === 0 ? (
             <p className="small muted">还没有观点卡。在左边对话里说出想法，思想教练会自动记下来。</p>
           ) : (
-            ideas.map((idea) => {
-              const status = idea.status || 'pending';
-              const statusClass = status === 'confirmed' ? 'badge-pass' : status === 'excluded' ? 'badge-fail' : '';
-              const statusSymbol = status === 'confirmed' ? '☑' : status === 'excluded' ? '☒' : '□';
+            GROUP_ORDER.map((group) => {
+              const groupIdeas = ideas.filter((idea) =>
+                group === 'uncategorized' ? !idea.objectType : idea.objectType === group,
+              );
+              if (groupIdeas.length === 0) return null;
               return (
-                <article
-                  key={idea.id}
-                  className="card card-tight"
-                  style={status === 'excluded' ? { opacity: 0.62 } : undefined}
-                >
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
-                    <span className="badge badge-pass" style={{ fontSize: 10 }}>
-                      {TAG_LABELS[idea.tag] ?? idea.tag}
-                    </span>
-                    <span className="tiny muted">{sourceLabel(idea.source)}</span>
-                    {idea.objectType && (
-                      <span className="badge" style={{ fontSize: 10 }}>
-                        {OBJECT_TYPE_LABELS[idea.objectType] ?? idea.objectType}
-                      </span>
-                    )}
-                    <span className={`badge ${statusClass}`} style={{ fontSize: 10 }}>
-                      {statusSymbol} {STATUS_LABELS[status] ?? status}
-                    </span>
+                <details key={group} open>
+                  <summary style={{ cursor: 'pointer', padding: '4px 0', fontSize: 13, fontWeight: 600 }}>
+                    {GROUP_LABELS[group]} <span className="muted tiny">({groupIdeas.length})</span>
+                  </summary>
+                  <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+                    {groupIdeas.map((idea) => {
+                      const status = idea.status || 'pending';
+                      const statusClass = status === 'confirmed' ? 'badge-pass' : status === 'excluded' ? 'badge-fail' : '';
+                      const statusSymbol = status === 'confirmed' ? '☑' : status === 'excluded' ? '☒' : '□';
+                      return (
+                        <article
+                          key={idea.id}
+                          className="card card-tight"
+                          style={status === 'excluded' ? { opacity: 0.62 } : undefined}
+                        >
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+                            <span className="badge badge-pass" style={{ fontSize: 10 }}>
+                              {TAG_LABELS[idea.tag] ?? idea.tag}
+                            </span>
+                            <span className="tiny muted">{sourceLabel(idea.source)}</span>
+                            <span className={`badge ${statusClass}`} style={{ fontSize: 10 }}>
+                              {statusSymbol} {STATUS_LABELS[status] ?? status}
+                            </span>
+                          </div>
+                          <p className="small" style={{ marginTop: 8, whiteSpace: 'pre-wrap', lineHeight: 1.7 }}>
+                            {idea.content}
+                          </p>
+                          <IdeaProvenance idea={idea} messages={messages} />
+                          {/* 就地确认：三个都是次级按钮，一屏仍只有对话发送一个主按钮。 */}
+                          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
+                            <form action={confirmIdeaAction.bind(null, projectId, idea.id, 'confirm')}>
+                              <input type="hidden" name="returnTo" value={returnTo} />
+                              <button type="submit" className="btn btn-quiet" style={{ padding: '3px 8px', fontSize: 11 }}>
+                                确认
+                              </button>
+                            </form>
+                            <form action={confirmIdeaAction.bind(null, projectId, idea.id, 'exclude')}>
+                              <input type="hidden" name="returnTo" value={returnTo} />
+                              <button type="submit" className="btn btn-quiet" style={{ padding: '3px 8px', fontSize: 11 }}>
+                                排除
+                              </button>
+                            </form>
+                            <form
+                              action={confirmIdeaAction.bind(null, projectId, idea.id, 'setType')}
+                              style={{ display: 'flex', gap: 4, alignItems: 'center' }}
+                            >
+                              <input type="hidden" name="returnTo" value={returnTo} />
+                              <select
+                                name="objectType"
+                                className="input"
+                                defaultValue={idea.objectType ?? 'claim'}
+                                aria-label={`为「${idea.content.slice(0, 12)}」标注类别`}
+                                style={{ padding: '2px 6px', fontSize: 11, maxWidth: 132 }}
+                              >
+                                {Object.entries(OBJECT_TYPE_LABELS).map(([value, label]) => (
+                                  <option key={value} value={value}>{label}</option>
+                                ))}
+                              </select>
+                              <button type="submit" className="btn btn-quiet" style={{ padding: '3px 8px', fontSize: 11 }}>
+                                标类别
+                              </button>
+                            </form>
+                          </div>
+                        </article>
+                      );
+                    })}
                   </div>
-                  <p className="small" style={{ marginTop: 8, whiteSpace: 'pre-wrap', lineHeight: 1.7 }}>
-                    {idea.content}
-                  </p>
-                  <IdeaProvenance idea={idea} messages={messages} />
-                  {/* 就地确认：三个都是次级按钮，一屏仍只有对话发送一个主按钮。 */}
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
-                    <form action={confirmIdeaAction.bind(null, projectId, idea.id, 'confirm')}>
-                      <input type="hidden" name="returnTo" value={returnTo} />
-                      <button type="submit" className="btn btn-quiet" style={{ padding: '3px 8px', fontSize: 11 }}>
-                        确认
-                      </button>
-                    </form>
-                    <form action={confirmIdeaAction.bind(null, projectId, idea.id, 'exclude')}>
-                      <input type="hidden" name="returnTo" value={returnTo} />
-                      <button type="submit" className="btn btn-quiet" style={{ padding: '3px 8px', fontSize: 11 }}>
-                        排除
-                      </button>
-                    </form>
-                    <form
-                      action={confirmIdeaAction.bind(null, projectId, idea.id, 'setType')}
-                      style={{ display: 'flex', gap: 4, alignItems: 'center' }}
-                    >
-                      <input type="hidden" name="returnTo" value={returnTo} />
-                      <select
-                        name="objectType"
-                        className="input"
-                        defaultValue={idea.objectType ?? 'claim'}
-                        aria-label={`为「${idea.content.slice(0, 12)}」标注类别`}
-                        style={{ padding: '2px 6px', fontSize: 11, maxWidth: 132 }}
-                      >
-                        {Object.entries(OBJECT_TYPE_LABELS).map(([value, label]) => (
-                          <option key={value} value={value}>{label}</option>
-                        ))}
-                      </select>
-                      <button type="submit" className="btn btn-quiet" style={{ padding: '3px 8px', fontSize: 11 }}>
-                        标类别
-                      </button>
-                    </form>
-                  </div>
-                </article>
+                </details>
               );
             })
           )}
