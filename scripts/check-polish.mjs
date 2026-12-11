@@ -79,18 +79,22 @@ assert(parseMetricsFile('json', '{"metrics":[{}]}').error !== null, '空对象�
 assert(parseMetricsFile('csv', 'a\u0000b').error !== null, 'NUL 二进制应拒绝');
 ok('文件导入：CSV/JSON 解析 + 来源纪律 + 坏文件拒绝');
 
-// 4) CSS 双主题令牌：同一组 --inst-* 在 :root 与 [data-theme=light] 各有一套
+// 4) CSS 双主题令牌：UI/UX 2.0 后唯一真源是 --ui-*，:root=暖纸白 Light，[data-theme=dark]=深色 Dark。
+//    --inst-* 仅作存量组件兼容别名，在 :root 指向 --ui-*，随 Dark 覆盖自动换值。
 const css = readFileSync(path.resolve(process.cwd(), 'app/globals.css'), 'utf8');
-const darkBlock = css.match(/:root\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
-const lightBlock = css.match(/\[data-theme='light'\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
-for (const token of ['--inst-bg', '--inst-ink', '--inst-green', '--inst-amber', '--inst-coral']) {
-  assert(darkBlock.includes(`${token}:`), `黑天缺少令牌 ${token}`);
-  assert(lightBlock.includes(`${token}:`), `白天缺少令牌 ${token}`);
+const lightBlock = css.match(/:root\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+const darkBlock = css.match(/\[data-theme='dark'\]\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+for (const token of ['--ui-canvas', '--ui-ink', '--ui-accent', '--ui-warning', '--ui-danger']) {
+  assert(lightBlock.includes(`${token}:`), `白天缺少主令牌 ${token}`);
+  assert(darkBlock.includes(`${token}:`), `黑夜缺少主令牌 ${token}`);
 }
-assert(lightBlock.includes('#f4f6f5') && darkBlock.includes('#0d1517'), '两套底色应不同且白底生效');
+for (const alias of ['--inst-bg: var(--ui-canvas)', '--inst-ink: var(--ui-ink)', '--inst-green: var(--ui-accent)']) {
+  assert(lightBlock.includes(alias), `兼容别名缺失或未指向主令牌：${alias}`);
+}
+assert(lightBlock.includes('#f6f4ef') && darkBlock.includes('#191e1b'), '两套底色应不同且暖纸白生效');
 assert(css.includes('zoom: var(--font-scale'), '字号应作用于整体而不只标题');
-assert(!/rgba\(87,\s*224,\s*176/.test(css) && !/rgba\(240,\s*154,\s*134/.test(css), '绿/珊瑚散落 rgba 应令牌化');
-ok('双主题令牌：同组语义变量两套值 + 字号全域 + 无散落色值');
+assert(!/rgba\(87,\s*224,\s*176/.test(css) && !/rgba\(240,\s*154,\s*134/.test(css), '旧荧光绿/珊瑚散落 rgba 应令牌化');
+ok('双主题令牌：--ui-* 两套值 + --inst-* 兼容别名 + 字号全域 + 无散落色值');
 
 // 4b) Service Worker 不得缓存 Next 构建产物：dev 重启/HMR 后旧 chunk 会引发客户端异常
 const registrar = readFileSync(path.resolve(process.cwd(), 'components/features/ServiceWorkerRegistrar.tsx'), 'utf8');

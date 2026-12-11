@@ -469,8 +469,16 @@ export async function handleResume(ctx: HandlerContext): Promise<HandlerResult> 
   // 真实阶段在 stageFromRevision（源自 revision.stage）。绝不显示「第 resume 阶段」。
   const stageName = payload.stageFromRevision ?? revision?.stage ?? '未标注阶段';
   const pointCount = Array.isArray(payload.corePoints) ? payload.corePoints.length : 0;
+  // 恢复说明带出历史快照里的具体章节标题，证明接回的是「这篇稿子」而不只是一句泛泛的阶段提示。
+  // 只读快照中已有结构，不推断、不补写不存在的章节。
+  const firstChapter = Array.isArray(payload.structure)
+    ? (payload.structure[0] as { title?: unknown } | undefined)?.title
+    : undefined;
+  const chapterNote = typeof firstChapter === 'string' && firstChapter.trim()
+    ? `最近一章是《${firstChapter.trim()}》，`
+    : '';
   return {
-    content: `接回《${title}》：上次停在第 ${stageName} 阶段，已记下 ${pointCount} 条观点，最近一条上下文在 ${snap.createdAt.toISOString().slice(0, 10)}。继续说你的想法，我接着整理。`,
+    content: `接回《${title}》：上次停在第 ${stageName} 阶段，${chapterNote}已记下 ${pointCount} 条观点，最近一条上下文在 ${snap.createdAt.toISOString().slice(0, 10)}。继续说你的想法，我接着整理。`,
     source: 'ai',
     trace: [],
   };

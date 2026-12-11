@@ -3,7 +3,9 @@
  *
  * 全程不注入 fetchImpl，走真实 DNS + 真实 pinnedFetch + 真实外网（自备 Key）。
  * 覆盖：A 模糊想法→追问不擅自写；B 观点经历→保留原意带来源不捏造；
- *       C 纠正观点→后续起草遵循最新；D 大纲提议→用户改→确认建章→进入写作。
+ *       C 纠正观点→后续起草遵循最新；D 大纲提议→用户改→确认建章→进入写作；
+ *       E 暂停后继续写作→恢复同一篇文章、正确阶段与具体章节。
+ * 同时记录客观指标（调用次数/成功率/Token/模型耗时/脚本总耗时），主观指标留真实用户验收，不伪造。
  * 只输出脱敏信息，绝不打印密钥。临时 project 测后精确清理（含章节）。
  * 配置取自库中真实 llm_settings 的 custom（自备 Key）：quota.ts 对 custom 不计数、不消耗当日额度，
  * 但仍会真实调用该 Key 对应的模型服务，请知悉这是真实外部请求。
@@ -46,6 +48,7 @@ async function draftWithRetry(ownerId, cfg, projectId, text, attempts = 3) {
 }
 
 let failures = 0;
+const startedAt = Date.now();
 const ok = (label, detail = '') => console.log(`PASS: ${label}${detail ? ' — ' + detail : ''}`);
 const fail = (label, detail = '') => { failures++; console.error(`FAIL: ${label}${detail ? ' — ' + detail : ''}`); };
 const assert = (cond, label, detail = '') => cond ? ok(label, detail) : fail(label, detail);
@@ -163,11 +166,60 @@ try {
     assert(turnWrite.intent === 'draft' && turnWrite.messages.length > 0,
       'D: 建章后写作链路通畅',
       `intent=${turnWrite.intent}/degraded=${turnWrite.degraded ? (turnWrite.degradedReason ?? '是') : '否'}`);
+
+    // ---- 场景 E：暂停后继续写作 → 恢复同一篇文章、正确阶段与具体章节 ----
+    const { rows: beforePause } = await client.query('SELECT stage FROM project_revisions WHERE project_id=$1', [pD]);
+    assert(beforePause[0]?.stage === 'draft', 'E: 暂停前项目阶段已落为 draft');
+    const resumeTurn = await runTurn({ ownerId: owner, projectId: pD, text: '继续刚才的文章', config });
+    assert(resumeTurn.intent === 'resume', 'E: 继续写作被识别为 resume', `intent=${resumeTurn.intent}`);
+    const resumeText = resumeTurn.messages.map((m) => m.content).join('\n');
+    assert(resumeText.includes('P7冒烟D-大纲到写作'), 'E: 接回的是暂停前同一篇文章');
+    assert(resumeText.includes('第 draft 阶段'), 'E: 恢复到暂停前的写作阶段，不是 resume 或错误阶段');
+    assert(resumeText.includes('第一章（用户改过）'), 'E: 恢复说明带出暂停前的具体章节');
+    assert(!hasDraft(resumeTurn.messages), 'E: 恢复轮只恢复上下文，不擅自重新起草');
+    const { rows: newestSnap } = await client.query(
+      'SELECT stage,payload FROM writing_context_snapshots WHERE project_id=$1 ORDER BY created_at DESC LIMIT 1',
+      [pD],
+    );
+    assert(newestSnap[0]?.stage === 'resume' && newestSnap[0]?.payload?.stageFromRevision === 'draft',
+      'E: 恢复快照区分 ContextStage=resume 与真实写作阶段 draft');
+    const { rows: chaptersAfterResume } = await client.query(
+      'SELECT idx,title FROM chapters WHERE project_id=$1 ORDER BY idx',
+      [pD],
+    );
+    assert(chaptersAfterResume.length === chapters.length
+      && chaptersAfterResume[0]?.title?.includes('用户改过'),
+    'E: 暂停前的章节原样保留，恢复不重建不覆盖');
   }
+
+  // 客观指标：全部来自真实 llm_calls 审计与本轮墙钟时间；失败也如实计入，不粉饰。
+  // business_invalid 是「调用成功但产出被业务闸门回标无效」的第二条审计行，不是新的物理请求，
+  // 不能计进调用次数或模型耗时，否则会把同一请求算两遍；单独记为业务有效性回标。
+  const { rows: callRows } = await client.query(
+    `SELECT status, count(*)::int AS n, coalesce(sum(latency_ms),0)::int AS latency_ms, usage
+     FROM llm_calls WHERE owner_id=$1 GROUP BY status, usage`,
+    [owner],
+  );
+  const physicalStatuses = new Set(['success', 'call_failed', 'empty_content', 'unconfigured']);
+  const physicalRows = callRows.filter((r) => physicalStatuses.has(r.status));
+  const invalidRows = callRows.filter((r) => r.status === 'business_invalid');
+  const attempts = physicalRows.reduce((s, r) => s + r.n, 0);
+  const successes = physicalRows.filter((r) => r.status === 'success').reduce((s, r) => s + r.n, 0);
+  const invalidMarks = invalidRows.reduce((s, r) => s + r.n, 0);
+  const modelLatency = physicalRows.reduce((s, r) => s + r.latency_ms, 0);
+  const tokens = physicalRows.reduce((s, r) => {
+    const u = r.usage ?? {};
+    const prompt = Number(u.promptTokens ?? u.prompt_tokens ?? 0);
+    const completion = Number(u.completionTokens ?? u.completion_tokens ?? 0);
+    return s + (Number.isFinite(prompt) ? prompt : 0) + (Number.isFinite(completion) ? completion : 0);
+  }, 0);
+  const failureRate = attempts ? ((attempts - successes) / attempts * 100).toFixed(1) : '0.0';
+  ok('客观体验指标', `物理调用 ${attempts} 次 / 传输成功 ${successes} 次 / 传输失败率 ${failureRate}% / 业务有效性回标 ${invalidMarks} 次 / 最终有效产出 ${successes - invalidMarks} / Token ${tokens} / 模型耗时 ${modelLatency}ms / 脚本总耗时 ${Date.now() - startedAt}ms`);
+  console.log('INFO: 作者主观指标（表达原意/遗漏观点/无来源事实/修改量/是否愿意继续）需 5–10 名真实用户验收，脚本不代填。');
 
   console.log('');
   console.log(failures === 0
-    ? 'ALL PASS: P7 真实模型四场景冒烟通过（真实网络/pinnedFetch，不注入 fetch）'
+    ? 'ALL PASS: P7 真实模型五场景冒烟通过（真实网络/pinnedFetch，不注入 fetch）'
     : `${failures} 项失败`);
   process.exitCode = failures === 0 ? 0 : 1;
 } catch (e) {

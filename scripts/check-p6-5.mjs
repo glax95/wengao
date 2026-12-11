@@ -91,7 +91,8 @@ try {
   assert(Boolean(first.headers.get('set-cookie')?.includes('wg_author=')), '新用户首访即签发作者 cookie');
   const newPage = await fetch(`${base}/studio/new`, { headers: { cookie }, redirect: 'manual' });
   const newHtml = await newPage.text();
-  assert(newPage.status === 200 && newHtml.includes('工作名'), '开题页只要求工作名、可直接进入');
+  assert(newPage.status === 200 && newHtml.includes('你现在最想写什么') && newHtml.includes('不用想清楚'),
+    '开题页只收一句作者原话、可直接进入');
 
   // 2) 零散想法 + 思想教练追问
   const capture = await chat('我亲眼见过杭州一家修理铺，雨天午后只进来三个人。');
@@ -118,7 +119,8 @@ try {
   // 4) 框架 → 修改观点 → 起草 → 审查 → 恢复
   const outline = await chat('搭框架');
   assertTurn('框架', outline, 'outline', 'structure-editor');
-  assert(outline.body.includes('部件') && outline.body.includes('没有一条是你没说过的'), '框架部件来自作者观点');
+  assert(outline.body.includes('思想对象') && outline.body.includes('这只是提议'),
+    '框架只从已说过/确认的思想对象提议，确认前不建正式章');
   const revise = await chat('改一下：承诺要建立在零件已经确认上。');
   assertTurn('改观点', revise, 'capture', 'thought-coach');
   const cards2 = await client.query('select count(*)::int n from idea_cards where project_id=$1', [project]);

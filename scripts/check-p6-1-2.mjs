@@ -145,12 +145,15 @@ try {
   const revision = await ensureProjectRevision(owner, project);
   assert(revision.stage === 'outline', 'resume 应把历史阶段 outline 写回版本行');
   assert(resumeTurn.messages.some((m) => m.content.includes('上次停在第 outline 阶段')), '恢复说明应报告历史阶段而非 resume');
+  assert(resumeTurn.messages.some((m) => m.content.includes('最近一章是《第一章 先问现象》')), '恢复说明应带出历史章节标题，接回具体文章');
   assert(!resumeTurn.messages.some((m) => m.content.includes('第 resume 阶段')), '恢复说明绝不能显示第 resume 阶段');
   // 连续两次 resume：第二次读到的上一轮快照 stage=resume，但阶段仍须报告 outline。
   const resumeTurn2 = await runTurn({ ownerId: owner, projectId: project, text: '继续刚才的文章', config: null });
   assert(resumeTurn2.messages.some((m) => m.content.includes('上次停在第 outline 阶段'))
     && !resumeTurn2.messages.some((m) => m.content.includes('第 resume 阶段')),
     '连续 resume 仍应报告历史阶段 outline，不报告 resume');
+  assert(resumeTurn2.messages.some((m) => m.content.includes('最近一章是《第一章 先问现象》')),
+    '连续 resume 仍能带出历史章节标题，不因恢复快照漂移丢失文章落点');
   const revision2 = await ensureProjectRevision(owner, project);
   assert(revision2.stage === 'outline', '连续 resume 也不得把 resume 写进版本行');
   ok('resume：读本轮之前快照，阶段写回版本行，连续 resume 阶段不漂移');

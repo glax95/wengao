@@ -24,16 +24,18 @@ if (studio.status !== 200) {
 
 const html = await studio.text();
 const form = html.match(/<form[\s\S]*?<\/form>/)?.[0] ?? '';
-const visibleNames = [...form.matchAll(/name="([^"]+)"/g)]
-  .map((m) => m[1])
-  .filter((name) => !name.startsWith('$ACTION_ID_'));
+// UX-2：表单有一个隐藏 title（服务端留空后派生工作名），唯一可见字段是作者原话 opening。
+const visibleNames = [...form.matchAll(/<(?:input|textarea|select)\b([^>]*)>/g)]
+  .filter((m) => !/\btype=["']hidden["']/.test(m[1]))
+  .map((m) => m[1].match(/\bname=["']([^"']+)["']/)?.[1])
+  .filter((name) => name && !name.startsWith('$ACTION_ID_'));
 
-if (!html.includes('先起个名') || !html.includes('开始写起来')) {
-  console.error('FAIL: 开题页没有改成「只起工作名」的文案');
+if (!html.includes('你现在最想写什么') || !html.includes('不用想清楚')) {
+  console.error('FAIL: 开题页没有改成 UX-2「一句话开局」文案');
   process.exit(1);
 }
-if (visibleNames.length !== 1 || visibleNames[0] !== 'title') {
-  console.error(`FAIL: 开题页可见字段不止工作名：${visibleNames.join(', ') || '(empty)'}`);
+if (visibleNames.length !== 1 || visibleNames[0] !== 'opening') {
+  console.error(`FAIL: 开题页可见字段不是唯一一句原话 opening：${visibleNames.join(', ') || '(empty)'}`);
   process.exit(1);
 }
 if (/SETUP · 07 FIELDS|>命题<|>读者<|>承诺<|>模型类型<|>边界</.test(html)) {
@@ -42,4 +44,4 @@ if (/SETUP · 07 FIELDS|>命题<|>读者<|>承诺<|>模型类型<|>边界</.test
 }
 
 console.log('PASS: 新访客 cookie 已下发，/studio/new 可直接进入');
-console.log('PASS: 开题页只收工作名，地基字段留到立项页再补');
+console.log('PASS: 开题页只收一句作者原话，工作名由服务端派生，地基字段留到立项页再补');
