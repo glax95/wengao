@@ -6,6 +6,8 @@ import { saveChapterAction } from '@/app/studio/actions';
 import { checkChapter, gateSummary } from '@/lib/standard/gates';
 import { buildBrief, type CoachProject } from '@/lib/coach/engine';
 import type { EditorialRule } from '@/lib/standard/rules';
+import type { ViewMessage } from '@/components/features/workbench-view';
+import { appendDraftToBody } from '@/lib/editor-draft';
 
 type Sibling = { id: string; idx: number; title: string; ready: boolean };
 
@@ -26,6 +28,8 @@ type Props = {
   rules: EditorialRule[];
   /** P5 条件触发的实验提示：服务端确定性判定后传入，不常驻、不弹窗；L0 不传 */
   ablationOffer?: { ruleId: string; reason: string } | undefined;
+  /** UX-4 带 trace 的 AI 草稿建议；作者主动采纳才追加进正文，绝不覆盖 */
+  drafts?: ViewMessage[];
 };
 
 /**
@@ -43,6 +47,7 @@ export function ChapterEditor({
   isFirstChapter,
   rules,
   ablationOffer,
+  drafts = [],
 }: Props) {
   const [title, setTitle] = useState(chapter.title);
   const [claim, setClaim] = useState(chapter.claim);
@@ -50,6 +55,8 @@ export function ChapterEditor({
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<string>('');
   const [error, setError] = useState<string>('');
+  const [focusMode, setFocusMode] = useState(false);
+  const [adoptedIds, setAdoptedIds] = useState<string[]>([]);
   const dirty = useRef(false);
 
   const report = useMemo(
@@ -97,7 +104,13 @@ export function ChapterEditor({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+      const mod = event.metaKey || event.ctrlKey;
+      if (mod && event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        setFocusMode((v) => !v);
+        return;
+      }
+      if (mod && event.key.toLowerCase() === 's') {
         event.preventDefault();
         void saveChapterAction(chapter.id, { title, claim, body }).then((result) => {
           setSavedAt(
@@ -111,6 +124,14 @@ export function ChapterEditor({
     return () => window.removeEventListener('keydown', onKey);
   }, [chapter.id, title, claim, body]);
 
+  /** UX-4：采纳草稿只追加到正文末尾，不覆盖作者已写内容；mark 触发自动保存。 */
+  function adoptDraft(draft: ViewMessage) {
+    if (adoptedIds.includes(draft.id)) return;
+    setBody((prev) => appendDraftToBody(prev, draft.content));
+    setAdoptedIds((ids) => [...ids, draft.id]);
+    mark();
+  }
+
   const mark = () => {
     dirty.current = true;
   };
@@ -119,7 +140,8 @@ export function ChapterEditor({
   const next = siblings.find((s) => s.idx === chapter.idx + 1);
 
   return (
-    <div className="workspace">
+    <div className={focusMode ? 'workspace workspace-focus' : 'workspace'}>
+      {!focusMode && (
       <aside className="workspace-side">
         <p className="eyebrow" style={{ marginBottom: 10 }}>
           章节
@@ -154,6 +176,7 @@ export function ChapterEditor({
           + 章纲
         </Link>
       </aside>
+      )}
 
       <div style={{ minWidth: 0 }}>
         <div
@@ -189,9 +212,21 @@ export function ChapterEditor({
               }}
             />
           </div>
-          <span className="tiny muted">
-            {saving ? '保存中…' : savedAt ? `已保存 ${savedAt}` : '自动保存'}
-            {error ? ` · ${error}` : ''}
+          <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+            <span className="tiny muted" aria-live="polite">
+              {saving ? '保存中…' : savedAt ? `已保存 ${savedAt}` : '自动保存'}
+              {error ? ` · ${error}` : ''}
+            </span>
+            <button
+              type="button"
+              className="btn btn-quiet"
+              onClick={() => setFocusMode((v) => !v)}
+              aria-pressed={focusMode}
+              title="专注模式：收起左右栏，只留正文（Ctrl/Cmd + Shift + F）"
+              style={{ padding: '3px 10px', fontSize: 12 }}
+            >
+              {focusMode ? '退出专注' : '专注模式'}
+            </button>
           </span>
         </div>
 
@@ -286,7 +321,44 @@ export function ChapterEditor({
         ) : null}
       </div>
 
+      {!focusMode && (
       <aside className="workspace-side" style={{ display: 'grid', gap: 20 }}>
+        {drafts.length > 0 && (
+          <section className="card card-tight" style={{ padding: 12 }}>
+            <span className="inst-k">草稿建议 · AI 生成</span>
+            <p className="tiny muted" style={{ marginTop: 6 }}>
+              下面是带依据的草稿。采纳只会追加到正文末尾，不覆盖你已经写的内容。
+            </p>
+            <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+              {drafts.map((draft) => {
+                const adopted = adoptedIds.includes(draft.id);
+                return (
+                  <details key={draft.id} className="card card-tight" style={{ padding: 10 }}>
+                    <summary style={{ cursor: 'pointer', fontSize: 13 }}>
+                      草稿 · 依据 {draft.trace.length} 条
+                      {adopted ? ' · 已采纳' : ''}
+                    </summary>
+                    <p className="small" style={{ marginTop: 8, whiteSpace: 'pre-wrap', lineHeight: 1.75 }}>
+                      {draft.content}
+                    </p>
+                    <p className="tiny muted" style={{ marginTop: 6 }}>
+                      来源：{draft.trace.slice(0, 4).join(' / ') || '未标注'}
+                    </p>
+                    <button
+                      type="button"
+                      className="btn btn-quiet"
+                      onClick={() => adoptDraft(draft)}
+                      disabled={adopted}
+                      style={{ marginTop: 8, padding: '3px 10px', fontSize: 12 }}
+                    >
+                      {adopted ? '已追加到正文' : '采纳到正文末尾'}
+                    </button>
+                  </details>
+                );
+              })}
+            </div>
+          </section>
+        )}
         {ablationOffer && (
           <section className="card ablation-offer">
             <p className="inst-k">ABLATION / 实验机会</p>
@@ -325,33 +397,36 @@ export function ChapterEditor({
         </section>
 
         <section>
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'baseline',
-              marginBottom: 8,
-            }}
-          >
-            <p className="eyebrow">门禁</p>
-            <span className="tiny muted">
-              {report.passCount} 过 / {report.failCount} 未过
-            </span>
-          </div>
-          <div className="gate-list">
-            {report.items.map((item) => (
-              <div className="gate-item" key={item.key} data-level={item.level}>
-                <span className="gate-mark">
-                  {item.level === 'pass' ? '✓' : item.level === 'warn' ? '!' : '×'}
-                </span>
-                <span className="gate-label">{item.label}</span>
-                <span className="gate-detail">{item.detail}</span>
-                {item.level !== 'pass' && item.hint ? (
-                  <span className="gate-hint">{item.hint}</span>
-                ) : null}
-              </div>
-            ))}
-          </div>
+          <details>
+            <summary
+              style={{
+                cursor: 'pointer',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'baseline',
+                gap: 8,
+              }}
+            >
+              <span className="eyebrow">门禁</span>
+              <span className="tiny muted">
+                {report.passCount} 过 / {report.failCount} 未过
+              </span>
+            </summary>
+            <div className="gate-list" style={{ marginTop: 8 }}>
+              {report.items.map((item) => (
+                <div className="gate-item" key={item.key} data-level={item.level}>
+                  <span className="gate-mark">
+                    {item.level === 'pass' ? '✓' : item.level === 'warn' ? '!' : '×'}
+                  </span>
+                  <span className="gate-label">{item.label}</span>
+                  <span className="gate-detail">{item.detail}</span>
+                  {item.level !== 'pass' && item.hint ? (
+                    <span className="gate-hint">{item.hint}</span>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          </details>
         </section>
 
         <section>
@@ -374,6 +449,7 @@ export function ChapterEditor({
           </Link>
         </section>
       </aside>
+      )}
     </div>
   );
 }

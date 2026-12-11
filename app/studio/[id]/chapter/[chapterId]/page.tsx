@@ -5,7 +5,8 @@ import { getBookForExport } from '@/lib/repo/writing';
 import { ChapterEditor } from '@/components/features/ChapterEditor';
 import { checkChapter } from '@/lib/standard/gates';
 import { listEnabledRules } from '@/lib/repo/rules';
-import { ensureProjectRevision } from '@/lib/repo/conversation';
+import { ensureProjectRevision, listMessages } from '@/lib/repo/conversation';
+import type { ViewMessage } from '@/components/features/workbench-view';
 import { findExperimentOpportunity } from '@/lib/agent/ablation';
 
 type Props = { params: Promise<{ id: string; chapterId: string }> };
@@ -28,6 +29,25 @@ export default async function ChapterPage({ params }: Props) {
   if (!chapter) notFound();
 
   const rules = await listEnabledRules(ownerId, id);
+  // UX-4 草稿建议：复用工作台的草稿判据（写作编辑产出且带非空 trace）。
+  // 失败降级为空数组，不影响编辑器；trace 原样传给前端展示来源，不伪造。
+  let drafts: ViewMessage[] = [];
+  try {
+    const msgs = await listMessages(ownerId, id);
+    drafts = msgs
+      .filter((m) => m.agentRole === 'writing-editor' && m.trace.length > 0)
+      .map((m) => ({
+        id: m.id,
+        role: m.role as ViewMessage['role'],
+        source: m.source,
+        agentRole: m.agentRole,
+        content: m.content,
+        trace: m.trace,
+        createdAt: m.createdAt.toISOString(),
+      }));
+  } catch {
+    /* 草稿是增强项，读取失败不影响编辑器 */
+  }
   // P5 条件提示：服务端确定性判定、L0 不打扰；失败不影响章节页渲染。
   let ablationOffer: { ruleId: string; reason: string } | undefined;
   try {
@@ -80,6 +100,7 @@ export default async function ChapterPage({ params }: Props) {
       isFirstChapter={chapter.idx === 1}
       rules={rules}
       ablationOffer={ablationOffer}
+      drafts={drafts}
     />
   );
 }

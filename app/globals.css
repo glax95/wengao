@@ -770,32 +770,45 @@ button {
 /* ---------- 稿纸屏 ---------- */
 
 .manuscript {
-  background-color: var(--inst-panel);
+  background-color: var(--ui-surface);
   background-image: repeating-linear-gradient(
     to bottom,
     transparent 0,
-    transparent calc(1.95em - 1px),
-    rgba(var(--inst-green-rgb), 0.06) calc(1.95em - 1px),
-    rgba(var(--inst-green-rgb), 0.06) 1.95em
+    transparent calc(var(--lh-reading) * 1em - 1px),
+    rgba(var(--ui-accent-rgb), 0.06) calc(var(--lh-reading) * 1em - 1px),
+    rgba(var(--ui-accent-rgb), 0.06) calc(var(--lh-reading) * 1em)
   );
   background-position: 0 14px;
-  border: 1px solid var(--inst-line);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--radius-md);
 }
 
 .manuscript textarea {
   display: block;
   width: 100%;
+  max-width: var(--measure); /* UX-4 正文舒适行宽 ≤760px，专注态也不拉伸 */
+  margin: 0 auto;
   min-height: 62vh;
   padding: 14px 26px 26px;
   border: 0;
   background: transparent;
-  color: var(--inst-ink);
-  caret-color: var(--inst-green);
-  font-family: var(--font-sans);
-  font-size: 16.5px;
-  line-height: 1.95;
+  color: var(--ui-ink);
+  caret-color: var(--ui-accent);
+  font-family: var(--font-reading);
+  font-size: var(--fs-lg); /* 17px */
+  line-height: var(--lh-reading); /* 1.8 */
   letter-spacing: 0.01em;
   resize: vertical;
+}
+
+/* UX-4 专注模式：只留中间稿纸，左右栏隐藏（ChapterEditor 条件渲染），稿纸占满容器 */
+.workspace-focus {
+  grid-template-columns: minmax(0, 1fr);
+}
+.workspace-focus > div {
+  max-width: 860px;
+  margin: 0 auto;
+  width: 100%;
 }
 
 .manuscript textarea:focus {
