@@ -102,11 +102,8 @@ export default async function WorkbenchPage({ params }: Props) {
   return (
     <section style={{ marginTop: 18, display: 'grid', gap: 14 }}>
       <FirstRunStarter projectId={id} status={firstRun?.status ?? 'none'} />
-      <div className="inst-section-head">
-        <span className="inst-k">构思 / 当前阶段</span>
-        <h2 className="display-sm" style={{ fontSize: 22 }}>{project.title}</h2>
-        <p className="small muted">{currentTask}</p>
-      </div>
+      {/* UX-7.4：标题由布局统一展示一次，这里只留一行下一步提示，不再堆叠第二套大标题。 */}
+      <p className="small muted" role="status" style={{ margin: 0 }}>{currentTask}</p>
 
       {firstRun?.status === 'failed' && (
         <div className="small muted" role="status" style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -126,16 +123,18 @@ export default async function WorkbenchPage({ params }: Props) {
       )}
 
       {gaps.length > 0 && (
-        <div className="coach-next" style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-          <span style={{ flex: 1, minWidth: 240 }}>
-            <strong>地基还缺 {gaps.length} 项：</strong>
-            {gaps.slice(0, 2).join('；')}
-            {gaps.length > 2 ? ' 等' : ''}。不急着现在填。
-          </span>
-          <Link href={`/studio/${id}/setup`} className="btn btn-quiet">
-            去补地基 →
-          </Link>
-        </div>
+        /* UX-7.4：完善提醒默认折叠，不挤占对话区；需要时展开，附去补齐入口。 */
+        <details className="small muted">
+          <summary style={{ cursor: 'pointer' }}>立项资料还缺 {gaps.length} 项，展开看看</summary>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
+            <span style={{ flex: 1, minWidth: 240 }}>
+              {gaps.join('；')}。不急着现在填，不影响先聊想法。
+            </span>
+            <Link href={`/studio/${id}/setup`} className="btn btn-quiet">
+              去补齐 →
+            </Link>
+          </div>
+        </details>
       )}
 
       <DriveControl projectId={id} level={level} />

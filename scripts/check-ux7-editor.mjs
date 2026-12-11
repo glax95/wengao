@@ -122,7 +122,7 @@ try {
   const page = readFileSync(path.resolve('app/studio/[id]/chapter/[chapterId]/page.tsx'), 'utf8');
   const editor = readFileSync(path.resolve('components/features/ChapterEditor.tsx'), 'utf8');
   const draftsRepo = readFileSync(path.resolve('lib/repo/drafts.ts'), 'utf8');
-  assert(/targetChapterId === chapterId/.test(page) && /targetChapterId == null/.test(page), '页面按章节归属分流草稿');
+  assert(/targetChapterId === chapterId/.test(page) && /targetChapterId === null/.test(page), '页面按章节归属分流草稿');
   assert(/unassignedDrafts/.test(page) && /listAdoptedIdsForMessages/.test(page), '未分配草稿与已采纳状态由服务端传入');
   assert(/adoptDraftAction\(/.test(editor) && !/appendDraftToBody/.test(editor), '采纳走服务端 action，不在客户端直接改正文');
   assert(/beforeunload/.test(editor) && /needsLeaveWarning/.test(editor), '离开页面保护未保存内容');

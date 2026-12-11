@@ -77,6 +77,8 @@ const OBJECT_TYPE_LABELS: Record<string, string> = {
 /** UX-3 分组顺序：按规范 §4.3「目前理解了什么」的六类，另设未分类组兜底旧卡。 */
 const GROUP_ORDER = ['claim', 'experience', 'evidence', 'counter', 'fact', 'preference', 'uncategorized'];
 const GROUP_LABELS: Record<string, string> = { ...OBJECT_TYPE_LABELS, uncategorized: '未分类' };
+/** UX-7.4：默认只展开核心观点，其他分组折叠并显示数量，避免变成纵向数据面板。 */
+const DEFAULT_OPEN_GROUPS = new Set(['claim']);
 
 const STATUS_LABELS: Record<string, string> = {
   pending: '待确认',
@@ -96,6 +98,10 @@ export function WorkPanel({
   chapterCount?: number;
 }) {
   const [tab, setTab] = useState<Tab>('ideas');
+  // UX-7.4：展开态由本地 state 持有，新观点流入导致重渲染时不会把用户已展开的分组收起。
+  const [openGroups, setOpenGroups] = useState<Set<string>>(
+    () => new Set(DEFAULT_OPEN_GROUPS),
+  );
   const pathname = usePathname();
   const projectId = pathname.split('/')[2] ?? '';
   const returnTo = pathname || `/studio/${projectId}/workbench`;
@@ -115,7 +121,7 @@ export function WorkPanel({
   return (
     <section style={{ display: 'grid', gap: 12 }}>
       <div className="inst-panel" style={{ padding: '12px 14px' }}>
-        <span className="inst-k">WORKSPACE / 动态工作区</span>
+        <span className="small" style={{ fontWeight: 600 }}>想到了什么</span>
         <nav style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }} aria-label="工作区切换">
           {tabs.map((item) => (
             <button
@@ -125,7 +131,7 @@ export function WorkPanel({
               data-active={tab === item.id}
               aria-pressed={tab === item.id}
               onClick={() => setTab(item.id)}
-              style={{ padding: '4px 10px', fontFamily: 'var(--font-mono)' }}
+              style={{ padding: '4px 10px' }}
             >
               {item.label} <span className="muted">{item.count}</span>
             </button>
@@ -189,7 +195,18 @@ export function WorkPanel({
               );
               if (groupIdeas.length === 0) return null;
               return (
-                <details key={group} open>
+                <details
+                  key={group}
+                  open={openGroups.has(group)}
+                  onToggle={(e) => {
+                    const nowOpen = e.currentTarget.open;
+                    setOpenGroups((prev) => {
+                      const next = new Set(prev);
+                      if (nowOpen) next.add(group); else next.delete(group);
+                      return next;
+                    });
+                  }}
+                >
                   <summary style={{ cursor: 'pointer', padding: '4px 0', fontSize: 13, fontWeight: 600 }}>
                     {GROUP_LABELS[group]} <span className="muted tiny">({groupIdeas.length})</span>
                   </summary>
@@ -288,7 +305,7 @@ export function WorkPanel({
 
       {tab === 'review' && (
         <div className="inst-panel" style={{ padding: '14px' }}>
-          <span className="inst-k">CRITIC / 审查状态</span>
+          <span className="small" style={{ fontWeight: 600 }}>最近一次审校</span>
           {lastReview ? (
             <>
               <p className="small" style={{ marginTop: 10, whiteSpace: 'pre-wrap', lineHeight: 1.75 }}>

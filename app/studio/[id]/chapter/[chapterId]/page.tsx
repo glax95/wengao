@@ -50,7 +50,9 @@ export default async function ChapterPage({ params }: Props) {
       createdAt: m.createdAt.toISOString(),
     });
     drafts = allDrafts.filter((m) => m.targetChapterId === chapterId).map(toView);
-    unassignedDrafts = allDrafts.filter((m) => m.targetChapterId == null).map(toView);
+    unassignedDrafts = allDrafts.filter(
+      (m) => m.targetChapterId === null || m.targetChapterId === undefined,
+    ).map(toView);
     adoptedIds = await listAdoptedIdsForMessages(
       ownerId, id, chapterId, [...drafts, ...unassignedDrafts].map((d) => d.id),
     );

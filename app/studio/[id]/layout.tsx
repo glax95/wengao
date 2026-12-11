@@ -31,39 +31,22 @@ export default async function ProjectLayout({ children, params }: Props) {
 
   return (
     <div className="shell" style={{ paddingTop: 20 }}>
-      <div className="inst-topbar" style={{ margin: '-20px -28px 20px' }}>
-        <span className="inst-topbar-id">WENGAO / PROJECT {id.slice(0, 4).toUpperCase()}</span>
-        <span className="inst-topbar-status">
-          <i className="inst-dot" aria-hidden="true" />
-          {project.frameworkName ? `FRAMEWORK / ${project.frameworkName}` : 'FRAMEWORK / UNSET'}
-        </span>
-      </div>
-
       <Link href="/studio" className="btn btn-quiet" style={{ paddingLeft: 0 }}>
         ← 我的稿子
       </Link>
 
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'flex-end',
-          justifyContent: 'space-between',
-          gap: 18,
-          margin: '14px 0 18px',
-          flexWrap: 'wrap',
-        }}
-      >
-        <div>
-          <h1 className="display-sm" style={{ fontSize: 28 }}>
-            {project.title}
-          </h1>
-          <p className="small" style={{ color: 'var(--inst-dim)', marginTop: 6, maxWidth: '48em' }}>
-            {project.premise || '命题还没写。立项页第一项就是它。'}
-          </p>
-        </div>
-        <span className="badge">
-          {project.frameworkName ? `框架「${project.frameworkName}」` : '框架未定'}
+      {/* UX-7.4：项目信息合并成一个轻量工作栏，标题全页只出现一次；
+          命题与框架收进一行小字，不再堆叠大标题、徽章与仪器标签。 */}
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, margin: '10px 0 14px', flexWrap: 'wrap' }}>
+        <h1 className="display-sm" style={{ fontSize: 24, margin: 0 }}>
+          {project.title}
+        </h1>
+        <span className="tiny muted" style={{ flex: 1, minWidth: 200 }}>
+          {project.premise || '还没写命题，随时可去立项页补上。'}
         </span>
+        {project.frameworkName && (
+          <span className="tiny muted">框架：{project.frameworkName}</span>
+        )}
       </div>
 
       <StageNav projectId={project.id} chapterCount={chapters.length} firstChapterId={firstChapterId} />

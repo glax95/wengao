@@ -211,7 +211,7 @@ export function ChatWorkspace({
     <section style={{ display: 'grid', gap: 12, minHeight: 0 }}>
       <div className="inst-panel" style={{ padding: '12px 14px' }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
-          <span className="inst-k">CHAT / 主对话空间</span>
+          <span className="small" style={{ fontWeight: 600 }}>和主编聊聊</span>
           <span className="tiny muted">
             {sending ? (
               <><span className="inst-dot" />角色协作中…</>
@@ -264,7 +264,7 @@ export function ChatWorkspace({
 
       {ablationOffer && (
         <div className="ablation-offer" role="status">
-          <span className="inst-k">ABLATION / 实验机会</span>
+          <span className="small" style={{ fontWeight: 600 }}>可以做个对照实验</span>
           <p className="small" style={{ marginTop: 4 }}>{ablationOffer.reason}</p>
           <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
             <Link href={`/studio/${projectId}/ablation`} className="btn btn-quiet">开始对照实验</Link>

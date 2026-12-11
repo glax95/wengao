@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { saveChapterAction, adoptDraftAction } from '@/app/studio/actions';
 import { checkChapter, gateSummary } from '@/lib/standard/gates';
 import { buildBrief, type CoachProject } from '@/lib/coach/engine';
@@ -96,7 +96,7 @@ export function ChapterEditor({
 
   // UX-7.3：自动保存与 Ctrl+S 走同一入口，同一套四态状态机。
   // 内容快照用 ref 读取最新值，避免闭包捕获过期内容；版本号丢弃编辑前的过期回执。
-  async function persist() {
+  const persist = useCallback(async () => {
     const version = ++saveVersion.current;
     const snapshot = { ...contentRef.current };
     dirty.current = false;
@@ -121,13 +121,13 @@ export function ChapterEditor({
         reason: err instanceof Error ? err.message : '网络错误',
       }));
     }
-  }
+  }, [chapter.id]);
 
   useEffect(() => {
     if (!dirty.current) return;
     const timer = setTimeout(() => { void persist(); }, 900);
     return () => clearTimeout(timer);
-  }, [title, claim, body]);
+  }, [title, claim, body, persist]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -145,7 +145,7 @@ export function ChapterEditor({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []); // persist 用 ref 读最新内容，不需随内容重注册
+  }, [persist]); // persist 用 ref 读最新内容，只随 chapter.id 稳定
 
   // UX-7.3：未保存内容离开页面前提醒，避免无提示丢失。
   useEffect(() => {
