@@ -3,14 +3,15 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { resolveStageState, type StageKey } from '@/lib/stage-nav';
 
 /**
- * UX-2 项目内五阶段导航（Q16 全部收敛）。
- * 替代原 10 项平级 StageTabs：构思 → 结构 → 写作 → 审校 → 交付。
- * 辅助工具收进「更多工具」二级入口，不再与核心阶段平级争夺注意力。
- * 只改入口不改路由：旧 StageTabs 与各页面路由全部保留。
+ * UX-2 项目内五阶段导航（Q16 全部收敛）+ UX-7.2 状态修复。
+ * 阶段由「当前路由语义」决定（lib/stage-nav 纯函数），不看第一章 id 或导航目标：
+ * 任意 /chapter/:id 都高亮写作；辅助页落到「更多工具」态，不回退构思；
+ * 无章节时写作不与结构双选。只改入口不改路由。
  */
-type Stage = { key: string; label: string; href: string; hint?: string };
+type Stage = { key: StageKey; label: string; href: string; hint?: string };
 
 export function StageNav({
   projectId,
@@ -49,30 +50,30 @@ export function StageNav({
     { label: '概览', href: base },
   ];
 
-  function isActive(href: string): boolean {
-    if (href === base) return pathname === base;
-    return pathname === href || pathname.startsWith(`${href}/`);
-  }
-
-  const current = stages.find((s) => isActive(s.href)) ?? stages[0];
-  const moreActive = !stages.some((s) => isActive(s.href)) && moreTools.some((t) => isActive(t.href));
+  const { active, auxiliary } = resolveStageState({ pathname, projectId, chapterCount });
+  const currentLabel = stages.find((s) => s.key === active)?.label ?? (auxiliary ? '更多工具' : '构思');
+  const normalizedPath = pathname.split(/[?#]/, 1)[0]?.replace(/\/+$/, '') ?? '';
+  const isCurrentTool = (href: string) => normalizedPath === href.replace(/\/+$/, '');
 
   return (
     <nav className="stage-nav" aria-label="写作阶段">
       <div className="stage-nav-main">
-        {stages.map((stage, i) => (
-          <Link
-            key={stage.key}
-            href={stage.href}
-            className="stage-item"
-            data-active={isActive(stage.href)}
-            aria-current={isActive(stage.href) ? 'step' : undefined}
-          >
-            <span className="stage-num">{String(i + 1).padStart(2, '0')}</span>
-            <span className="stage-name">{stage.label}</span>
-            {stage.hint ? <span className="stage-hint">{stage.hint}</span> : null}
-          </Link>
-        ))}
+        {stages.map((stage, i) => {
+          const isActive = stage.key === active;
+          return (
+            <Link
+              key={stage.key}
+              href={stage.href}
+              className="stage-item"
+              data-active={isActive}
+              aria-current={isActive ? 'step' : undefined}
+            >
+              <span className="stage-num">{String(i + 1).padStart(2, '0')}</span>
+              <span className="stage-name">{stage.label}</span>
+              {stage.hint ? <span className="stage-hint">{stage.hint}</span> : null}
+            </Link>
+          );
+        })}
       </div>
       <div className="stage-nav-more">
         <button
@@ -80,7 +81,7 @@ export function StageNav({
           className="btn btn-quiet"
           onClick={() => setMoreOpen((v) => !v)}
           aria-expanded={moreOpen}
-          data-active={moreActive}
+          data-active={auxiliary}
         >
           更多工具 {moreOpen ? '▴' : '▾'}
         </button>
@@ -91,7 +92,7 @@ export function StageNav({
                 key={tool.href}
                 href={tool.href}
                 className="btn btn-quiet"
-                data-active={isActive(tool.href)}
+                data-active={isCurrentTool(tool.href)}
               >
                 {tool.label}
               </Link>
@@ -99,7 +100,7 @@ export function StageNav({
           </div>
         )}
       </div>
-      <span className="stage-current" aria-live="polite">当前：{current?.label ?? '构思'}</span>
+      <span className="stage-current" aria-live="polite">当前：{currentLabel}</span>
     </nav>
   );
 }

@@ -49,7 +49,8 @@
     "check:ux6": "node scripts/check-ux6.mjs",
     "check:ux7-first": "node scripts/check-ux7-first.mjs",
     "check:ux7-chat": "node scripts/check-ux7-chat.mjs",
-    "check:p7:live": "node scripts/check-p7-live.mjs"
+    "check:p7:live": "node scripts/check-p7-live.mjs",
+    "check:ux7-nav": "node scripts/check-ux7-nav.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",
