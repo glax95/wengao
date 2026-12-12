@@ -1661,3 +1661,58 @@ export const topicAnalysisRuns = pgTable(
 );
 
 export type TopicAnalysisRunRow = typeof topicAnalysisRuns.$inferSelect;
+
+/** P12.3 选题发现运行：request_key 幂等，状态明确，不无限停在 running。 */
+export const topicDiscoveryRuns = pgTable(
+  'topic_discovery_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    requestKey: text('request_key').notNull(),
+    focus: text('focus').notNull().default(''),
+    audience: text('audience').notNull().default(''),
+    /** pending | running | done | failed | cancelled */
+    status: text('status').notNull().default('pending'),
+    errorKind: text('error_kind').notNull().default(''),
+    promptVersion: text('prompt_version').notNull().default('p12.3-deterministic-v1'),
+    modelName: text('model_name').notNull().default(''),
+    resultCount: integer('result_count').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('topic_discovery_runs_owner_key_unique').on(t.ownerId, t.requestKey),
+    index('topic_discovery_runs_owner_created_idx').on(t.ownerId, t.createdAt),
+  ],
+);
+
+/** P12.3 临时推荐：保存前不进选题库；只有 saved 才创建 Topic。 */
+export const topicRecommendations = pgTable(
+  'topic_recommendations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    runId: uuid('run_id').notNull(),
+    title: text('title').notNull(),
+    why: text('why').notNull().default(''),
+    angle: text('angle').notNull().default(''),
+    sourcesJson: jsonb('sources_json').$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    evidenceBaseJson: jsonb('evidence_base_json').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    evidenceGapsJson: jsonb('evidence_gaps_json').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    claimsJson: jsonb('claims_json').$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    suggestedProfilesJson: jsonb('suggested_profiles_json').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    /** suggested | saved | ignored | duplicate */
+    status: text('status').notNull().default('suggested'),
+    feedback: text('feedback').notNull().default(''),
+    duplicateOf: uuid('duplicate_of'),
+    savedTopicId: uuid('saved_topic_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('topic_recommendations_owner_run_idx').on(t.ownerId, t.runId),
+    index('topic_recommendations_owner_status_idx').on(t.ownerId, t.status),
+  ],
+);
+
+export type TopicDiscoveryRunRow = typeof topicDiscoveryRuns.$inferSelect;
+export type TopicRecommendationRow = typeof topicRecommendations.$inferSelect;

@@ -4,6 +4,7 @@ import { listTopics } from '@/lib/repo/topics';
 import { countTopicsByStatus } from '@/lib/repo/topics';
 import { topicStatusLabel, MAIN_LIST_STATUSES } from '@/lib/p12/topic-status';
 import { TopicCapture } from '@/components/features/TopicCapture';
+import { TopicDiscoveryPanel } from '@/components/features/TopicDiscoveryPanel';
 import { TopicList, type TopicView } from '@/components/features/TopicList';
 import { ToolPageHeader } from '@/components/features/ToolPageHeader';
 
@@ -43,6 +44,7 @@ export default async function TopicsPage() {
         ))}
       </div>
       <TopicCapture />
+      <TopicDiscoveryPanel />
       <TopicList initialTopics={topics} />
     </section>
   );
