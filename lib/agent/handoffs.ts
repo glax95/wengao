@@ -56,6 +56,8 @@ export async function persistHandoff(input: {
   projectId: string;
   taskId: string;
   handoff: AgentHandoff;
+  /** P8.10：本交接归属的逻辑轮次，供 turnId 全链路联查 */
+  turnId?: string | undefined;
 }) {
   return appendHandoff({
     ownerId: input.ownerId,
@@ -65,5 +67,6 @@ export async function persistHandoff(input: {
     toRole: input.handoff.toRole,
     intent: input.handoff.intent,
     payload: input.handoff as unknown as Record<string, unknown>,
+    turnId: input.turnId ?? null,
   });
 }

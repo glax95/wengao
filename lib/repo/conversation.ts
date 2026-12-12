@@ -99,6 +99,8 @@ export async function appendMessage(input: {
   trace?: string[];
   dedupeKey?: string | undefined;
   targetChapterId?: string | null | undefined;
+  /** P8.10：本消息归属的逻辑轮次，供 turnId 全链路联查 */
+  turnId?: string | undefined;
 }): Promise<MessageRow> {
   await requireProject(input.ownerId, input.projectId);
   if (!input.content.trim()) throw new Error('消息内容不能为空');
@@ -117,6 +119,7 @@ export async function appendMessage(input: {
     trace: input.trace ?? [],
     dedupeKey: input.dedupeKey ?? null,
     targetChapterId: input.targetChapterId ?? null,
+    turnId: input.turnId ?? null,
   };
   let rows: MessageRow[];
   try {
@@ -388,6 +391,8 @@ export async function addIdeaCard(input: {
   status?: string | undefined;
   /** P7 确认关联到的具体消息 id，默认空串 */
   confirmedRef?: string | undefined;
+  /** P8.10：本思想对象归属的逻辑轮次，供 turnId 全链路联查 */
+  turnId?: string | undefined;
 }): Promise<IdeaCardRow> {
   await requireProject(input.ownerId, input.projectId);
   if (!input.content.trim()) throw new Error('素材内容不能为空');
@@ -411,6 +416,7 @@ export async function addIdeaCard(input: {
       objectType: input.objectType ?? null,
       status: input.status ?? 'pending',
       confirmedRef: input.confirmedRef ?? '',
+      turnId: input.turnId ?? null,
     })
     .returning();
   const row = rows[0];

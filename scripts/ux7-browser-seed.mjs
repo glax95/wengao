@@ -36,13 +36,13 @@ try {
     frameworkParts: ['分类', '确认', '交付'],
     boundary: '零件没到就不能许诺当天交付',
   });
-  const ch1 = await addChapter(project.id, '发布前一小时的两次确认');
+  const ch1 = await addChapter(owner, project.id, '发布前一小时的两次确认');
   await updateChapter(owner, ch1.id, {
     claim: '把报修分成「能当天完成」和「需要等零件」两类，等待就变得可预期。',
     body: '## 现场\n雨天午后，师傅先用十二分钟完成检查，再决定能否当天交付。',
     gap: '缺一个具体的等待时间读数',
   });
-  const ch2 = await addChapter(project.id, '为什么确认环节总被跳过');
+  const ch2 = await addChapter(owner, project.id, '为什么确认环节总被跳过');
   await updateChapter(owner, ch2.id, {
     claim: '确认被当成多余的手续，直到返工才被发现。',
     gap: '需要一个反例',

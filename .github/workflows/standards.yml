@@ -24,7 +24,8 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          # P8.10：与 package.json engines.node（>=22）保持一致
+          node-version: 22
           cache: npm
 
       - name: 安装依赖

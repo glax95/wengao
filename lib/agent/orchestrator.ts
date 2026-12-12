@@ -1,4 +1,5 @@
 import 'server-only';
+import { randomUUID } from 'node:crypto';
 import {
   appendMessage,
   addIdeaCard,
@@ -89,6 +90,8 @@ export type TurnInput = {
   dedupeKey?: string | undefined;
   /** UX-7.1：重新生成回复——复用已落库的用户消息，不再落一条新用户消息 */
   resumeFromUserMessageId?: string | undefined;
+  /** P8.10：由调用方提供的一次逻辑操作 id；不传则由 runTurn 生成，全链路透传 */
+  turnId?: string | undefined;
 };
 
 export type TurnResult = {
@@ -109,10 +112,15 @@ export type TurnResult = {
   proposedOutline?: OutlineProposalChapter[] | undefined;
   /** P8.3：本轮创建的 Agent 任务 id，供幂等记录关联；L0 无任务为 null */
   taskId?: string | null;
+  /** P8.10：本轮逻辑操作 id，贯穿消息/任务/快照/交接/思想对象/模型调用供全链路联查 */
+  turnId?: string;
 };
 
 export async function runTurn(input: TurnInput): Promise<TurnResult> {
   if (!(await ownsProject(input.ownerId, input.projectId))) throw new Error('找不到这本稿子');
+
+  // P8.10：一次逻辑用户操作一个 turnId；调用方可传入（如 /api/chat 幂等键关联），不传则现生成。
+  const turnId = input.turnId ?? randomUUID();
 
   // UX-7.1 重新生成回复：复用已落库的用户消息，不重复插入。
   // 必须校验消息归属本作者+本项目且 role/source=user，防止拿别人的消息或 AI 消息重生成。
@@ -146,6 +154,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       source: 'user',
       content: text,
       dedupeKey: input.dedupeKey,
+      turnId,
     }),
   );
 
@@ -157,9 +166,10 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         role: 'system',
         source: 'ai',
         content: chiefNote(intent, level, null),
+        turnId,
       }),
     );
-    return { messages, addedIdeas, intent, level, agentRole: null, degraded: false, degradedReason: null, taskId: null };
+    return { messages, addedIdeas, intent, level, agentRole: null, degraded: false, degradedReason: null, taskId: null, turnId };
   }
 
   // P6-2：L1+ 每轮组装一次统一写作上下文并落快照。L0 早退路径不写快照、不写交接。
@@ -197,6 +207,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       projectId: input.projectId,
       stage,
       context,
+      turnId,
     }).catch(() => null);
     snapshotId = snap?.snapshot.id ?? null;
   }
@@ -207,6 +218,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     projectId: input.projectId,
     agentRole: target,
     taskInput: { intent, chars: text.length, contextSnapshotId: snapshotId },
+    turnId,
   });
 
   // P8.2：任务一旦创建，后续任意步骤抛错都必须进入终态；settled 标记正常收尾已完成，避免重复迁移。
@@ -224,6 +236,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         agentRole: 'editor-in-chief',
         content: note,
         taskId: task.id,
+        turnId,
       }),
     );
     await finishAgentTask({
@@ -235,7 +248,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       output: { intent, routed: false, reason: 'level-too-low' },
     });
     settled = true;
-    return { messages, addedIdeas, intent, level, agentRole: null, degraded: false, degradedReason: null, taskId: task.id };
+    return { messages, addedIdeas, intent, level, agentRole: null, degraded: false, degradedReason: null, taskId: task.id, turnId };
   }
 
   // P6-2 起草前确认：观点或结构为空时，主编在说明里附一条核对提示（不阻断本轮）。
@@ -263,6 +276,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       agentRole: 'editor-in-chief',
       content: chiefNote(intent, level, AGENT_ROLE_LABELS[target], confirmSummary),
       taskId: task.id,
+      turnId,
     }),
   );
 
@@ -280,6 +294,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       projectId: input.projectId,
       taskId: task.id,
       handoff,
+      turnId,
     }).catch(() => undefined); // 交接审计失败不阻断本轮主流程
   }
 
@@ -295,6 +310,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     corePointCount: context ? context.corePoints.length : undefined,
     context,
     resumeSnapshot: priorSnapshot,
+    turnId,
   };
   const result = await dispatch(intent, ctx);
 
@@ -322,6 +338,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       objectType: card.objectType,
       status: card.status,
       confirmedRef: card.confirmedRef,
+      turnId,
     });
     trace.push(saved.id);
     addedIdeas.push(saved);
@@ -355,6 +372,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       content: result.content,
       trace,
       taskId: task.id,
+      turnId,
     }),
   );
 
@@ -401,6 +419,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     needsConfirmation,
     proposedOutline: result.proposedOutline,
     taskId: task.id,
+    turnId,
   };
   } catch (err) {
     // P8.2：异常路径统一失败收尾。读回最新版本走 CAS，避免覆盖并发更新；

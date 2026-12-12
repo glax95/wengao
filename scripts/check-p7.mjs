@@ -130,18 +130,18 @@ try {
   ok('确认标签 + 六类对象读写 + owner 隔离 + 起草来源过滤');
 
   // 2) 大纲闭环：handleOutline 只写提议不建章；确认后框架回写 + 建章；重复确认/重排幂等
-  assert((await getChapters(pA)).length === 0, '提议前没有正式章节');
+  assert((await getChapters(owner, pA)).length === 0, '提议前没有正式章节');
   await handleOutline({ ownerId: owner, projectId: pA, text: '排个大纲', level: 'L3', config: null });
   const proposals = await listOutlineProposals(owner, pA);
   assert(proposals.length === 1 && proposals[0].chapters.length > 0, 'handleOutline 写一行非空提议');
-  assert((await getChapters(pA)).length === 0, '未确认前绝不建正式章节');
+  assert((await getChapters(owner, pA)).length === 0, '未确认前绝不建正式章节');
   const proposal = await getLatestOutlineProposal(owner, pA);
   assert(proposal?.id === proposals[0].id, '确认依据为最新一行提议');
   const proposed = normalizeOutlineChapters(proposal.chapters);
   assert(proposed.every((c) => c.sourceRef), '每条提议都指回思想对象 id');
   const framework = { name: proposal.frameworkName, parts: proposal.frameworkParts };
   await confirmOutlineProposal(owner, pA, proposed, framework);
-  const built = await getChapters(pA);
+  const built = await getChapters(owner, pA);
   assert(built.length === proposed.length, '按提议条数建好正式章节');
   assert(
     built.map((c) => c.idx).join(',') === proposed.map((c) => c.idx).join(','),
@@ -161,11 +161,11 @@ try {
     '框架名与部件回写 projects',
   );
   await confirmOutlineProposal(owner, pA, proposed, framework);
-  assert((await getChapters(pA)).length === built.length, '重复确认不重复建章');
+  assert((await getChapters(owner, pA)).length === built.length, '重复确认不重复建章');
 
   const reordered = proposed.map((c, i) => ({ ...c, idx: proposed.length - i }));
   await confirmOutlineProposal(owner, pA, reordered, framework);
-  const afterReorder = await getChapters(pA);
+  const afterReorder = await getChapters(owner, pA);
   assert(afterReorder.length === built.length, 'idx 重排不新增章节');
   assert(
     afterReorder[0]?.title === reordered.find((c) => c.idx === 1)?.title,
@@ -178,7 +178,7 @@ try {
     () => confirmOutlineProposal(owner, pB, [{ sourceRef: 'x', title: '伪造章', claim: '', gap: '', idx: 1 }], { name: 'x', parts: ['x'] }),
     '没有提议时确认被拒',
   );
-  assert((await getChapters(pB)).length === 0, '空提议不建任何章节');
+  assert((await getChapters(owner, pB)).length === 0, '空提议不建任何章节');
   await handleOutline({ ownerId: owner, projectId: pC, text: '排个大纲', level: 'L3', config: null });
   assert((await listOutlineProposals(owner, pC)).length === 0, '零思想对象不写空提议行');
   await mustThrow(
@@ -186,7 +186,7 @@ try {
     '零对象点确认被拒',
   );
 
-  const beforeFailure = await getChapters(pA);
+  const beforeFailure = await getChapters(owner, pA);
   const fingerprint = (rows) => rows.map((r) => `${r.id}:${r.idx}:${r.title}`).sort().join('|');
   const badBatch = [
     { sourceRef: proposed[0].sourceRef, title: '中途一', claim: '', gap: '', idx: 1 },
@@ -196,7 +196,7 @@ try {
     () => applyOutlineChapters(owner, pA, badBatch),
     '重复 idx 触发唯一键冲突（第一批已写后第二批失败）',
   );
-  const afterFailure = await getChapters(pA);
+  const afterFailure = await getChapters(owner, pA);
   assert(fingerprint(afterFailure) === fingerprint(beforeFailure), '批量失败整体回滚，不留半截章节');
   assert(afterFailure.every((c) => c.idx < 10000), '临时高位章全部清掉');
   ok('失败路径：空提议 / 零对象 / 批量中途失败回滚');
@@ -289,7 +289,7 @@ try {
     { sourceRef: 'keep', title: '保留章', claim: '', gap: '', idx: 1 },
     { sourceRef: 'drop', title: '写过正文的章', claim: '', gap: '', idx: 2 },
   ]);
-  const bodyChapters = await getChapters(pBody);
+  const bodyChapters = await getChapters(owner, pBody);
   const dropChapter = bodyChapters.find((c) => c.title === '写过正文的章');
   assert(Boolean(dropChapter), '先建好两章');
   await updateChapter(owner, dropChapter.id, { body: '这是作者已写好的正文，不能丢。' });
@@ -299,7 +299,7 @@ try {
     ]),
     '有正文旧章不在新大纲里时确认被拒',
   );
-  const afterBodyGuard = await getChapters(pBody);
+  const afterBodyGuard = await getChapters(owner, pBody);
   assert(afterBodyGuard.length === 2, '被拒后旧章数量不变，没有半截状态');
   assert(
     afterBodyGuard.some((c) => c.body.includes('已写好的正文')),
@@ -332,7 +332,7 @@ try {
     () => confirmOutlineProposal(owner, pRef, [refProposal[0]], refFramework),
     '只提交子集被拒（不能借确认删掉其它章）',
   );
-  assert((await getChapters(pRef)).length === 0, '三种非法提交都没有建任何章节');
+  assert((await getChapters(owner, pRef)).length === 0, '三种非法提交都没有建任何章节');
   await mustThrow(
     () => confirmOutlineProposal(owner, pRef, [
       { ...refProposal[0], idx: 1 },
@@ -345,7 +345,7 @@ try {
     () => confirmOutlineProposal(owner, pRef, refProposal.map((c, i) => ({ ...c, idx: i === 0 ? 10000 : i + 1 })), refFramework),
     '越界章号被拒',
   );
-  assert((await getChapters(pRef)).length === 0, '章号错误也没有建任何章节');
+  assert((await getChapters(owner, pRef)).length === 0, '章号错误也没有建任何章节');
   ok('sourceRef 覆盖校验：伪造 / 重复 / 子集 / 章号错误全部拒绝');
 
   console.log('check:p7 全部通过（不注入真实外部服务，不读写用户真实配置）');

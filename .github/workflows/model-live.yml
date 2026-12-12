@@ -1,0 +1,56 @@
+name: model-live
+
+# P8.10：真实模型评测单独放在手动触发的受控流水线。
+# 普通 push/PR CI（standards.yml / p6.yml）只跑注入式确定性回归，不依赖外网与真实凭证。
+# 本工作流需受保护 environment "model-live" 审批；密钥来自 GitHub Secrets，不落日志、不依赖开发者本机 .env.local。
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: '确认在隔离测试库上运行真实模型评测（输入 yes）'
+        required: true
+        default: 'no'
+
+jobs:
+  live:
+    if: ${{ inputs.confirm == 'yes' }}
+    runs-on: ubuntu-latest
+    environment: model-live
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      # 密钥只从 Secrets 写入临时 .env.local；绝不 echo / 上传为 artifact。
+      # DATABASE_URL 必须指向隔离测试库，且该库需预置一条真实 llm_settings 自备 Key 配置。
+      - name: 写隔离测试环境（来自 Secrets）
+        env:
+          LIVE_DATABASE_URL: ${{ secrets.LIVE_DATABASE_URL }}
+          LIVE_SESSION_SECRET: ${{ secrets.LIVE_SESSION_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "$LIVE_DATABASE_URL" ] || [ -z "$LIVE_SESSION_SECRET" ]; then
+            echo "缺少 LIVE_DATABASE_URL / LIVE_SESSION_SECRET Secrets"; exit 2
+          fi
+          case "$LIVE_DATABASE_URL" in
+            *localhost*|*127.0.0.1*) echo "LIVE_DATABASE_URL 不得指向本机"; exit 2 ;;
+          esac
+          umask 077
+          cat > .env.local <<EOF
+          DATABASE_URL=$LIVE_DATABASE_URL
+          SESSION_SECRET=$LIVE_SESSION_SECRET
+          NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3100
+          EOF
+
+      - name: 迁移并运行真实模型冒烟
+        run: |
+          set -euo pipefail
+          npm run db:migrate
+          npm run check:model:live
+          npm run check:p7:live

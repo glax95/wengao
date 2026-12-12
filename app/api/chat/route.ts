@@ -202,6 +202,8 @@ function chatStream(input: {
         // 断连（取消）时不强推 done：消息已落库，前端重进页面会重新读到。
         if (!closed) {
           send('done', {
+            // P8.10：本轮逻辑操作 id，前端可据此联查消息/任务/快照/模型调用全链路。
+            turnId: result.turnId,
             intent: result.intent,
             level: result.level,
             agentRole: result.agentRole,

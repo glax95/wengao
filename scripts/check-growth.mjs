@@ -92,7 +92,7 @@ try {
 
   // 4) 建档：摘要由 API 层用 bookStats 生成客观统计后传入，仓储原样保存
   const { bookStats } = await import('../lib/repo/writing.ts');
-  const stats = await bookStats(project);
+  const stats = await bookStats(owner, project);
   assert(stats.chapterCount === 0, '回归项目初始无章节');
   const work = await createWork({ ownerId: owner, projectId: project, title: '测试作品', summary: `归档时：${stats.chapterCount} 章，约 ${stats.hanCount} 字。` });
   assert(work.summary.includes('章') && work.summary.includes('字'), '摘要应为客观统计');
