@@ -16,6 +16,7 @@ register('./ts-test-loader.mjs', import.meta.url);
 
 const pg = (await import('pg')).default;
 const { applyP8Migrations } = await import('./p8-migrate.mjs');
+const { applyP11Migrations } = await import('./p11-migrate.mjs');
 const { deleteProjectCascade, archiveProject } = await import('../lib/repo/project-lifecycle.ts');
 const {
   updateChapterVersioned, listChapterVersions, restoreChapterVersion,
@@ -39,12 +40,26 @@ async function seedAllTables() {
   const work = crypto.randomUUID();
   const experiment = crypto.randomUUID();
   const rule = crypto.randomUUID();
+  const output = crypto.randomUUID();
+  const profile = crypto.randomUUID();
+  const snapshot = crypto.randomUUID();
+  const ideaCard = crypto.randomUUID();
+  const otherCard = crypto.randomUUID();
+  const crossRelation = crypto.randomUUID();
+  const confirmMessage = crypto.randomUUID();
+  const projectEvent = crypto.randomUUID();
+  const ownerEvent = crypto.randomUUID();
   await client.query(`insert into chapters (id, project_id, idx, title, body) values ($1,$2,1,'章','正文')`, [chapter, project]);
   await client.query(`insert into interviews (id, project_id, tag, question, answer) values ($1,$2,'t','q','a')`, [crypto.randomUUID(), project]);
   await client.query(`insert into audits (id, project_id, items) values ($1,$2,'[]'::jsonb)`, [crypto.randomUUID(), project]);
-  await client.query(`insert into messages (id, project_id, owner_id, role, source, content) values ($1,$2,$3,'user','user','原话')`, [crypto.randomUUID(), project, owner]);
+  await client.query(`insert into messages (id, project_id, owner_id, role, source, content) values ($1,$2,$3,'user','user','原话')`, [confirmMessage, project, owner]);
   await client.query(`insert into agent_tasks (id, project_id, owner_id, agent_role, status) values ($1,$2,$3,'thought-coach','done')`, [task, project, owner]);
-  await client.query(`insert into idea_cards (id, project_id, owner_id, tag, content, source) values ($1,$2,$3,'claim','观点','user')`, [crypto.randomUUID(), project, owner]);
+  await client.query(`insert into idea_cards (id, project_id, owner_id, tag, content, source) values ($1,$2,$3,'claim','观点','user')`, [ideaCard, project, owner]);
+  await client.query(`insert into idea_cards (id, project_id, owner_id, tag, content, source) values ($1,$2,$3,'claim','别的项目观点','user')`, [otherCard, otherProject, owner]);
+  // 跨项目关系：关系本体在别的项目，但一端端点指向待删项目，删除时必须一起清掉。
+  await client.query(`insert into idea_relations (id, project_id, owner_id, from_idea_id, to_idea_id, relation_type, source, status) values ($1,$2,$3,$4,$5,'sourced_from','user','confirmed')`, [crossRelation, otherProject, owner, otherCard, ideaCard]);
+  await client.query(`insert into confirmation_events (id, owner_id, project_id, event_type, source_ref, actor, payload_hash) values ($1,$2,$3,'message',$4,$5,'h1')`, [projectEvent, owner, project, confirmMessage, owner]);
+  await client.query(`insert into confirmation_events (id, owner_id, project_id, event_type, source_ref, actor, payload_hash) values ($1,$2,NULL,'message',$3,$4,'h2')`, [ownerEvent, owner, confirmMessage, owner]);
   await client.query(`insert into outline_proposals (id, project_id, owner_id) values ($1,$2,$3)`, [crypto.randomUUID(), project, owner]);
   await client.query(`insert into writing_context_snapshots (id, project_id, owner_id, stage, context_hash) values ($1,$2,$3,'draft','h')`, [crypto.randomUUID(), project, owner]);
   await client.query(`insert into agent_handoffs (id, project_id, owner_id, task_id, from_role, to_role, intent) values ($1,$2,$3,$4,'editor-in-chief','thought-coach','capture')`, [crypto.randomUUID(), project, owner, task]);
@@ -55,6 +70,14 @@ async function seedAllTables() {
   await client.query(`insert into rule_judgments (project_id, rule_id, pass) values ($1,$2,true)`, [project, rule]);
   await client.query(`insert into rule_preferences (project_id, rule_id, owner_id, preference) values ($1,$2,$3,'keep')`, [project, rule, owner]);
   await client.query(`insert into project_revisions (project_id, owner_id, version, stage) values ($1,$2,1,'draft')`, [project, owner]);
+  await client.query(`insert into writing_outputs (id, project_id, owner_id, title, audience, task_constraints) values ($1,$2,$3,'输出','{}'::jsonb,'{}'::jsonb)`, [output, project, owner]);
+  await client.query(`insert into writing_task_profiles (id, project_id, owner_id, output_id, profile_json, version) values ($1,$2,$3,$4,'{}'::jsonb,1)`, [profile, project, owner, output]);
+  await client.query(`insert into resolved_profile_snapshots (id, owner_id, output_id, profile_json) values ($1,$2,$3,'{}'::jsonb)`, [snapshot, owner, output]);
+  await client.query(`insert into output_blocks (id, project_id, owner_id, output_id, ordinal, block_type, content, resolved_profile_snapshot_id) values ($1,$2,$3,$4,1,'section','正文',$5)`, [crypto.randomUUID(), project, owner, output, snapshot]);
+  await client.query(`insert into tool_selections (id, project_id, owner_id, snapshot_id, tool_key, version) values ($1,$2,$3,$4,'asset-search','1')`, [crypto.randomUUID(), project, owner, snapshot]);
+  // P11.5 评价结果与配对盲评挂在输出上，随项目删除（rubric 是作者级资产，不在此列）。
+  await client.query(`insert into evaluation_results (id, project_id, owner_id, output_id, block_id, snapshot_id, rubric_id, criterion_key, source, verdict) values ($1,$2,$3,$4,$5,$6,$7,'fidelity','author','pass')`, [crypto.randomUUID(), project, owner, output, crypto.randomUUID(), snapshot, crypto.randomUUID()]);
+  await client.query(`insert into blind_reviews (id, project_id, owner_id, paired_group_id, output_id, reviewer_alias, source, scores_json) values ($1,$2,$3,$4,$5,'读者甲','reader','{"overall":4}'::jsonb)`, [crypto.randomUUID(), project, owner, crypto.randomUUID(), output]);
   await client.query(`insert into works (id, project_id, owner_id, title) values ($1,$2,$3,'作品')`, [work, project, owner]);
   await client.query(`insert into work_metrics (id, work_id, owner_id, platform, metric, value) values ($1,$2,$3,'p','m','v')`, [crypto.randomUUID(), work, owner]);
   await client.query(`insert into growth_experiments (id, work_id, owner_id, hypothesis, variable) values ($1,$2,$3,'h','v')`, [crypto.randomUUID(), work, owner]);
@@ -64,7 +87,7 @@ async function seedAllTables() {
   await client.query(`insert into ablation_versions (id, experiment_id, project_id, owner_id, variant) values ($1,$2,$3,$4,'A')`, [crypto.randomUUID(), experiment, project, owner]).catch(() => {});
   await client.query(`insert into ablation_evaluations (id, experiment_id, project_id, owner_id, dimension, source) values ($1,$2,$3,$4,'d','ai')`, [crypto.randomUUID(), experiment, project, owner]).catch(() => {});
   await client.query(`insert into chapter_versions (id, project_id, chapter_id, owner_id, content_version, body) values ($1,$2,$3,$4,2,'历史正文')`, [crypto.randomUUID(), project, chapter, owner]);
-  return { chapter, task };
+  return { chapter, task, crossRelation, ownerEvent };
 }
 
 async function countProjectScope(pid, oid) {
@@ -73,19 +96,29 @@ async function countProjectScope(pid, oid) {
     'writing_context_snapshots', 'agent_handoffs', 'llm_calls', 'project_first_runs', 'draft_adoptions',
     'project_rules', 'rule_judgments', 'rule_preferences', 'project_revisions', 'chapter_versions',
     'works', 'ablation_experiments', 'ablation_versions', 'ablation_evaluations',
+    'writing_outputs', 'output_blocks', 'writing_task_profiles', 'tool_selections',
+    'evaluation_results', 'blind_reviews',
+    'idea_relations', 'relation_endpoints', 'confirmation_events',
   ];
   let total = 0;
   for (const t of tables) {
-    const col = t === 'works' || t === 'project_revisions' ? 'project_id' : 'project_id';
-    const r = await client.query(`select count(*)::int as n from ${t} where ${col}=$1`, [pid]);
+    const r = await client.query(`select count(*)::int as n from ${t} where project_id=$1`, [pid]);
     total += r.rows[0].n;
   }
-  return total;
+  // 快照是输出的一对多附属记录，只计当前项目下输出对应的快照；owner 级消融快照不随项目删除。
+  const snaps = await client.query(
+    `select count(*)::int as n from resolved_profile_snapshots s
+       join writing_outputs o on o.id = s.output_id and o.owner_id = s.owner_id
+      where o.project_id = $1 and o.owner_id = $2`,
+    [pid, oid],
+  );
+  return total + snaps.rows[0].n;
 }
 
 try {
   await client.connect();
   await applyP8Migrations(client);
+  await applyP11Migrations(client);
   for (const o of [owner, otherOwner]) {
     await client.query('insert into users (id, created_at) values ($1, now())', [o]);
   }
@@ -95,8 +128,9 @@ try {
   await client.query(`insert into rules (id, owner_id, key, name, rule_text) values ($1,$2,'custom-x','自定义','规则')`, [crypto.randomUUID(), owner]);
   await client.query(`insert into style_profiles (id, owner_id) values ($1,$2)`, [crypto.randomUUID(), owner]);
   await client.query(`insert into knowledge_sources (id, owner_id, name, kind) values ($1,$2,'作者知识','paste')`, [crypto.randomUUID(), owner]);
+  await client.query(`insert into channel_profiles (id, owner_id, family, platform_key, version, spec_json) values ($1,$2,'article_platform','test-platform','1','{}'::jsonb)`, [crypto.randomUUID(), owner]);
 
-  await seedAllTables();
+  const seeded = await seedAllTables();
   // 其他项目也造一条章节，验证删除本项目不触碰别的项目。
   await client.query(`insert into chapters (id, project_id, idx, title) values ($1,$2,1,'别的项目')`, [crypto.randomUUID(), otherProject]);
 
@@ -129,15 +163,27 @@ try {
   {
     const beforeAuthorRules = (await client.query('select count(*)::int as n from rules where owner_id=$1', [owner])).rows[0].n;
     const beforeOtherChapters = (await client.query('select count(*)::int as n from chapters where project_id=$1', [otherProject])).rows[0].n;
+    const beforeChannels = (await client.query('select count(*)::int as n from channel_profiles where owner_id=$1', [owner])).rows[0].n;
     const res = await deleteProjectCascade(owner, project);
     assert(res.ok === true, '应删除成功');
     const scopeLeft = await countProjectScope(project, owner);
     assert(scopeLeft === 0, `删除后项目作用域应归零，实测 ${scopeLeft}`);
+    const endpointLeft = await client.query(
+      `select count(*)::int as n from relation_endpoints where owner_id=$1 and (project_id=$2 or target_project_id=$2)`,
+      [owner, project],
+    );
+    assert(endpointLeft.rows[0].n === 0, '删除项目后不得残留指向该项目的关系端点');
+    const crossLeft = await client.query('select count(*)::int as n from idea_relations where id=$1', [seeded.crossRelation]);
+    assert(crossLeft.rows[0].n === 0, '跨项目关系按端点双向清理，不留悬空边');
+    const retainedEvent = await client.query('select source_ref from confirmation_events where id=$1', [seeded.ownerEvent]);
+    assert(retainedEvent.rows.length === 1 && retainedEvent.rows[0].source_ref === '', '作者级事件保留最小审计并清除指向已删项目的 source_ref');
     const afterAuthorRules = (await client.query('select count(*)::int as n from rules where owner_id=$1', [owner])).rows[0].n;
     const afterAuthorProfiles = (await client.query('select count(*)::int as n from style_profiles where owner_id=$1', [owner])).rows[0].n;
     const afterAuthorKs = (await client.query('select count(*)::int as n from knowledge_sources where owner_id=$1', [owner])).rows[0].n;
     const afterOtherChapters = (await client.query('select count(*)::int as n from chapters where project_id=$1', [otherProject])).rows[0].n;
+    const afterChannels = (await client.query('select count(*)::int as n from channel_profiles where owner_id=$1', [owner])).rows[0].n;
     assert(afterAuthorRules === beforeAuthorRules && afterAuthorProfiles >= 1 && afterAuthorKs >= 1, '作者级资产不得随项目删除');
+    assert(afterChannels === beforeChannels, 'channel_profiles 不随项目删除');
     assert(afterOtherChapters === beforeOtherChapters, '其他项目不得受影响');
     const audit = await client.query('select action, table_counts from project_deletion_events where owner_id=$1 and project_id=$2', [owner, project]);
     assert(audit.rows.length === 1 && audit.rows[0].action === 'delete' && Object.keys(audit.rows[0].table_counts).length > 0, '删除审计应含最小元数据与行数');
@@ -179,10 +225,21 @@ try {
   for (const o of [owner, otherOwner]) {
     await client.query('delete from project_deletion_events where owner_id=$1', [o]);
     await client.query('delete from llm_calls where owner_id=$1', [o]);
+    await client.query('delete from tool_selections where owner_id=$1', [o]);
     await client.query('delete from agent_handoffs where owner_id=$1', [o]);
     await client.query('delete from writing_context_snapshots where owner_id=$1', [o]);
+    await client.query('delete from output_blocks where owner_id=$1', [o]);
+    await client.query('delete from evaluation_results where owner_id=$1', [o]);
+    await client.query('delete from blind_reviews where owner_id=$1', [o]);
+    await client.query('delete from resolved_profile_snapshots where owner_id=$1', [o]);
+    await client.query('delete from writing_task_profiles where owner_id=$1', [o]);
+    await client.query('delete from writing_outputs where owner_id=$1', [o]);
+    await client.query('delete from channel_profiles where owner_id=$1', [o]);
     await client.query('delete from idempotency_operations where owner_id=$1', [o]);
     await client.query('delete from agent_tasks where owner_id=$1', [o]);
+    await client.query('delete from confirmation_events where owner_id=$1', [o]);
+    await client.query('delete from relation_endpoints where owner_id=$1', [o]);
+    await client.query('delete from idea_relations where owner_id=$1', [o]);
     await client.query('delete from messages where owner_id=$1', [o]);
     await client.query('delete from idea_cards where owner_id=$1', [o]);
     await client.query('delete from rules where owner_id=$1', [o]);

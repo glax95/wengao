@@ -30,21 +30,63 @@ export type DraftTaskSpec = {
   aiInferences: string[];
   /** 禁止擅自补充的事实提示 */
   forbiddenFacts: string;
-  /** 预期篇幅与表达偏好 */
+  /** 预期篇幅与表达偏好：来自 Profile 快照/输出约束，不再写死 300–600 字 */
   lengthHint: string;
   /** P10.3：作者主动确认的表达偏好（观察/建议不混入） */
   preferences: DraftPreference[];
   /** Prompt 版本（随规则变化手动递增，供回归对比） */
   promptVersion: string;
+  /** P11.3：本次冻结的输出结构版本（来自快照，缺省为空保持旧行为） */
+  outputSchemaVersion?: string;
+  /** P11.3：本形态允许的输出块类型（来自 taxonomy，不另立清单） */
+  blockTypes?: string[];
+  /** P11.3：TRACE 粒度，块/关键段落逐个标注；旧调用方仍可读整篇 trace */
+  traceGranularity?: 'block' | 'whole';
 };
 
-export const DRAFT_PROMPT_VERSION = 'draft-v2-p9';
+export const DRAFT_PROMPT_VERSION = 'draft-v3-p11-forms';
+
+/** 供篇幅提示推导的最小约束形状，与 Profile.constraints 同源，不强依赖 DB 行类型。 */
+export type DraftLengthConstraints = {
+  targetLength?: { min?: number; max?: number; unit?: 'words' | 'characters' | 'pages' } | undefined;
+  targetDurationSeconds?: number | undefined;
+};
+
+/** 生成 P11.3 附加字段与篇幅提示的入参；不传则保持旧行为，绝不写死 300–600。 */
+export type DraftSpecOptions = {
+  outputSchemaVersion?: string | undefined;
+  blockTypes?: string[] | undefined;
+  traceGranularity?: 'block' | 'whole' | undefined;
+  constraints?: DraftLengthConstraints | null | undefined;
+};
+
+const UNIT_LABEL: Record<'words' | 'characters' | 'pages', string> = {
+  words: '字', characters: '字', pages: '页',
+};
+
+/**
+ * 从输出约束推导篇幅提示：有时长预算写时长，有字数/页数写约束，都没有则如实说明不套固定字数。
+ * 纯函数，不读配置、不调模型。
+ */
+export function deriveLengthHint(constraints?: DraftLengthConstraints | null | undefined): string {
+  const duration = constraints?.targetDurationSeconds;
+  if (duration && duration > 0) {
+    return `时长预算约 ${duration} 秒；按时长分段表达，不套固定字数。`;
+  }
+  const length = constraints?.targetLength;
+  const unit = UNIT_LABEL[length?.unit ?? 'characters'];
+  if (length?.min && length?.max) return `${length.min}–${length.max} ${unit}；使用作者自己的表达习惯，不套空话。`;
+  if (length?.max) return `不超过 ${length.max} ${unit}；使用作者自己的表达习惯，不套空话。`;
+  if (length?.min) return `至少 ${length.min} ${unit}；使用作者自己的表达习惯，不套空话。`;
+  return '篇幅按本作品的输出约束与作者偏好决定，不套固定字数。';
+}
 
 /** 从统一写作上下文生成结构化任务说明；作者原话逐字保留，不改写。 */
 export function buildDraftTaskSpec(
   ctx: WritingContext,
   chapterClaim?: string,
   preferences: DraftPreference[] = [],
+  options?: DraftSpecOptions,
 ): DraftTaskSpec {
   return {
     goal: [ctx.goal.title, ctx.goal.promise].filter(Boolean).join('：') || '把作者观点写成段落',
@@ -64,9 +106,12 @@ export function buildDraftTaskSpec(
     structure: ctx.structure.slice(0, 20),
     aiInferences: ctx.aiInferences.map((a) => a.value).slice(0, 10),
     forbiddenFacts: '不得新增没有来源的数字、案例、人物、引文或外部事实；不确定的写成待确认。',
-    lengthHint: '300–600 字；使用作者自己的表达习惯，不套空话。',
+    lengthHint: deriveLengthHint(options?.constraints),
     preferences,
     promptVersion: DRAFT_PROMPT_VERSION,
+    ...(options?.outputSchemaVersion ? { outputSchemaVersion: options.outputSchemaVersion } : {}),
+    ...(options?.blockTypes ? { blockTypes: [...options.blockTypes] } : {}),
+    traceGranularity: options?.traceGranularity ?? 'block',
   };
 }
 
@@ -103,9 +148,13 @@ export function renderTaskSpec(spec: DraftTaskSpec): string {
     '',
     `禁止事项：${spec.forbiddenFacts}`,
     `篇幅与表达：${spec.lengthHint}`,
+    ...(spec.outputSchemaVersion ? [`输出结构版本：${spec.outputSchemaVersion}`] : []),
+    ...(spec.blockTypes && spec.blockTypes.length > 0 ? [`本形态可用输出块类型：${spec.blockTypes.join('、')}`] : []),
     ...(spec.preferences.length > 0 ? ['', renderDraftPreferences(spec.preferences)] : []),
     '',
-    '输出：正文 + 末尾另起一行 TRACE: 素材id,素材id（只填真正用到的来源 id）。',
+    spec.traceGranularity === 'whole'
+      ? '输出：正文 + 末尾另起一行 TRACE: 素材id,素材id（只填真正用到的来源 id）。'
+      : '输出：按块写出正文，每块单独带一行 TRACE: 素材id,素材id（只填该块真正用到的来源 id）；无来源的块写 TRACE: no-source 并标为待确认，不得把整篇合并成一个宽泛 TRACE。',
   ];
   return lines.join('\n');
 }

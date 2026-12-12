@@ -4,6 +4,7 @@ import { getProject, getChapters } from '@/lib/repo/writing';
 import { listMessages, listIdeaCards, ensureProjectRevision } from '@/lib/repo/conversation';
 import { saveContextSnapshot } from '@/lib/repo/agent-context';
 import { wrapUntrustedData } from '@/lib/agent/untrusted';
+import { collectPersonalKnowledge } from '@/lib/repo/personal-knowledge';
 import type { IdeaCardRow, MessageRow, WritingContextSnapshotRow } from '@/lib/db/schema';
 
 /**
@@ -45,10 +46,49 @@ export type WritingContext = {
   stageFromRevision: string;
   /** AI 推断单列：只放 source=ai 的卡，确定性组装不把它混进作者观点 */
   aiInferences: Sourced<string>[];
+  /** P11.4b 跨项目个人知识命中（已确认资产/关系/知识源），带来源项目、出处与时效 */
+  personalKnowledge: Sourced<string>[];
+  /** 命中条数与 token 预算，便于审计「注入了多少、有没有被截断」 */
+  personalKnowledgeMeta: PersonalKnowledgeMeta;
+};
+
+export type PersonalKnowledgeMeta = {
+  count: number;
+  tokens: number;
+  tokenBudget: number;
+  truncated: boolean;
+  query: string;
+  /** 关掉时的原因：resume 阶段不需要历史沉淀，或调用方显式关闭 */
+  skipped: string;
+};
+
+const EMPTY_PERSONAL_META: PersonalKnowledgeMeta = {
+  count: 0, tokens: 0, tokenBudget: 0, truncated: false, query: '', skipped: '',
 };
 
 const CHAR_BUDGET = 2000;
 const RECENT_MESSAGES = 8;
+/** 跨项目个人知识的 token 预算：按阶段取用，不相关（BM25 0 分）一律不注入。 */
+const PERSONAL_TOKEN_BUDGET: Record<ContextStage, number> = {
+  capture: 300,
+  outline: 400,
+  draft: 700,
+  review: 500,
+  research: 800,
+  resume: 0,
+};
+const PERSONAL_LIMIT: Record<ContextStage, number> = {
+  capture: 3, outline: 4, draft: 6, review: 4, research: 6, resume: 0,
+};
+/** 各角色按需取用：思想教练看自己过去的判断，研究员看资料，写作/批判看资产与反证。 */
+const PERSONAL_KINDS: Record<ContextStage, ReadonlyArray<'idea' | 'relation' | 'knowledge'>> = {
+  capture: ['idea', 'relation'],
+  outline: ['idea', 'relation'],
+  draft: ['idea', 'relation', 'knowledge'],
+  review: ['idea', 'relation', 'knowledge'],
+  research: ['knowledge', 'idea'],
+  resume: [],
+};
 
 const CONFIRM_RE = /^(确认|对|是|就是这个|没错|就用这个|可以)[，。！\s]*$/;
 const AVOID_RE = /(不要写|别用|避免|不要出现|删掉|不要提)/;
@@ -155,6 +195,65 @@ export function extractOpenQuestions(messages: MessageRow[], answeredAgentIds: S
   return out.reverse();
 }
 
+/**
+ * P11.4b 跨项目个人知识装配。
+ * 只把作者已确认的思想资产/关系与启用的资料注入；AI 未确认资产即便命中也不混进「作者观点」。
+ * 每条都写清来源项目、出处、确认状态与时效，过期/未核验如实标注，不当当前事实。
+ */
+async function assemblePersonalKnowledge(input: {
+  ownerId: string;
+  stage: ContextStage;
+  query: string;
+  personal?: { enabled?: boolean; query?: string; limit?: number; tokenBudget?: number; kinds?: ReadonlyArray<'idea' | 'relation' | 'knowledge'> } | null;
+}): Promise<{ items: Sourced<string>[]; meta: PersonalKnowledgeMeta }> {
+  const stage = input.stage;
+  if (input.personal?.enabled === false) {
+    return { items: [], meta: { ...EMPTY_PERSONAL_META, skipped: '调用方关闭' } };
+  }
+  const limit = Math.max(1, Math.min(10, input.personal?.limit ?? PERSONAL_LIMIT[stage]));
+  const tokenBudget = Math.max(0, input.personal?.tokenBudget ?? PERSONAL_TOKEN_BUDGET[stage]);
+  if (limit === 0 || tokenBudget === 0) {
+    return { items: [], meta: { ...EMPTY_PERSONAL_META, skipped: '本阶段不需要历史沉淀' } };
+  }
+  const query = (input.personal?.query ?? input.query).trim();
+  const batch = await collectPersonalKnowledge(input.ownerId, {
+    query,
+    limit,
+    tokenBudget,
+    kinds: input.personal?.kinds ?? PERSONAL_KINDS[stage],
+  }).catch(() => null);
+  if (!batch) {
+    return { items: [], meta: { ...EMPTY_PERSONAL_META, query, skipped: '检索不可用，本轮不注入' } };
+  }
+  const items = batch.hits
+    // 未确认的 AI 资产不得冒充作者观点进上下文。
+    .filter((hit) => hit.kind !== 'idea' || hit.confirmed)
+    .map((hit) => {
+      const time = hit.sourceTime ? hit.sourceTime.slice(0, 10) : '日期未标';
+      const freshness = hit.stale ? '｜时效存疑' : hit.timeliness === 'unverified' ? '｜时效未核验' : '';
+      const status = hit.status ? `｜${hit.status}` : '';
+      const value = `［来自《${hit.projectTitle}》｜${hit.sourceRef}${status}｜${time}${freshness}］${hit.title}：${hit.content}`;
+      return {
+        value: hit.kind === 'knowledge'
+          ? wrapUntrustedData({ kind: hit.source, sourceRef: hit.sourceRef, content: value })
+          : value,
+        source: `personal:${hit.kind}`,
+        sourceId: hit.id,
+      };
+    });
+  return {
+    items,
+    meta: {
+      count: items.length,
+      tokens: batch.tokens,
+      tokenBudget: batch.tokenBudget,
+      truncated: batch.truncated,
+      query,
+      skipped: '',
+    },
+  };
+}
+
 /** 按给定任务确定性组装统一写作上下文；不调用模型，所有字段带来源与 id。 */
 export async function buildWritingContext(input: {
   ownerId: string;
@@ -162,6 +261,17 @@ export async function buildWritingContext(input: {
   stage: ContextStage;
   /** 研究员本轮命中，带出处；不在此处调检索，避免重复 IO */
   retrieval?: Sourced<string>[];
+  /**
+   * P11.4b 跨项目个人知识：可注入、可关闭。query 缺省用本轮作者原话；
+   * 不相关（BM25 无正分）不注入，全部在 token 预算内。
+   */
+  personal?: {
+    enabled?: boolean;
+    query?: string;
+    limit?: number;
+    tokenBudget?: number;
+    kinds?: ReadonlyArray<'idea' | 'relation' | 'knowledge'>;
+  } | null;
 }): Promise<WritingContext> {
   const [project, chapters, messages, cards, revision] = await Promise.all([
     getProject(input.ownerId, input.projectId),
@@ -209,6 +319,14 @@ export async function buildWritingContext(input: {
     .filter((m, i, arr) => arr.findIndex((x) => x.id === m.id) === i)
     .map((m) => ({ value: clip(m.content, 600), source: 'user', sourceId: m.id }));
 
+  // P11.4b：跨项目个人知识按阶段取用；查询词默认用作者最近一句原话。
+  const personal = await assemblePersonalKnowledge({
+    ownerId: input.ownerId,
+    stage: input.stage,
+    query: (userMessages.at(-1)?.content ?? '').slice(0, 200),
+    ...(input.personal !== undefined ? { personal: input.personal } : {}),
+  });
+
   const ctx: WritingContext = {
     projectId: input.projectId,
     stage: input.stage,
@@ -241,6 +359,8 @@ export async function buildWritingContext(input: {
     driveLevel: revision.driveLevel,
     stageFromRevision: revision.stage,
     aiInferences,
+    personalKnowledge: personal.items,
+    personalKnowledgeMeta: personal.meta,
   };
   return trimContext(ctx);
 }
@@ -289,6 +409,14 @@ function trimContext(ctx: WritingContext): WritingContext {
       out.avoidExpressions = budget(out.avoidExpressions);
       out.aiInferences = budget(out.aiInferences);
       break;
+  }
+  // P11.4b：个人知识已按阶段 token 预算取过；这里再做一次字符预算兜底，并让 meta 与实际一致。
+  if (ctx.stage === 'resume') {
+    out.personalKnowledge = [];
+    out.personalKnowledgeMeta = { ...ctx.personalKnowledgeMeta, count: 0, tokens: 0, skipped: 'resume 阶段不带历史沉淀' };
+  } else {
+    out.personalKnowledge = budget(out.personalKnowledge);
+    out.personalKnowledgeMeta = { ...ctx.personalKnowledgeMeta, count: out.personalKnowledge.length };
   }
   return out;
 }

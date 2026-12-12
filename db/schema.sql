@@ -497,3 +497,425 @@ CREATE TABLE IF NOT EXISTS style_feedback (
 );
 CREATE INDEX IF NOT EXISTS style_feedback_project_idx ON style_feedback (project_id);
 CREATE INDEX IF NOT EXISTS style_feedback_owner_idx ON style_feedback (owner_id);
+-- P11.1 写作输出领域模型：纯追加，不改 0001–0013，不回填 chapters / works。
+-- 分类约束与 docs/P11-DOMAIN-MODEL.md §3.1–3.3 一一对应。
+
+CREATE TABLE IF NOT EXISTS writing_outputs (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL,
+  project_id uuid NOT NULL,
+  title text NOT NULL,
+  content_form text NOT NULL DEFAULT 'long_form',
+  primary_purpose text NOT NULL DEFAULT 'share',
+  secondary_purpose text,
+  channel_family text NOT NULL DEFAULT 'general',
+  channel_profile_id uuid,
+  channel_profile_version text,
+  audience jsonb NOT NULL,
+  task_constraints jsonb NOT NULL,
+  workflow_status text NOT NULL DEFAULT 'draft',
+  archived_at timestamptz,
+  latest_resolved_profile_id uuid,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT writing_outputs_form_check
+    CHECK (content_form IN ('long_form', 'spoken_script', 'course', 'research_document')),
+  CONSTRAINT writing_outputs_purpose_check
+    CHECK (primary_purpose IN ('share', 'explain', 'persuade', 'teach', 'convert', 'research')),
+  CONSTRAINT writing_outputs_secondary_purpose_check
+    CHECK (secondary_purpose IS NULL OR secondary_purpose IN ('share', 'explain', 'persuade', 'teach', 'convert', 'research')),
+  CONSTRAINT writing_outputs_channel_check
+    CHECK (channel_family IN ('article_platform', 'short_video', 'long_video_audio', 'book_publishing', 'course_delivery', 'academic_publishing', 'general')),
+  CONSTRAINT writing_outputs_purpose_pair_check
+    CHECK (secondary_purpose IS NULL OR secondary_purpose <> primary_purpose),
+  CONSTRAINT writing_outputs_research_check
+    CHECK ((primary_purpose <> 'research' AND coalesce(secondary_purpose, '') <> 'research') OR content_form = 'research_document')
+);
+CREATE INDEX IF NOT EXISTS writing_outputs_owner_project_idx ON writing_outputs (owner_id, project_id);
+CREATE INDEX IF NOT EXISTS writing_outputs_owner_form_idx ON writing_outputs (owner_id, content_form);
+CREATE INDEX IF NOT EXISTS writing_outputs_owner_status_idx ON writing_outputs (owner_id, workflow_status);
+
+CREATE TABLE IF NOT EXISTS output_blocks (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL,
+  output_id uuid NOT NULL,
+  project_id uuid NOT NULL,
+  ordinal integer NOT NULL,
+  block_type text NOT NULL,
+  title text NOT NULL DEFAULT '',
+  content text NOT NULL DEFAULT '',
+  plain_text text NOT NULL DEFAULT '',
+  structured jsonb NOT NULL DEFAULT '{}'::jsonb,
+  content_version integer NOT NULL DEFAULT 1,
+  resolved_profile_snapshot_id uuid,
+  source_refs jsonb NOT NULL DEFAULT '[]'::jsonb,
+  created_by text NOT NULL DEFAULT 'user',
+  confirmed_by text,
+  turn_id uuid,
+  content_hash text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS output_blocks_version_unique ON output_blocks (output_id, content_version, ordinal);
+CREATE INDEX IF NOT EXISTS output_blocks_owner_output_ordinal_idx ON output_blocks (owner_id, output_id, ordinal);
+CREATE INDEX IF NOT EXISTS output_blocks_snapshot_idx ON output_blocks (output_id, resolved_profile_snapshot_id);
+
+CREATE TABLE IF NOT EXISTS writing_task_profiles (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL,
+  output_id uuid NOT NULL,
+  project_id uuid NOT NULL,
+  profile_json jsonb NOT NULL,
+  version integer NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS writing_task_profiles_output_version_unique
+  ON writing_task_profiles (output_id, version);
+CREATE INDEX IF NOT EXISTS writing_task_profiles_owner_output_idx
+  ON writing_task_profiles (owner_id, output_id);
+
+CREATE TABLE IF NOT EXISTS resolved_profile_snapshots (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL,
+  output_id uuid,
+  profile_json jsonb NOT NULL,
+  rules_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+  tools_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+  workflow_version text NOT NULL DEFAULT 'p11.1-default',
+  output_schema_version text NOT NULL DEFAULT 'p11.1',
+  rubric_version text NOT NULL DEFAULT 'unset',
+  prompt_version text NOT NULL DEFAULT 'p11.1',
+  model_name text NOT NULL DEFAULT '',
+  model_config_version text NOT NULL DEFAULT '',
+  generation_params jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS resolved_profile_snapshots_owner_output_idx
+  ON resolved_profile_snapshots (owner_id, output_id);
+CREATE INDEX IF NOT EXISTS resolved_profile_snapshots_created_idx
+  ON resolved_profile_snapshots (owner_id, created_at);
+
+-- 快照只 INSERT：连直接 SQL UPDATE 也拒绝，历史实验条件不被悄悄改写。
+CREATE OR REPLACE FUNCTION p11_reject_snapshot_update() RETURNS trigger
+  LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'resolved_profile_snapshots is append-only';
+END;
+$$;
+DROP TRIGGER IF EXISTS resolved_profile_snapshots_no_update ON resolved_profile_snapshots;
+CREATE TRIGGER resolved_profile_snapshots_no_update
+  BEFORE UPDATE ON resolved_profile_snapshots
+  FOR EACH ROW EXECUTE FUNCTION p11_reject_snapshot_update();
+
+CREATE TABLE IF NOT EXISTS channel_profiles (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid,
+  family text NOT NULL,
+  platform_key text NOT NULL,
+  version text NOT NULL,
+  spec_json jsonb NOT NULL,
+  source text NOT NULL DEFAULT '',
+  source_url text NOT NULL DEFAULT '',
+  effective_date timestamptz,
+  verified_at timestamptz,
+  is_active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS channel_profiles_owner_family_idx
+  ON channel_profiles (owner_id, family, platform_key);
+CREATE UNIQUE INDEX IF NOT EXISTS channel_profiles_owner_version_unique
+  ON channel_profiles (owner_id, family, platform_key, version)
+  WHERE owner_id IS NOT NULL;
+
+-- P11.2 规则动态解析与 Tool Registry：纯追加，不改历史版本；四表只定义结构，
+-- 种子由 lib/p11 的 ensureP11Catalog(ownerId) 按作者惰性写入。
+CREATE TABLE IF NOT EXISTS rule_applicabilities (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid,
+  rule_id text NOT NULL,
+  form_scope text[] NOT NULL DEFAULT '{}',
+  purpose_scope text[] NOT NULL DEFAULT '{}',
+  channel_scope text[] NOT NULL DEFAULT '{}',
+  stage_scope text[] NOT NULL DEFAULT '{}',
+  strength text NOT NULL DEFAULT 'soft',
+  source_type text NOT NULL DEFAULT 'author',
+  content_hash text NOT NULL DEFAULT '',
+  version text NOT NULL DEFAULT '1',
+  can_disable boolean NOT NULL DEFAULT true,
+  conflict_note text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT rule_applicabilities_strength_check CHECK (strength IN ('hard', 'soft')),
+  CONSTRAINT rule_applicabilities_source_check CHECK (source_type IN ('system', 'book', 'author', 'channel'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS rule_applicabilities_owner_rule_unique
+  ON rule_applicabilities (owner_id, rule_id) WHERE owner_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS rule_applicabilities_system_rule_unique
+  ON rule_applicabilities (rule_id) WHERE owner_id IS NULL;
+CREATE INDEX IF NOT EXISTS rule_applicabilities_owner_idx ON rule_applicabilities (owner_id);
+
+CREATE TABLE IF NOT EXISTS tool_definitions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid,
+  tool_key text NOT NULL,
+  version text NOT NULL DEFAULT '1',
+  display_name text NOT NULL DEFAULT '',
+  form_scope text[] NOT NULL DEFAULT '{}',
+  purpose_scope text[] NOT NULL DEFAULT '{}',
+  channel_scope text[] NOT NULL DEFAULT '{}',
+  stage_scope text[] NOT NULL DEFAULT '{}',
+  min_drive_level integer NOT NULL DEFAULT 0,
+  cost_level text NOT NULL DEFAULT 'none',
+  uses_llm boolean NOT NULL DEFAULT false,
+  has_side_effect boolean NOT NULL DEFAULT false,
+  input_schema jsonb NOT NULL DEFAULT '{}'::jsonb,
+  output_schema jsonb NOT NULL DEFAULT '{}'::jsonb,
+  failure_fallback text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT tool_definitions_cost_check CHECK (cost_level IN ('none', 'low', 'medium', 'high')),
+  CONSTRAINT tool_definitions_drive_check CHECK (min_drive_level BETWEEN 0 AND 4)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS tool_definitions_owner_key_version_unique
+  ON tool_definitions (owner_id, tool_key, version) WHERE owner_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS tool_definitions_system_key_version_unique
+  ON tool_definitions (tool_key, version) WHERE owner_id IS NULL;
+CREATE INDEX IF NOT EXISTS tool_definitions_owner_idx ON tool_definitions (owner_id);
+
+CREATE TABLE IF NOT EXISTS tool_selections (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL,
+  project_id uuid NOT NULL,
+  snapshot_id uuid NOT NULL,
+  tool_key text NOT NULL,
+  version text NOT NULL,
+  reason text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS tool_selections_snapshot_tool_unique
+  ON tool_selections (snapshot_id, tool_key);
+CREATE INDEX IF NOT EXISTS tool_selections_owner_project_idx
+  ON tool_selections (owner_id, project_id);
+
+CREATE TABLE IF NOT EXISTS workflow_definitions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid,
+  workflow_key text NOT NULL,
+  version text NOT NULL DEFAULT '1',
+  form_scope text[] NOT NULL DEFAULT '{}',
+  stage_sequence jsonb NOT NULL DEFAULT '[]'::jsonb,
+  output_schema_version text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS workflow_definitions_owner_key_version_unique
+  ON workflow_definitions (owner_id, workflow_key, version) WHERE owner_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS workflow_definitions_system_key_version_unique
+  ON workflow_definitions (workflow_key, version) WHERE owner_id IS NULL;
+CREATE INDEX IF NOT EXISTS workflow_definitions_owner_idx ON workflow_definitions (owner_id);
+
+-- P11.4a 思想关系产品闭环：追加端点、确认事件与后续阶段列。
+CREATE TABLE IF NOT EXISTS relation_endpoints (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL,
+  project_id uuid NOT NULL,
+  relation_id uuid NOT NULL,
+  side text NOT NULL,
+  target_kind text NOT NULL,
+  target_id uuid NOT NULL,
+  target_project_id uuid,
+  source_ref text NOT NULL DEFAULT '',
+  version_id uuid,
+  content_hash text NOT NULL DEFAULT '',
+  "offset" integer,
+  "length" integer,
+  snapshot_text text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT relation_endpoints_side_check CHECK (side IN ('from', 'to')),
+  CONSTRAINT relation_endpoints_target_kind_check
+    CHECK (target_kind IN ('idea_card', 'knowledge_source', 'knowledge_chunk', 'message', 'output_block'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS relation_endpoints_relation_side_unique
+  ON relation_endpoints (relation_id, side);
+CREATE INDEX IF NOT EXISTS relation_endpoints_owner_target_idx
+  ON relation_endpoints (owner_id, target_kind, target_id);
+CREATE INDEX IF NOT EXISTS relation_endpoints_owner_relation_idx
+  ON relation_endpoints (owner_id, relation_id);
+CREATE INDEX IF NOT EXISTS relation_endpoints_target_project_idx
+  ON relation_endpoints (owner_id, target_project_id);
+
+CREATE TABLE IF NOT EXISTS confirmation_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL,
+  project_id uuid,
+  event_type text NOT NULL,
+  source_ref text NOT NULL,
+  actor text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  payload_hash text NOT NULL DEFAULT '',
+  CONSTRAINT confirmation_events_type_check CHECK (event_type IN ('message', 'action', 'import'))
+);
+CREATE INDEX IF NOT EXISTS confirmation_events_owner_project_idx
+  ON confirmation_events (owner_id, project_id);
+CREATE INDEX IF NOT EXISTS confirmation_events_source_ref_idx
+  ON confirmation_events (owner_id, source_ref);
+
+ALTER TABLE idea_relations ADD COLUMN IF NOT EXISTS relation_semantic text NOT NULL DEFAULT 'general';
+ALTER TABLE idea_relations ADD COLUMN IF NOT EXISTS from_endpoint_id uuid;
+ALTER TABLE idea_relations ADD COLUMN IF NOT EXISTS to_endpoint_id uuid;
+ALTER TABLE idea_relations ADD COLUMN IF NOT EXISTS origin_project_id uuid;
+CREATE INDEX IF NOT EXISTS idea_relations_semantic_idx ON idea_relations (owner_id, relation_semantic);
+CREATE INDEX IF NOT EXISTS idea_relations_origin_project_idx ON idea_relations (owner_id, origin_project_id);
+
+ALTER TABLE asset_extraction_suggestions ADD COLUMN IF NOT EXISTS source_version_id uuid;
+ALTER TABLE asset_extraction_suggestions ADD COLUMN IF NOT EXISTS content_hash text;
+ALTER TABLE asset_extraction_suggestions ADD COLUMN IF NOT EXISTS "offset" integer;
+ALTER TABLE asset_extraction_suggestions ADD COLUMN IF NOT EXISTS "length" integer;
+ALTER TABLE asset_extraction_suggestions ADD COLUMN IF NOT EXISTS dedupe_hash text;
+ALTER TABLE asset_extraction_suggestions ADD COLUMN IF NOT EXISTS output_id uuid;
+ALTER TABLE asset_extraction_suggestions ADD COLUMN IF NOT EXISTS block_id uuid;
+ALTER TABLE asset_extraction_suggestions ADD COLUMN IF NOT EXISTS source_kind text;
+ALTER TABLE asset_extraction_suggestions ADD COLUMN IF NOT EXISTS generation_source text;
+ALTER TABLE asset_extraction_suggestions ADD COLUMN IF NOT EXISTS generation_snapshot_id uuid;
+CREATE INDEX IF NOT EXISTS asset_extraction_dedupe_hash_idx
+  ON asset_extraction_suggestions (owner_id, dedupe_hash);
+
+ALTER TABLE style_preferences ADD COLUMN IF NOT EXISTS scope_form text;
+ALTER TABLE style_preferences ADD COLUMN IF NOT EXISTS scope_purpose text;
+ALTER TABLE style_preferences ADD COLUMN IF NOT EXISTS scope_channel_family text;
+ALTER TABLE style_preferences ADD COLUMN IF NOT EXISTS scope_output_id uuid;
+ALTER TABLE style_preferences ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'preferred';
+ALTER TABLE style_preferences ADD COLUMN IF NOT EXISTS source_event_id uuid;
+ALTER TABLE style_preferences ADD COLUMN IF NOT EXISTS verified_at timestamptz;
+DROP INDEX IF EXISTS style_preferences_owner_dimension_scope_unique;
+CREATE UNIQUE INDEX IF NOT EXISTS style_preferences_owner_dimension_scope_v2_unique
+  ON style_preferences (
+    owner_id,
+    dimension,
+    COALESCE(scope_project_id, '00000000-0000-0000-0000-000000000000'::uuid),
+    COALESCE(scope_form, ''),
+    COALESCE(scope_purpose, ''),
+    COALESCE(scope_channel_family, ''),
+    COALESCE(scope_output_id, '00000000-0000-0000-0000-000000000000'::uuid)
+  );
+
+CREATE OR REPLACE FUNCTION p11_relation_default_endpoints() RETURNS trigger
+  LANGUAGE plpgsql AS $$
+DECLARE
+  from_card record;
+  to_card record;
+BEGIN
+  SELECT id, project_id, source_ref, content INTO from_card
+    FROM idea_cards WHERE id = NEW.from_idea_id;
+  SELECT id, project_id, source_ref, content INTO to_card
+    FROM idea_cards WHERE id = NEW.to_idea_id;
+  INSERT INTO relation_endpoints (
+    owner_id, project_id, relation_id, side, target_kind, target_id,
+    target_project_id, source_ref, content_hash, "offset", "length", snapshot_text
+  ) VALUES
+    (NEW.owner_id, NEW.project_id, NEW.id, 'from', 'idea_card', NEW.from_idea_id,
+      COALESCE(from_card.project_id, NEW.project_id), COALESCE(from_card.source_ref, ''), '',
+      NULL, NULL, LEFT(COALESCE(from_card.content, ''), 280)),
+    (NEW.owner_id, NEW.project_id, NEW.id, 'to', 'idea_card', NEW.to_idea_id,
+      COALESCE(to_card.project_id, NEW.project_id), COALESCE(to_card.source_ref, ''), '',
+      NULL, NULL, LEFT(COALESCE(to_card.content, ''), 280));
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS idea_relations_default_endpoints ON idea_relations;
+CREATE TRIGGER idea_relations_default_endpoints
+  AFTER INSERT ON idea_relations
+  FOR EACH ROW EXECUTE FUNCTION p11_relation_default_endpoints();
+
+-- P11.5 任务评价体系与多维消融：四层 Rubric、逐项评价结果、配对盲评。
+-- 评价只逐项记 verdict + 证据，不产生总分；旧 ablation_evaluations 原样保留。
+CREATE TABLE IF NOT EXISTS evaluation_rubrics (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid,
+  level text NOT NULL,
+  rubric_key text NOT NULL,
+  criteria_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+  version integer NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT evaluation_rubrics_level_check CHECK (level IN ('universal', 'form', 'purpose', 'channel'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS evaluation_rubrics_scope_unique
+  ON evaluation_rubrics (
+    COALESCE(owner_id, '00000000-0000-0000-0000-000000000000'::uuid),
+    level,
+    rubric_key,
+    version
+  );
+CREATE INDEX IF NOT EXISTS evaluation_rubrics_owner_level_idx
+  ON evaluation_rubrics (owner_id, level);
+
+CREATE TABLE IF NOT EXISTS evaluation_results (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL,
+  project_id uuid NOT NULL,
+  output_id uuid NOT NULL,
+  block_id uuid,
+  snapshot_id uuid,
+  rubric_id uuid NOT NULL,
+  criterion_key text NOT NULL,
+  source text NOT NULL,
+  result_text text NOT NULL DEFAULT '',
+  verdict text NOT NULL,
+  evidence_refs jsonb NOT NULL DEFAULT '[]'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT evaluation_results_source_check
+    CHECK (source IN ('ai', 'author', 'reader', 'platform')),
+  CONSTRAINT evaluation_results_verdict_check
+    CHECK (verdict IN ('pass', 'fail', 'warn', 'not_applicable'))
+);
+CREATE INDEX IF NOT EXISTS evaluation_results_owner_output_idx
+  ON evaluation_results (owner_id, output_id);
+CREATE INDEX IF NOT EXISTS evaluation_results_owner_snapshot_idx
+  ON evaluation_results (owner_id, snapshot_id);
+CREATE INDEX IF NOT EXISTS evaluation_results_owner_project_idx
+  ON evaluation_results (owner_id, project_id);
+
+ALTER TABLE ablation_experiments
+  ADD COLUMN IF NOT EXISTS experiment_type text NOT NULL DEFAULT 'rule';
+ALTER TABLE ablation_experiments
+  ADD COLUMN IF NOT EXISTS snapshot_id uuid;
+ALTER TABLE ablation_experiments
+  ADD COLUMN IF NOT EXISTS rubric_version text;
+ALTER TABLE ablation_experiments
+  ADD COLUMN IF NOT EXISTS condition_json jsonb NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE ablation_experiments
+  ADD COLUMN IF NOT EXISTS paired_group_id uuid;
+-- 跨形态落 multi_factor 的兜底约束：迁移文件与基线可能同库各跑一次，故按名幂等添加。
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ablation_experiments_type_check') THEN
+    ALTER TABLE ablation_experiments
+      ADD CONSTRAINT ablation_experiments_type_check
+      CHECK (experiment_type IN ('rule', 'purpose', 'channel', 'multi_factor'));
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS ablation_experiments_paired_group_idx
+  ON ablation_experiments (owner_id, paired_group_id);
+CREATE INDEX IF NOT EXISTS ablation_experiments_type_idx
+  ON ablation_experiments (owner_id, experiment_type);
+
+CREATE TABLE IF NOT EXISTS blind_reviews (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL,
+  project_id uuid NOT NULL,
+  paired_group_id uuid NOT NULL,
+  output_id uuid NOT NULL,
+  reviewer_alias text NOT NULL,
+  source text NOT NULL,
+  scores_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+  notes text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT blind_reviews_source_check CHECK (source IN ('author', 'reader', 'platform'))
+);
+CREATE INDEX IF NOT EXISTS blind_reviews_owner_group_idx
+  ON blind_reviews (owner_id, paired_group_id);
+CREATE INDEX IF NOT EXISTS blind_reviews_owner_output_idx
+  ON blind_reviews (owner_id, output_id);

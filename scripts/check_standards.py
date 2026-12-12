@@ -520,13 +520,14 @@ def check(root, multi_agent=False, target="web"):
         else "缺少 " + ", ".join(missing_png)
         + "；轻量矢量交付可接受，做主屏/PWA 时跑 scripts/branding/make_icons.py")
 
-    # 站内跳转必须用 next/link（裸 <a href="/x"> 不产生客户端路由）
+    # 站内跳转必须用 next/link（裸 <a href="/x"> 不产生客户端路由）。
+    # 例外：/api/ 是下载或数据端点，本就要走浏览器原生导航才能触发下载，不能用 Link。
     bare_anchors = []
     for p, text in texts.items():
         if p.suffix not in JSX_EXT:
             continue
         body = strip_comments(text)
-        if re.search(r"<a\s[^>]*href\s*=\s*['\"]/(?!/)", body):
+        if re.search(r"<a\s[^>]*href\s*=\s*['\"]/(?!api/)(?!/)", body):
             bare_anchors.append(str(p.relative_to(root)))
     add("站内跳转用 next/link", PASS if not bare_anchors else WARN,
         "无" if not bare_anchors else "裸 <a> 跳站内: " + ", ".join(bare_anchors[:5]))

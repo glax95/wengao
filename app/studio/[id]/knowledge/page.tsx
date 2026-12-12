@@ -4,7 +4,10 @@ import { requireOwnerId } from '@/lib/auth/session';
 import { getProject } from '@/lib/repo/writing';
 import { listKnowledgeSources } from '@/lib/repo/conversation';
 import { KnowledgePanel } from '@/components/features/KnowledgePanel';
+import { IdeaRelationsPanel } from '@/components/features/IdeaRelationsPanel';
+import { StylePreferencesPanel } from '@/components/features/StylePreferencesPanel';
 import { ToolPageHeader } from '@/components/features/ToolPageHeader';
+import { CHANNEL_FAMILIES, CONTENT_FORMS, PURPOSES } from '@/lib/p11/taxonomy';
 
 export const metadata: Metadata = { title: '知识库' };
 
@@ -36,6 +39,20 @@ export default async function KnowledgePage({ params }: Props) {
         backTo={`/studio/${id}/workbench`}
       />
       <KnowledgePanel projectId={id} initialSources={sources} />
+      <div
+        id="knowledge-closure"
+        style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 14, alignItems: 'start' }}
+      >
+        <IdeaRelationsPanel projectId={id} />
+        <div id="style-preferences">
+          <StylePreferencesPanel
+            projectId={id}
+            forms={CONTENT_FORMS.map((item) => ({ id: item.id, label: item.label }))}
+            purposes={PURPOSES.map((item) => ({ id: item.id, label: item.label }))}
+            channels={CHANNEL_FAMILIES.map((item) => ({ id: item.id, label: item.label }))}
+          />
+        </div>
+      </div>
     </section>
   );
 }

@@ -27,7 +27,13 @@ import { wrapUntrustedData } from '@/lib/agent/untrusted';
 import { isBareConfirmation, type WritingContext, type Sourced } from '@/lib/agent/writing-context';
 import { contextQuestions } from '@/lib/coach/context-questions';
 import { recentQuestionKeys, saveCandidateQuestion } from '@/lib/repo/coach-questions';
-import { buildDraftTaskSpec, DRAFT_PROMPT_VERSION, renderTaskSpec } from '@/lib/agent/draft-spec';
+import {
+  buildDraftTaskSpec,
+  DRAFT_PROMPT_VERSION,
+  deriveLengthHint,
+  renderTaskSpec,
+  type DraftLengthConstraints,
+} from '@/lib/agent/draft-spec';
 import { checkDraft } from '@/lib/agent/draft-check';
 import type { DraftCheckReport } from '@/lib/agent/draft-check';
 import { modelReviewChapter } from '@/lib/agent/review-ai';
@@ -67,6 +73,20 @@ export type HandlerResult = {
   draftCheck?: DraftCheckReport | undefined;
   /** P9.4：本轮起草任务说明的 Prompt 版本，供回归对比 */
   promptVersion?: string | undefined;
+  /** P11.3：按块解析出的草稿块（块类型/块正文/块级 TRACE），供逐块确认前展示 */
+  draftBlocks?: ParsedDraftBlock[] | undefined;
+};
+
+/**
+ * P11.3 起草时可用的输出约束（来自 Profile 快照/输出物），只影响 prompt、篇幅提示与 TRACE 粒度；
+ * 不改角色编排、不改模型调用链。旧调用方不传则完全保持 P9 行为。
+ */
+export type DraftOutputContext = {
+  contentForm?: string | undefined;
+  constraints?: DraftLengthConstraints | undefined;
+  outputSchemaVersion?: string | undefined;
+  blockTypes?: string[] | undefined;
+  traceGranularity?: 'block' | 'whole' | undefined;
 };
 
 export type HandlerContext = {
@@ -85,6 +105,8 @@ export type HandlerContext = {
   resumeSnapshot?: WritingContextSnapshotRow | null;
   /** P8.10：本轮逻辑操作 id，透传到 llm_calls 审计供全链路联查 */
   turnId?: string | undefined;
+  /** P11.3：本作品冻结的输出约束，用于篇幅提示与分块 TRACE；缺省即旧起草行为 */
+  outputProfile?: DraftOutputContext | undefined;
 };
 
 /** P7 六类思想对象标签与旧卡 tag 的回退映射（object_type 为 NULL 时按 tag 推断）。 */
@@ -111,6 +133,17 @@ function objectTypeOf(card: IdeaCardRow): string {
 }
 
 /* --------------------------- 思想教练 --------------------------- */
+
+/**
+ * P11.4b：把跨项目个人知识命中压成一小段 Prompt 提示。
+ * 只作参照，标清来源项目与时效，绝不当成本轮新事实，也不替作者下结论。
+ */
+function personalKnowledgeHint(ctx: HandlerContext, limit = 3): string {
+  const items = (ctx.context?.personalKnowledge ?? []).slice(0, limit);
+  if (items.length === 0) return '';
+  return `作者在别的稿件里确认过的相关判断（只作参照，不得当作本轮新事实或替作者下结论）：\n${
+    items.map((item) => `- ${item.value}`).join('\n')}\n`;
+}
 
 /**
  * 观点捕捉（P9.1）：作者原话一字不改存进素材卡，再追问一个最有价值的问题。
@@ -144,7 +177,7 @@ export async function handleCapture(ctx: HandlerContext): Promise<HandlerResult>
         promptVersion: 'coach-v1-p9',
         config: ctx.config,
         messages: [
-          { role: 'system', content: '你是思想教练。把下面的问题改写成一个更自然、更短的追问。只能使用问题里出现的事实，不得新增作者经历或案例；只输出改写后的问题本身，不要解释。' },
+          { role: 'system', content: `你是思想教练。把下面的问题改写成一个更自然、更短的追问。只能使用问题里出现的事实，不得新增作者经历或案例；只输出改写后的问题本身，不要解释。\n${personalKnowledgeHint(ctx, 2)}` },
           { role: 'user', content: candidate.text },
         ],
         signal: ctx.signal, fetchImpl: ctx.fetchImpl,
@@ -299,7 +332,7 @@ async function buildArgumentOutline(ctx: HandlerContext, thoughts: IdeaCardRow[]
     config: ctx.config,
     messages: [
       { role: 'system', content: '你是结构编辑。把思想对象组织成有主线的论证结构：识别主张/理由/证据/案例/反例/限制/结论，说明每章论证任务与章节关系。每章 sourceRefs 只能引用给定 id，不得编造；反例与限制条件不得丢弃；论证不足时指出缺口而不是补造事实。只输出 JSON：{mainline, chapters:[{idx,title,claim,gap,argumentRole,relationToPrev,sourceRefs,argumentTask}], gaps:[]}。' },
-      { role: 'user', content: `作者目标读者：${ctx.context?.goal.reader ?? '普通读者'}\n思想对象：\n${material}\n本轮作者的话：${ctx.text}` },
+      { role: 'user', content: `${personalKnowledgeHint(ctx)}作者目标读者：${ctx.context?.goal.reader ?? '普通读者'}\n思想对象：\n${material}\n本轮作者的话：${ctx.text}` },
     ],
     signal: ctx.signal, fetchImpl: ctx.fetchImpl,
     ...(ctx.turnId ? { turnId: ctx.turnId } : {}),
@@ -397,7 +430,11 @@ export async function handleReview(ctx: HandlerContext): Promise<HandlerResult> 
   }
 
   const content = lines.length > 0
-    ? `批判编辑看完 ${book.chapters.length} 章：\n${lines.join('\n')}`
+    ? `批判编辑看完 ${book.chapters.length} 章：\n${lines.join('\n')}${
+      ctx.context?.personalKnowledge.length
+        ? `\n\n审阅时可对照你在别的稿子里确认过的判断（不是本书结论）：\n${
+          ctx.context.personalKnowledge.slice(0, 2).map((item, i) => `${i + 1}. ${item.value}`).join('\n')}`
+        : ''}`
     : '这本书还没有章节。先把观点写成一章，再来做审查。';
   return { content, source: 'ai', trace };
 }
@@ -442,8 +479,16 @@ export async function handleResearch(ctx: HandlerContext): Promise<HandlerResult
     return `${idx + 1}. [${SOURCE_LABELS[hit.source]}] ${body}${counter}（出处：${hit.sourceName}）`;
   });
 
+  // P11.4b：同作者跨项目已确认资产一并列出，标清来源稿件与出处，不混进外部资料引用。
+  const personal = (ctx.context?.personalKnowledge ?? []).slice(0, 4);
+  const personalBlock = personal.length > 0
+    ? `\n\n你在其他稿件里确认过的相关判断（不是本次外部资料，引用前请自己核对）：\n${personal
+      .map((item, idx) => `${idx + 1}. ${item.value}`)
+      .join('\n')}`
+    : '';
+
   return {
-    content: `找到 ${result.hits.length} 条相关素材，每条都带出处：\n${lines.join('\n')}\n以上来自你的知识源，不是我编的；要把它写进稿子，先确认来源可靠。`,
+    content: `找到 ${result.hits.length} 条相关素材，每条都带出处：\n${lines.join('\n')}\n以上来自你的知识源，不是我编的；要把它写进稿子，先确认来源可靠。${personalBlock}`,
     source: 'ai',
     trace: result.hits.map((h) => h.sourceRef),
     newCards: result.hits
@@ -471,11 +516,60 @@ function parseDraft(text: string, validIds: Set<string>): { text: string; trace:
   return { text: body, trace: [...new Set(ids)] };
 }
 
+/** P11.3 解析出的单个草稿块：块类型、块正文、块级 TRACE 或显式 no-source。 */
+export type ParsedDraftBlock = {
+  blockType: string;
+  text: string;
+  trace: string[];
+  noSource: boolean;
+};
+
+/**
+ * P11.3 按块解析草稿：每块以 [BLOCK 块类型] 起头、块后紧跟一行 TRACE。
+ * 缺 TRACE、引用不存在的素材、空块都返回 null；TRACE: no-source 作为待确认候选放行。
+ * 纯解析函数，不调模型、不落库。
+ */
+export function parseDraftBlocks(
+  text: string,
+  validIds: Set<string>,
+): { blocks: ParsedDraftBlock[]; trace: string[] } | null {
+  const blockRe = /\[BLOCK\s+([a-z_]+)\]/gi;
+  const markers = [...text.matchAll(blockRe)];
+  if (markers.length === 0) return null;
+  const blocks: ParsedDraftBlock[] = [];
+  for (let i = 0; i < markers.length; i += 1) {
+    const marker = markers[i];
+    const next = markers[i + 1];
+    if (!marker || marker.index === undefined) return null;
+    const start = marker.index + marker[0].length;
+    const end = next?.index ?? text.length;
+    const chunk = text.slice(start, end).trim();
+    const traceMatch = /TRACE:\s*([^\n]+)/i.exec(chunk);
+    if (!traceMatch || traceMatch.index === undefined) return null;
+    const body = chunk.slice(0, traceMatch.index).trim();
+    const blockType = marker[1];
+    if (!body || !blockType) return null;
+    const raw = (traceMatch[1] ?? '').trim();
+    if (/^no-source$/i.test(raw)) {
+      blocks.push({ blockType, text: body, trace: [], noSource: true });
+      continue;
+    }
+    const ids = raw.split(/[,，\s]+/).filter((id) => validIds.has(id));
+    if (ids.length === 0) return null;
+    blocks.push({ blockType, text: body, trace: [...new Set(ids)], noSource: false });
+  }
+  return { blocks, trace: [...new Set(blocks.flatMap((b) => b.trace))] };
+}
+
 /**
  * P6.1：把统一写作上下文直接变成起草 Prompt。
  * 每条材料都带来源 id 与来源类型，作者/知识/AI 推断分栏列出，便于回归抓 fetch body 验证。
  */
-export function buildDraftPrompt(context: WritingContext, latestWords: string): string {
+export function buildDraftPrompt(
+  context: WritingContext,
+  latestWords: string,
+  outputProfile?: DraftOutputContext,
+): string {
   const line = (item: Sourced<string>) => `[${item.sourceId}|${item.source}] ${item.value}`;
   // 知识/反证/检索是外部资料：保留原文，只在 user prompt 里加不可信数据边界。
   const dataLine = (item: Sourced<string>) =>
@@ -488,9 +582,12 @@ export function buildDraftPrompt(context: WritingContext, latestWords: string): 
   const aiInferences = context.aiInferences.length > 0
     ? context.aiInferences.map(line).join('\n')
     : '（本轮无 AI 推断；不得把作者观点改写成 AI 结论）';
+  const traceRule = outputProfile?.traceGranularity === 'block'
+    ? '按块写正文，每块后紧跟一行 TRACE: 素材id（无来源写 TRACE: no-source 并标待确认），不得整篇合并成一个宽泛 TRACE。'
+    : '末尾另起一行写 TRACE: 素材id,素材id（只填真正用到的）。';
   return [
-    '下面是本轮整理好的写作上下文。请把作者已经说过的观点连成一段 300–600 字的文章草稿。',
-    '硬性规则：只使用作者原话与知识素材里出现的事实，不新增案例、数字、引用；段落里按来源编号标注；末尾另起一行写 TRACE: 素材id,素材id（只填真正用到的）。',
+    `下面是本轮整理好的写作上下文。请把作者已经说过的观点连成草稿（${deriveLengthHint(outputProfile?.constraints)}）。`,
+    `硬性规则：只使用作者原话与知识素材里出现的事实，不新增案例、数字、引用；段落里按来源编号标注；${traceRule}`,
     `写作目标：${context.goal.title}｜命题：${context.goal.premise}｜读者：${context.goal.reader}｜承诺：${context.goal.promise}｜边界：${context.goal.boundary}｜框架：${context.goal.frameworkName}（${context.goal.frameworkParts.join('、') || '未拆分'}）`,
     section('作者原话', context.userWords),
     section('核心观点', context.corePoints),
@@ -500,6 +597,10 @@ export function buildDraftPrompt(context: WritingContext, latestWords: string): 
     section('未决问题', context.openQuestions),
     section('避免表达', context.avoidExpressions),
     section('检索结果', context.retrieval, '（无）', true),
+    // P11.4b：跨项目个人知识命中带来源项目/出处/确认状态/时效；无命中就不占版面。
+    ...(context.personalKnowledge.length > 0
+      ? [section('跨项目个人知识（作者历史已确认资产，带来源与时效）', context.personalKnowledge)]
+      : []),
     `章节结构：\n${structure}`,
     `AI 推断（单独列示，不混入作者观点）：\n${aiInferences}`,
     `本轮作者的话：${latestWords}`,
@@ -543,11 +644,16 @@ export async function handleDraft(ctx: HandlerContext): Promise<HandlerResult> {
   // P10.3：只注入作者主动确认且当前项目可用的偏好；读库失败降级为空，不阻断起草。
   const preferences = await listStylePreferences(ctx.ownerId, ctx.projectId).catch(() => []);
   const taskSpec = ctx.context
-    ? buildDraftTaskSpec(ctx.context, undefined, expressionForDraft(preferences, ctx.projectId))
+    ? buildDraftTaskSpec(ctx.context, undefined, expressionForDraft(preferences, ctx.projectId), {
+        constraints: ctx.outputProfile?.constraints,
+        outputSchemaVersion: ctx.outputProfile?.outputSchemaVersion,
+        blockTypes: ctx.outputProfile?.blockTypes,
+        traceGranularity: ctx.outputProfile?.traceGranularity,
+      })
     : null;
   const userPrompt = taskSpec
     ? `${renderTaskSpec(taskSpec)}\n\n本轮作者的话：${ctx.text}`
-    : `下面是作者亲口说的素材，按编号引用。请把它们连成一段 300–600 字的文章草稿。
+    : `下面是作者亲口说的素材，按编号引用。请把它们连成草稿（${deriveLengthHint(ctx.outputProfile?.constraints)}）。
 规则：只使用素材里出现的事实，不新增案例、数字、引用；写明哪一节用了哪条素材。
 末尾另起一行写 TRACE: 素材id,素材id（只填真正用到的）。
 
@@ -583,8 +689,23 @@ ${authorCards.map((c, idx) => `[${idx + 1}] id=${c.id} (${c.source}) ${c.content
     };
   }
 
-  const parsed = parseDraft(invoked.text, new Set(cards.map((c) => c.id)));
-  if (!parsed) {
+  const validIds = new Set(cards.map((c) => c.id));
+  const useBlockTrace = ctx.outputProfile?.traceGranularity === 'block';
+  // P11.3：块级 TRACE 模式按 [BLOCK 类型] + 每块 TRACE 解析；缺任一块来源即业务校验不通过。
+  // 旧调用方没有 outputProfile 时仍走 P9 的整篇 TRACE 闸门，行为不变。
+  const blockParsed = useBlockTrace ? parseDraftBlocks(invoked.text, validIds) : null;
+  const legacyParsed = useBlockTrace ? null : parseDraft(invoked.text, validIds);
+  if (useBlockTrace && !blockParsed) {
+    await invoked.markBusinessInvalid('分块草稿缺每块 TRACE、块类型或引用了不存在的素材');
+    return {
+      content: '模型这次没有给出逐块可溯源的草稿（每块都要有 TRACE，或显式 TRACE: no-source 待确认），本轮不落库。请重试或人工写。',
+      source: 'ai',
+      trace: [],
+      degraded: true,
+      degradeReason: '分块草稿无有效 trace',
+    };
+  }
+  if (!useBlockTrace && !legacyParsed) {
     // 模型返回了但不可溯源：业务校验不通过，追加 business_invalid 审计并退还额度（幂等）。
     await invoked.markBusinessInvalid('草稿缺有效 TRACE 或引用了不存在的素材');
     return {
@@ -595,15 +716,27 @@ ${authorCards.map((c, idx) => `[${idx + 1}] id=${c.id} (${c.source}) ${c.content
       degradeReason: '草稿无有效 trace',
     };
   }
-  // P9.4：起草后六维确定性检查。TRACE 可追溯性与思想忠实度分别报告，不给总分；
-  // 检查只作为建议返回给作者，绝不自动覆盖原文。
-  const draftCheck = taskSpec ? checkDraft(parsed.text, parsed.trace, taskSpec) : undefined;
+  const parsed = legacyParsed
+    ?? { text: (blockParsed?.blocks ?? []).map((b) => b.text).join('\n\n'), trace: blockParsed?.trace ?? [] };
+  // P9.4 六维检查 + P11.3 形态结构/分块 TRACE 附加检查；只给建议，不给总分、不自动覆盖原文。
+  const draftCheck = taskSpec ? checkDraft(parsed.text, parsed.trace, taskSpec, {
+    form: ctx.outputProfile?.contentForm,
+    blocks: blockParsed?.blocks.map((b) => ({
+      blockType: b.blockType,
+      content: b.text,
+      sourceRefs: b.trace,
+      structured: b.noSource ? { noSource: true } : {},
+      createdBy: 'ai',
+    })),
+    wholeTraceIds: legacyParsed?.trace ?? [],
+  }) : undefined;
   return {
     content: parsed.text,
     source: 'ai',
     trace: parsed.trace,
     isDraft: true,
     ...(draftCheck ? { draftCheck } : {}),
+    ...(blockParsed ? { draftBlocks: blockParsed.blocks } : {}),
     ...(taskSpec ? { promptVersion: taskSpec.promptVersion } : {}),
   };
 }

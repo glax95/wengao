@@ -1,4 +1,5 @@
 import type { DraftTaskSpec } from '@/lib/agent/draft-spec';
+import { validateFormBlocks } from '@/lib/p11/output-schemas';
 
 /**
  * P9.4 起草后六维检查（确定性部分，纯函数，不调模型、不给总分）。
@@ -14,7 +15,9 @@ export type CheckDimension =
   | 'omission'      // 信息遗漏
   | 'factRisk'      // 事实风险
   | 'logic'         // 逻辑质量
-  | 'expression';   // 表达质量
+  | 'expression'    // 表达质量
+  | 'structure'     // P11.3 形态结构（独立于六维，不混入 checks）
+  | 'blockTrace';   // P11.3 分块 TRACE（独立于六维，不混入 checks）
 
 export type DraftCheck = {
   dimension: CheckDimension;
@@ -29,12 +32,106 @@ export type DraftCheckReport = {
   /** 独立分数，不求和、不给总分 */
   traceScore: { covered: number; total: number };
   fidelityNotes: string[];
+  /** P11.3 形态结构校验；旧调用方忽略即可 */
+  structureChecks: DraftCheck[];
+  /** P11.3 逐块 TRACE 校验；AI 块必须有来源或显式 no-source 待确认 */
+  blockTraceChecks: DraftCheck[];
+};
+
+/** P11.3 传入的输出块形状；仓储行与模型草稿都能满足，不强依赖 DB 类型。 */
+export type BlockForTraceCheck = {
+  blockType: string;
+  content?: string | undefined;
+  sourceRefs?: unknown[] | undefined;
+  structured?: Record<string, unknown> | undefined;
+  createdBy?: string | undefined;
+};
+
+/** P11.3 检查选项：按形态校验结构、按块校验 TRACE。不传则完全保持旧行为。 */
+export type DraftCheckOptions = {
+  form?: string | undefined;
+  blocks?: BlockForTraceCheck[] | undefined;
+  targetSeconds?: number | undefined;
+  wholeTraceIds?: string[] | undefined;
 };
 
 const NUMBER_RE = /\d+(?:\.\d+)?\s*(?:%|万|亿|倍|人|次|元|年|月|天)/g;
 
-/** 确定性检查：给定原文、解析出的 trace id 列表、任务说明。 */
-export function checkDraft(text: string, traceIds: string[], spec: DraftTaskSpec): DraftCheckReport {
+function isNoSourcePending(block: BlockForTraceCheck): boolean {
+  const structured = block.structured ?? {};
+  if (structured.noSource === true || structured.trace === 'no-source' || structured.traceStatus === 'no-source-pending') return true;
+  return Array.isArray(block.sourceRefs) && block.sourceRefs.includes('no-source');
+}
+
+function hasBlockSource(block: BlockForTraceCheck): boolean {
+  return Array.isArray(block.sourceRefs) && block.sourceRefs.length > 0;
+}
+
+/**
+ * P11.3 分块 TRACE 检查（确定性，纯函数）：AI 块逐块给来源或明确 no-source 待确认；
+ * 多块只靠整篇一个宽泛 TRACE 不作为合格。返回逐块证据，不合并成总分。
+ */
+export function checkBlockTrace(
+  blocks: BlockForTraceCheck[],
+  wholeTraceIds: string[] = [],
+): DraftCheck[] {
+  const aiBlocks = blocks.filter((b) => b.createdBy === 'ai');
+  const checks: DraftCheck[] = aiBlocks.map((block, index) => {
+    const hasSource = hasBlockSource(block);
+    const noSource = isNoSourcePending(block);
+    return {
+      dimension: 'blockTrace' as const,
+      ok: hasSource || noSource,
+      evidence: hasSource
+        ? `第 ${index + 1} 个 AI 块带 ${block.sourceRefs?.length ?? 0} 条块级来源`
+        : noSource
+          ? `第 ${index + 1} 个 AI 块显式标 no-source，待作者确认`
+          : `第 ${index + 1} 个 AI 块既无块级 source_refs 也未标 no-source`,
+      suggestion: hasSource || noSource ? '' : '补该块来源，或显式标 no-source 待确认；不得用整篇 TRACE 代替',
+    };
+  });
+  const anyPerBlock = aiBlocks.some((b) => hasBlockSource(b) || isNoSourcePending(b));
+  if (aiBlocks.length > 1 && wholeTraceIds.length > 0 && !anyPerBlock) {
+    checks.push({
+      dimension: 'blockTrace',
+      ok: false,
+      evidence: `共 ${aiBlocks.length} 个 AI 块，但只有整篇一个宽泛 TRACE（${wholeTraceIds.length} 条）`,
+      suggestion: '把 TRACE 拆到每块；整篇宽泛 TRACE 不作为合格的分块溯源',
+    });
+  }
+  return checks;
+}
+
+/**
+ * P11.3 形态结构检查（确定性，纯函数）：按内容形态校验块类型、结构化字段与形态级约束。
+ * 无 form 时返回空数组，保持 P9.4 旧调用行为。
+ */
+export function checkFormStructure(
+  form: string | undefined,
+  blocks: BlockForTraceCheck[],
+  targetSeconds?: number,
+): DraftCheck[] {
+  if (!form) return [];
+  const result = validateFormBlocks(
+    form,
+    blocks.map((b) => ({ blockType: b.blockType, structured: b.structured ?? {} })),
+    targetSeconds,
+  );
+  return [{
+    dimension: 'structure',
+    ok: result.ok,
+    evidence: result.ok ? `${form} 形态 ${blocks.length} 个输出块结构合法` : result.reason,
+    suggestion: result.ok ? '' : '调整块类型或结构化字段后重新校验，不通过不得作为正式正文',
+  }];
+}
+
+/** 确定性检查：给定原文、解析出的 trace id 列表、任务说明；P11.3 可追加形态与分块选项。 */
+export function checkDraft(
+  text: string,
+  traceIds: string[],
+  spec: DraftTaskSpec,
+  options?: DraftCheckOptions,
+): DraftCheckReport {
   const checks: DraftCheck[] = [];
   const body = text.replace(/TRACE:.*$/m, '').trim();
 
@@ -112,5 +209,7 @@ export function checkDraft(text: string, traceIds: string[], spec: DraftTaskSpec
     checks,
     traceScore: { covered, total: expected.length },
     fidelityNotes,
+    structureChecks: checkFormStructure(options?.form, options?.blocks ?? [], options?.targetSeconds),
+    blockTraceChecks: checkBlockTrace(options?.blocks ?? [], options?.wholeTraceIds ?? []),
   };
 }

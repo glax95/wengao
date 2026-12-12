@@ -3,6 +3,7 @@
  * 覆盖：ZIP 往返与篡改检测、Zip Bomb 限制、manifest 校验/高版本拒绝、密钥明文拒绝、
  *       导出→导入闭环（引用重映射/新项目）、导入失败无半成品、备份加密往返/错误密钥/篡改/明文兼容。
  */
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { register } from 'node:module';
@@ -15,7 +16,9 @@ register('./ts-test-loader.mjs', import.meta.url);
 
 const pg = (await import('pg')).default;
 const { encodeZip, decodeZip } = await import('../lib/asset-package/zip.ts');
-const { exportAssetPackage, preflightAssetPackage, importAssetPackage } = await import('../lib/asset-package/service.ts');
+const {
+  exportAssetPackage, preflightAssetPackage, importAssetPackage, ASSET_VERSION,
+} = await import('../lib/asset-package/service.ts');
 const { sealBackup, openBackup, isEncryptedBackup } = await import('../lib/crypto/backup.ts');
 
 function ok(label) { console.log(`PASS: ${label}`); }
@@ -65,7 +68,8 @@ try {
     assert(zip && zip.length > 0, '导出应产出 ZIP');
     const entries = decodeZip(zip);
     const manifest = JSON.parse(entries.find((e) => e.name === 'manifest.json').data.toString());
-    assert(manifest.format === 'wengao-asset-v1' && manifest.version === 1, 'manifest 版本正确');
+    // P11.6：格式名保持 wengao-asset-v1 以识别旧包，版本号升到 2；旧 v1 包仍能导入（见步骤 5b）。
+    assert(manifest.format === 'wengao-asset-v1' && manifest.version === ASSET_VERSION && ASSET_VERSION === 2, 'manifest 版本正确（v2）');
     assert(manifest.sections.some((s) => s.name === 'chapter_versions'), 'manifest 含章节版本节');
     const allText = entries.map((e) => e.data.toString()).join('\n');
     assert(!allText.includes('sk-secret-credential'), '资产包不得含凭证明文');
@@ -115,6 +119,49 @@ try {
     ok('导入闭环：新项目/引用重映射/凭证清空/源项目不变');
   }
 
+  // 5b) 旧 v1 包兼容：只带原有 20 节、manifest.version=1，导入仍应成功且新节按空处理。
+  {
+    const entries = decodeZip(globalThis.__assetZip).filter((entry) => entry.name !== 'manifest.json');
+    const legacyNames = new Set([
+      'project', 'chapters', 'messages', 'idea_cards', 'idea_relations', 'outline_proposals',
+      'interviews', 'audits', 'knowledge_sources', 'project_rules', 'rule_judgments',
+      'rule_preferences', 'ablation_experiments', 'ablation_versions', 'ablation_evaluations',
+      'ablation_provenance', 'ablation_conclusions', 'works', 'chapter_versions',
+      'writing_context_snapshots',
+    ]);
+    const legacyEntries = entries.filter((entry) => legacyNames.has(entry.name.replace(/\.json$/, '')));
+    const manifest = {
+      format: 'wengao-asset-v1',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      sourceProjectId: project,
+      idMapping: { projectId: project },
+      sections: legacyEntries.map((entry) => {
+        const rows = JSON.parse(entry.data.toString('utf8'));
+        return {
+          name: entry.name.replace(/\.json$/, ''),
+          count: rows.length,
+          sha256: createHash('sha256').update(entry.data.toString('utf8')).digest('hex'),
+        };
+      }),
+    };
+    const v1Zip = encodeZip([
+      { name: 'manifest.json', data: Buffer.from(JSON.stringify(manifest, null, 2), 'utf8') },
+      ...legacyEntries,
+    ]);
+    const pre = await preflightAssetPackage(v1Zip, owner);
+    assert(pre.result.ok === true && pre.result.version === 1, '旧 v1 包预检通过且识别为 v1');
+    assert(pre.result.warnings.some((w) => w.includes('旧版') || w.includes('P11')), '旧包给出缺新节提示');
+    const res = await importAssetPackage(v1Zip, owner);
+    assert(res.ok === true, `旧 v1 包应能导入：${res.reason ?? ''}`);
+    const outputs = await client.query('select count(*)::int as n from writing_outputs where project_id=$1', [res.projectId]);
+    assert(outputs.rows[0].n === 0, '旧包缺新节按空处理，不凭空生成输出');
+    const legacyChapters = await client.query('select count(*)::int as n from chapters where project_id=$1', [res.projectId]);
+    assert(legacyChapters.rows[0].n === 1, '旧包章节照常导入');
+    globalThis.__importedLegacy = res.projectId;
+    ok('v1 兼容：旧包缺新节按空数组导入，旧内容照常重建');
+  }
+
   // 6) 导入失败整体回滚：伪造一个 section 计数不符的包，预检失败且不建项目。
   {
     const before = (await client.query('select count(*)::int as n from projects where owner_id=$1', [owner])).rows[0].n;
@@ -154,6 +201,15 @@ try {
 
   console.log('ALL PASS: P8.6 资产包与备份加密回归通过');
 } finally {
+  for (const legacy of [globalThis.__importedLegacy]) {
+    if (legacy) {
+      await client.query('delete from messages where project_id=$1', [legacy]);
+      await client.query('delete from chapters where project_id=$1', [legacy]);
+      await client.query('delete from knowledge_sources where project_id=$1', [legacy]);
+      await client.query('delete from works where project_id=$1', [legacy]);
+      await client.query('delete from projects where id=$1', [legacy]);
+    }
+  }
   const extra = globalThis.__importedProject;
   if (extra) {
     await client.query('delete from messages where project_id=$1', [extra]);

@@ -184,6 +184,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     ownerId: input.ownerId,
     projectId: input.projectId,
     stage,
+    // P11.4b：用作者本轮原话做查询，命中跨项目已确认资产；不相关不注入，预算内截断。
+    personal: { query: text },
   }).catch(() => null);
   // P6.1：resume 必须先拿到「本轮之前」的快照，再写本轮恢复快照，
   // 否则 handleResume 会读到自己刚写的快照，报告错误的阶段。

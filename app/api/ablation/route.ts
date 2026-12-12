@@ -13,6 +13,10 @@ import {
   listExperiments,
   setExperimentStatus,
 } from '@/lib/repo/ablation';
+import { addTypedExperiment } from '@/lib/repo/evaluation';
+import { getWritingOutput } from '@/lib/repo/writing-outputs';
+import { EXPERIMENT_TYPES, validateExperimentType } from '@/lib/p11/ablation-types';
+import { CHANNEL_FAMILY_IDS, CONTENT_FORM_IDS, PURPOSE_IDS } from '@/lib/p11/taxonomy';
 import { designExperiment, generateVariant, type ChapterSource } from '@/lib/agent/ablation';
 import { putProvenance } from '@/lib/repo/ablation-evidence';
 
@@ -20,10 +24,25 @@ import { putProvenance } from '@/lib/repo/ablation-evidence';
  * 消融实验入口（P5，Q12=A 用户主动触发、Q14=A 确定性提示）。
  * 用户主动触发在所有驾驶等级可用——不走 runTurn 的 availableAgents 等级闸。
  * 路由内 requireOwnerId；仓储逐次校验归属。
+ *
+ * P11.5：新增 experimentType / condition / snapshotId / pairedGroupId 可选扩列，
+ * 走 addTypedExperiment 时强制写快照、rubric 版本与生成条件；
+ * 跨内容形态只允许 multi_factor，标成 channel/purpose/rule 一律 400。旧调用保持不变。
  */
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+const conditionSchema = z.object({
+  form: z.enum(CONTENT_FORM_IDS),
+  purpose: z.enum(PURPOSE_IDS),
+  channelFamily: z.enum(CHANNEL_FAMILY_IDS),
+  ruleSetHash: z.string().min(1, '实验条件缺规则集指纹'),
+  model: z.string().min(1, '实验条件缺模型名'),
+  baselineForm: z.enum(CONTENT_FORM_IDS).optional(),
+  baselinePurpose: z.enum(PURPOSE_IDS).optional(),
+  baselineChannelFamily: z.enum(CHANNEL_FAMILY_IDS).optional(),
+});
 
 const createSchema = z.object({
   projectId: z.string().uuid('projectId 格式不对'),
@@ -31,6 +50,14 @@ const createSchema = z.object({
   ruleId: z.string().min(1, '请选择一条规则'),
   /** P6.1：可选关联作品；传播维度只读这件作品的真实指标 */
   workId: z.string().uuid('workId 格式不对').optional(),
+  /** P11.5 多维消融扩列：四种实验类型，跨形态只能是 multi_factor */
+  experimentType: z.enum(EXPERIMENT_TYPES).optional(),
+  /** P11.5：对照输出；用于校验快照归属与推导基线形态/目的/渠道 */
+  outputId: z.string().uuid('outputId 格式不对').optional(),
+  snapshotId: z.string().uuid('snapshotId 格式不对').optional(),
+  condition: conditionSchema.optional(),
+  rubricVersion: z.string().min(1).max(40).optional(),
+  pairedGroupId: z.string().uuid('pairedGroupId 格式不对').optional(),
 });
 
 const listSchema = z.object({
@@ -68,7 +95,8 @@ export async function POST(request: Request) {
       { status: 400 },
     );
   }
-  const { projectId, chapterId, ruleId, workId } = parsed.data;
+  const { projectId, chapterId, ruleId, workId, experimentType, outputId, snapshotId, condition, rubricVersion, pairedGroupId } =
+    parsed.data;
   try {
     if (workId) {
       const work = await getWork(ownerId, workId).catch(() => null);
@@ -102,14 +130,61 @@ export async function POST(request: Request) {
       body: chapter.body,
     };
     const design = designExperiment({ ...rule, enabled: true }, source);
-    const exp = await addExperiment({
-      ownerId,
-      projectId,
-      chapterId,
-      ruleId: rule.uuid ?? rule.id,
-      workId,
-      hypothesis: design.hypothesis,
-    });
+
+    // P11.5：多维消融扩列。只在新字段出现时走严格路径，旧 A/B 请求行为完全不变。
+    let exp;
+    if (experimentType || condition || snapshotId) {
+      if (!experimentType || !condition) {
+        return NextResponse.json({ error: '多维消融必须同时给出实验类型与生成条件' }, { status: 400 });
+      }
+      if (!snapshotId) {
+        return NextResponse.json({ error: '多维消融必须绑定本次生成的快照' }, { status: 400 });
+      }
+      let baselineForm = condition.baselineForm;
+      let baselinePurpose = condition.baselinePurpose;
+      let baselineChannelFamily = condition.baselineChannelFamily;
+      if (outputId) {
+        const output = await getWritingOutput(ownerId, outputId);
+        if (!output || output.projectId !== projectId) {
+          return NextResponse.json({ error: '找不到这个写作输出' }, { status: 404 });
+        }
+        // 输出本身是基线：没显式给基线时用输出的形态/目的/渠道，跨形态就一定能被识别。
+        baselineForm = baselineForm ?? (output.contentForm as (typeof CONTENT_FORM_IDS)[number]);
+        baselinePurpose = baselinePurpose ?? (output.primaryPurpose as (typeof PURPOSE_IDS)[number]);
+        baselineChannelFamily = baselineChannelFamily
+          ?? (output.channelFamily as (typeof CHANNEL_FAMILY_IDS)[number]);
+      }
+      const mergedCondition = {
+        ...condition,
+        ...(baselineForm ? { baselineForm } : {}),
+        ...(baselinePurpose ? { baselinePurpose } : {}),
+        ...(baselineChannelFamily ? { baselineChannelFamily } : {}),
+      };
+      const typeError = validateExperimentType(experimentType, mergedCondition);
+      if (typeError) return NextResponse.json({ error: typeError }, { status: 400 });
+      exp = await addTypedExperiment({
+        ownerId,
+        projectId,
+        chapterId,
+        ruleId: rule.uuid ?? rule.id,
+        workId,
+        hypothesis: design.hypothesis,
+        experimentType,
+        condition: mergedCondition,
+        snapshotId,
+        ...(rubricVersion ? { rubricVersion } : {}),
+        ...(pairedGroupId ? { pairedGroupId } : {}),
+      });
+    } else {
+      exp = await addExperiment({
+        ownerId,
+        projectId,
+        chapterId,
+        ruleId: rule.uuid ?? rule.id,
+        workId,
+        hypothesis: design.hypothesis,
+      });
+    }
 
     // A 版快照：原稿原样入库，不改动 chapters。
     await addVersion({
@@ -197,6 +272,7 @@ export async function POST(request: Request) {
     });
     return NextResponse.json({
       experimentId: exp.id,
+      experimentType: exp.experimentType,
       degraded: false,
       multiVariable: result.multiVariable,
       reason: result.multiVariable ? '检测到其他规则也发生了变化，本次不可归因于单条规则' : '',

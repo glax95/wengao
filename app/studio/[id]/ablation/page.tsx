@@ -4,8 +4,10 @@ import { requireOwnerId } from '@/lib/auth/session';
 import { getChapters, getProject } from '@/lib/repo/writing';
 import { listEnabledRules } from '@/lib/repo/rules';
 import { listExperiments } from '@/lib/repo/ablation';
+import { listWritingOutputs } from '@/lib/repo/writing-outputs';
 import { listWorks } from '@/lib/repo/growth';
 import { AblationList } from '@/components/features/AblationList';
+import { EvaluationPanel } from '@/components/features/EvaluationPanel';
 import { ToolPageHeader } from '@/components/features/ToolPageHeader';
 
 export const metadata: Metadata = { title: '写作规则消融实验' };
@@ -17,11 +19,12 @@ export default async function AblationPage({ params }: Props) {
   const ownerId = await requireOwnerId();
   const project = await getProject(ownerId, id);
   if (!project) notFound();
-  const [rules, chapters, experiments, works] = await Promise.all([
+  const [rules, chapters, experiments, works, outputs] = await Promise.all([
     listEnabledRules(ownerId, id),
     getChapters(ownerId, id),
     listExperiments(ownerId, id),
     listWorks(ownerId, id),
+    listWritingOutputs(ownerId, id),
   ]);
   return (
     <section style={{ marginTop: 18, display: 'grid', gap: 14 }}>
@@ -46,6 +49,10 @@ export default async function AblationPage({ params }: Props) {
           decidedVariant: e.decidedVariant,
           createdAt: e.createdAt.toISOString(),
         }))}
+      />
+      <EvaluationPanel
+        projectId={id}
+        outputs={outputs.map((o) => ({ id: o.id, title: o.title, form: o.contentForm }))}
       />
     </section>
   );

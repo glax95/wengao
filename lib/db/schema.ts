@@ -13,6 +13,13 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import type { StandardAuditItem } from '@/lib/standard/rules';
+import type {
+  Audience,
+  SnapshotRule,
+  SnapshotTool,
+  TaskConstraints,
+  WritingTaskProfile,
+} from '@/lib/p11/profile';
 
 /**
  * 表结构唯一真源。迁移脚本 `db/schema.sql` 与这里逐列对应。
@@ -397,6 +404,11 @@ export const ideaRelations = pgTable(
     reason: text('reason').notNull().default(''),
     confirmedRef: text('confirmed_ref').notNull().default(''),
     turnId: uuid('turn_id'),
+    /** argument/structure/source/general；旧行默认 general */
+    relationSemantic: text('relation_semantic').notNull().default('general'),
+    fromEndpointId: uuid('from_endpoint_id'),
+    toEndpointId: uuid('to_endpoint_id'),
+    originProjectId: uuid('origin_project_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -405,6 +417,59 @@ export const ideaRelations = pgTable(
     index('idea_relations_from_idx').on(t.ownerId, t.fromIdeaId),
     index('idea_relations_to_idx').on(t.ownerId, t.toIdeaId),
     index('idea_relations_status_idx').on(t.ownerId, t.status),
+    index('idea_relations_semantic_idx').on(t.ownerId, t.relationSemantic),
+    index('idea_relations_origin_project_idx').on(t.ownerId, t.originProjectId),
+  ],
+);
+
+/** P11.4a 关系端点：两端可指任意知识对象，并保留版本/哈希/偏移定位。 */
+export const relationEndpoints = pgTable(
+  'relation_endpoints',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    relationId: uuid('relation_id').notNull(),
+    /** from | to */
+    side: text('side').notNull(),
+    /** idea_card | knowledge_source | knowledge_chunk | message | output_block */
+    targetKind: text('target_kind').notNull(),
+    targetId: uuid('target_id').notNull(),
+    targetProjectId: uuid('target_project_id'),
+    sourceRef: text('source_ref').notNull().default(''),
+    versionId: uuid('version_id'),
+    contentHash: text('content_hash').notNull().default(''),
+    offset: integer('offset'),
+    length: integer('length'),
+    snapshotText: text('snapshot_text').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('relation_endpoints_relation_side_unique').on(t.relationId, t.side),
+    index('relation_endpoints_owner_target_idx').on(t.ownerId, t.targetKind, t.targetId),
+    index('relation_endpoints_owner_relation_idx').on(t.ownerId, t.relationId),
+    index('relation_endpoints_target_project_idx').on(t.ownerId, t.targetProjectId),
+  ],
+);
+
+/** P11.4a 确认事件：关系确认只能引用真实消息/操作/导入，且 owner/project 必须匹配。 */
+export const confirmationEvents = pgTable(
+  'confirmation_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    /** NULL=作者级最小审计，项目删除时只清 source_ref 不删行 */
+    projectId: uuid('project_id'),
+    /** message | action | import */
+    eventType: text('event_type').notNull(),
+    sourceRef: text('source_ref').notNull(),
+    actor: text('actor').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    payloadHash: text('payload_hash').notNull().default(''),
+  },
+  (t) => [
+    index('confirmation_events_owner_project_idx').on(t.ownerId, t.projectId),
+    index('confirmation_events_source_ref_idx').on(t.ownerId, t.sourceRef),
   ],
 );
 
@@ -427,12 +492,24 @@ export const assetExtractionSuggestions = pgTable(
     reason: text('reason').notNull().default(''),
     sourceChapterTitle: text('source_chapter_title').notNull().default(''),
     turnId: uuid('turn_id'),
+    /** P11.4a 来源定位：旧行全空表示来源待核验。 */
+    sourceVersionId: uuid('source_version_id'),
+    contentHash: text('content_hash'),
+    offset: integer('offset'),
+    length: integer('length'),
+    dedupeHash: text('dedupe_hash'),
+    outputId: uuid('output_id'),
+    blockId: uuid('block_id'),
+    sourceKind: text('source_kind'),
+    generationSource: text('generation_source'),
+    generationSnapshotId: uuid('generation_snapshot_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
     index('asset_extraction_project_idx').on(t.projectId),
     index('asset_extraction_owner_status_idx').on(t.ownerId, t.status),
+    index('asset_extraction_dedupe_hash_idx').on(t.ownerId, t.dedupeHash),
   ],
 );
 
@@ -448,10 +525,29 @@ export const stylePreferences = pgTable(
     enabled: boolean('enabled').notNull().default(true),
     value: jsonb('value').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
     scopeProjectId: uuid('scope_project_id'),
+    /** P11.4a 多维作用域；旧行全空=全局，status=preferred 仅表示未降级。 */
+    scopeForm: text('scope_form'),
+    scopePurpose: text('scope_purpose'),
+    scopeChannelFamily: text('scope_channel_family'),
+    scopeOutputId: uuid('scope_output_id'),
+    status: text('status').notNull().default('preferred'),
+    sourceEventId: uuid('source_event_id'),
+    verifiedAt: timestamp('verified_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (t) => [index('style_preferences_owner_idx').on(t.ownerId, t.dimension)],
+  (t) => [
+    index('style_preferences_owner_idx').on(t.ownerId, t.dimension),
+    uniqueIndex('style_preferences_owner_dimension_scope_v2_unique').on(
+      t.ownerId,
+      t.dimension,
+      sql`coalesce(${t.scopeProjectId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      sql`coalesce(${t.scopeForm}, '')`,
+      sql`coalesce(${t.scopePurpose}, '')`,
+      sql`coalesce(${t.scopeChannelFamily}, '')`,
+      sql`coalesce(${t.scopeOutputId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+    ),
+  ],
 );
 
 /** P10.3 草稿反馈记录：只记录行为，不自动固化偏好。 */
@@ -671,6 +767,18 @@ export const ablationExperiments = pgTable(
     appliedVariant: text('applied_variant').notNull().default(''),
     /** 状态/偏好更新 CAS */
     version: integer('version').notNull().default(0),
+    /** P11.5：rule / purpose / channel / multi_factor；旧行保持 rule */
+    experimentType: text('experiment_type').notNull().default('rule'),
+    /** P11.5：本次对照生成时的解析快照，缺失表示旧 A/B 实验 */
+    snapshotId: uuid('snapshot_id'),
+    rubricVersion: text('rubric_version'),
+    /** P11.5：form/purpose/channelFamily/ruleSetHash/model 与基线 */
+    conditionJson: jsonb('condition_json')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    /** P11.5：同一配对组下的多次生成共享此 id */
+    pairedGroupId: uuid('paired_group_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -678,6 +786,8 @@ export const ablationExperiments = pgTable(
     uniqueIndex('ablation_experiments_owner_path_unique').on(t.id, t.projectId, t.ownerId),
     index('ablation_experiments_project_idx').on(t.projectId),
     index('ablation_experiments_rule_idx').on(t.ruleId),
+    index('ablation_experiments_paired_group_idx').on(t.ownerId, t.pairedGroupId),
+    index('ablation_experiments_type_idx').on(t.ownerId, t.experimentType),
   ],
 );
 
@@ -979,6 +1089,287 @@ export const projectDeletionEvents = pgTable(
   (t) => [index('project_deletion_events_owner_idx').on(t.ownerId, t.createdAt)],
 );
 
+/* ------------------------------------------------------------------ *
+ * P11.1 写作输出领域模型（纯追加）。Project 仍是思想工作空间；
+ * 一个 Project 可有多个独立 WritingOutput。快照只 INSERT，禁止 UPDATE。
+ * ------------------------------------------------------------------ */
+
+/** 一个项目下的具体交付物；与 works 档案完全独立，历史 chapters 不回填。 */
+export const writingOutputs = pgTable(
+  'writing_outputs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    title: text('title').notNull(),
+    contentForm: text('content_form').notNull().default('long_form'),
+    primaryPurpose: text('primary_purpose').notNull().default('share'),
+    secondaryPurpose: text('secondary_purpose'),
+    channelFamily: text('channel_family').notNull().default('general'),
+    channelProfileId: uuid('channel_profile_id'),
+    channelProfileVersion: text('channel_profile_version'),
+    audience: jsonb('audience').$type<Audience>().notNull(),
+    taskConstraints: jsonb('task_constraints').$type<TaskConstraints>().notNull(),
+    /** draft | writing | auditing | done | archived */
+    workflowStatus: text('workflow_status').notNull().default('draft'),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    /** 仅当前展示指针；历史快照由 output_blocks 与实验独立引用 */
+    latestResolvedProfileId: uuid('latest_resolved_profile_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('writing_outputs_owner_project_idx').on(t.ownerId, t.projectId),
+    index('writing_outputs_owner_form_idx').on(t.ownerId, t.contentForm),
+    index('writing_outputs_owner_status_idx').on(t.ownerId, t.workflowStatus),
+    check(
+      'writing_outputs_form_check',
+      sql`${t.contentForm} in ('long_form', 'spoken_script', 'course', 'research_document')`,
+    ),
+    check(
+      'writing_outputs_purpose_check',
+      sql`${t.primaryPurpose} in ('share', 'explain', 'persuade', 'teach', 'convert', 'research')`,
+    ),
+  ],
+);
+
+/** 输出正文块：同一 ordinal 每次保存新增 content_version，不覆盖历史。 */
+export const outputBlocks = pgTable(
+  'output_blocks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    outputId: uuid('output_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    ordinal: integer('ordinal').notNull(),
+    blockType: text('block_type').notNull(),
+    title: text('title').notNull().default(''),
+    content: text('content').notNull().default(''),
+    plainText: text('plain_text').notNull().default(''),
+    structured: jsonb('structured').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    contentVersion: integer('content_version').notNull().default(1),
+    /** 该块版本生成时冻结的快照；历史版本不随当前指针改变 */
+    resolvedProfileSnapshotId: uuid('resolved_profile_snapshot_id'),
+    sourceRefs: jsonb('source_refs').$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    /** user | ai */
+    createdBy: text('created_by').notNull().default('user'),
+    confirmedBy: text('confirmed_by'),
+    turnId: uuid('turn_id'),
+    contentHash: text('content_hash').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('output_blocks_version_unique').on(t.outputId, t.contentVersion, t.ordinal),
+    index('output_blocks_owner_output_ordinal_idx').on(t.ownerId, t.outputId, t.ordinal),
+    index('output_blocks_snapshot_idx').on(t.outputId, t.resolvedProfileSnapshotId),
+  ],
+);
+
+/** 可编辑的 Profile 定义；改配置写新 version，不覆盖旧定义。 */
+export const writingTaskProfiles = pgTable(
+  'writing_task_profiles',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    outputId: uuid('output_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    profileJson: jsonb('profile_json').$type<WritingTaskProfile>().notNull(),
+    version: integer('version').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('writing_task_profiles_output_version_unique').on(t.outputId, t.version),
+    index('writing_task_profiles_owner_output_idx').on(t.ownerId, t.outputId),
+  ],
+);
+
+/** 生成/审校时一次冻结的解析结果；数据库触发器禁止 UPDATE。 */
+export const resolvedProfileSnapshots = pgTable(
+  'resolved_profile_snapshots',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    /** 消融对照实验可创建无输出快照 */
+    outputId: uuid('output_id'),
+    profileJson: jsonb('profile_json').$type<WritingTaskProfile>().notNull(),
+    rulesJson: jsonb('rules_json').$type<SnapshotRule[]>().notNull().default(sql`'[]'::jsonb`),
+    toolsJson: jsonb('tools_json').$type<SnapshotTool[]>().notNull().default(sql`'[]'::jsonb`),
+    workflowVersion: text('workflow_version').notNull().default('p11.1-default'),
+    outputSchemaVersion: text('output_schema_version').notNull().default('p11.1'),
+    rubricVersion: text('rubric_version').notNull().default('unset'),
+    promptVersion: text('prompt_version').notNull().default('p11.1'),
+    modelName: text('model_name').notNull().default(''),
+    modelConfigVersion: text('model_config_version').notNull().default(''),
+    generationParams: jsonb('generation_params')
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('resolved_profile_snapshots_owner_output_idx').on(t.ownerId, t.outputId),
+    index('resolved_profile_snapshots_created_idx').on(t.ownerId, t.createdAt),
+  ],
+);
+
+/** 渠道族的平台规格档案；owner_id 为空表示系统内置，带来源与核验日期。 */
+export const channelProfiles = pgTable(
+  'channel_profiles',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id'),
+    family: text('family').notNull(),
+    platformKey: text('platform_key').notNull(),
+    version: text('version').notNull(),
+    specJson: jsonb('spec_json').$type<Record<string, unknown>>().notNull(),
+    source: text('source').notNull().default(''),
+    sourceUrl: text('source_url').notNull().default(''),
+    effectiveDate: timestamp('effective_date', { withTimezone: true }),
+    verifiedAt: timestamp('verified_at', { withTimezone: true }),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('channel_profiles_owner_family_idx').on(t.ownerId, t.family, t.platformKey),
+    uniqueIndex('channel_profiles_owner_version_unique')
+      .on(t.ownerId, t.family, t.platformKey, t.version)
+      .where(sql`${t.ownerId} is not null`),
+  ],
+);
+
+/* ------------------------------------------------------------------ *
+ * P11.2 规则适用范围 / 工具注册表。规则与工具定义是作者或系统级资产，
+ * tool_selections 才是项目作用域（随项目删除）；种子按 owner 惰性写入。
+ * ------------------------------------------------------------------ */
+
+/** 每条规则的适用范围与强度；旧规则无此行时按全范围、soft、可启停处理。 */
+export const ruleApplicabilities = pgTable(
+  'rule_applicabilities',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id'),
+    /** 规则主键：预置规则用稳定 key，自定义规则用 rules.id（uuid）。 */
+    ruleId: text('rule_id').notNull(),
+    formScope: text('form_scope').array().notNull().default(sql`'{}'::text[]`),
+    purposeScope: text('purpose_scope').array().notNull().default(sql`'{}'::text[]`),
+    channelScope: text('channel_scope').array().notNull().default(sql`'{}'::text[]`),
+    stageScope: text('stage_scope').array().notNull().default(sql`'{}'::text[]`),
+    strength: text('strength').notNull().default('soft'),
+    sourceType: text('source_type').notNull().default('author'),
+    contentHash: text('content_hash').notNull().default(''),
+    version: text('version').notNull().default('1'),
+    canDisable: boolean('can_disable').notNull().default(true),
+    conflictNote: text('conflict_note').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('rule_applicabilities_owner_rule_unique')
+      .on(t.ownerId, t.ruleId)
+      .where(sql`${t.ownerId} is not null`),
+    uniqueIndex('rule_applicabilities_system_rule_unique')
+      .on(t.ruleId)
+      .where(sql`${t.ownerId} is null`),
+    check('rule_applicabilities_strength_check', sql`${t.strength} in ('hard', 'soft')`),
+    check(
+      'rule_applicabilities_source_check',
+      sql`${t.sourceType} in ('system', 'book', 'author', 'channel')`,
+    ),
+  ],
+);
+
+/** 工具定义（只做元数据，不执行）；owner 为空表示系统内置。 */
+export const toolDefinitions = pgTable(
+  'tool_definitions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id'),
+    toolKey: text('tool_key').notNull(),
+    version: text('version').notNull().default('1'),
+    displayName: text('display_name').notNull().default(''),
+    formScope: text('form_scope').array().notNull().default(sql`'{}'::text[]`),
+    purposeScope: text('purpose_scope').array().notNull().default(sql`'{}'::text[]`),
+    channelScope: text('channel_scope').array().notNull().default(sql`'{}'::text[]`),
+    stageScope: text('stage_scope').array().notNull().default(sql`'{}'::text[]`),
+    minDriveLevel: integer('min_drive_level').notNull().default(0),
+    costLevel: text('cost_level').notNull().default('none'),
+    usesLlm: boolean('uses_llm').notNull().default(false),
+    hasSideEffect: boolean('has_side_effect').notNull().default(false),
+    inputSchema: jsonb('input_schema').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    outputSchema: jsonb('output_schema').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    failureFallback: text('failure_fallback').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('tool_definitions_owner_key_version_unique')
+      .on(t.ownerId, t.toolKey, t.version)
+      .where(sql`${t.ownerId} is not null`),
+    uniqueIndex('tool_definitions_system_key_version_unique')
+      .on(t.toolKey, t.version)
+      .where(sql`${t.ownerId} is null`),
+    check('tool_definitions_cost_check', sql`${t.costLevel} in ('none', 'low', 'medium', 'high')`),
+    check('tool_definitions_drive_check', sql`${t.minDriveLevel} between 0 and 4`),
+  ],
+);
+
+/** 一次快照实际选用的工具记录；随项目删除，与工具定义分离。 */
+export const toolSelections = pgTable(
+  'tool_selections',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    snapshotId: uuid('snapshot_id').notNull(),
+    toolKey: text('tool_key').notNull(),
+    version: text('version').notNull(),
+    reason: text('reason').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('tool_selections_snapshot_tool_unique').on(t.snapshotId, t.toolKey),
+    index('tool_selections_owner_project_idx').on(t.ownerId, t.projectId),
+  ],
+);
+
+/** 形态到工作流/输出 Schema 的版本映射；owner 为空表示系统内置。 */
+export const workflowDefinitions = pgTable(
+  'workflow_definitions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id'),
+    workflowKey: text('workflow_key').notNull(),
+    version: text('version').notNull().default('1'),
+    formScope: text('form_scope').array().notNull().default(sql`'{}'::text[]`),
+    stageSequence: jsonb('stage_sequence').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    outputSchemaVersion: text('output_schema_version').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('workflow_definitions_owner_key_version_unique')
+      .on(t.ownerId, t.workflowKey, t.version)
+      .where(sql`${t.ownerId} is not null`),
+    uniqueIndex('workflow_definitions_system_key_version_unique')
+      .on(t.workflowKey, t.version)
+      .where(sql`${t.ownerId} is null`),
+  ],
+);
+
+export type RuleApplicabilityRow = typeof ruleApplicabilities.$inferSelect;
+export type ToolDefinitionRow = typeof toolDefinitions.$inferSelect;
+export type ToolSelectionRow = typeof toolSelections.$inferSelect;
+export type WorkflowDefinitionRow = typeof workflowDefinitions.$inferSelect;
+
+export type WritingOutputRow = typeof writingOutputs.$inferSelect;
+export type OutputBlockRow = typeof outputBlocks.$inferSelect;
+export type WritingTaskProfileRow = typeof writingTaskProfiles.$inferSelect;
+export type ResolvedProfileSnapshotRow = typeof resolvedProfileSnapshots.$inferSelect;
+export type ChannelProfileRow = typeof channelProfiles.$inferSelect;
+
 export type ProjectRow = typeof projects.$inferSelect;
 export type ChapterRow = typeof chapters.$inferSelect;
 export type InterviewRow = typeof interviews.$inferSelect;
@@ -1089,6 +1480,95 @@ export type AblationConclusionRow = typeof ablationConclusions.$inferSelect;
 export type ProjectFirstRunRow = typeof projectFirstRuns.$inferSelect;
 export type DraftAdoptionRow = typeof draftAdoptions.$inferSelect;
 export type IdeaRelationRow = typeof ideaRelations.$inferSelect;
+export type RelationEndpointRow = typeof relationEndpoints.$inferSelect;
+export type ConfirmationEventRow = typeof confirmationEvents.$inferSelect;
 export type AssetExtractionSuggestionRow = typeof assetExtractionSuggestions.$inferSelect;
 export type StylePreferenceRow = typeof stylePreferences.$inferSelect;
 export type StyleFeedbackRow = typeof styleFeedback.$inferSelect;
+
+/* ------------------------------------------------------------------ *
+ * P11.5 任务评价体系与多维消融：四层 Rubric、逐项评价结果、配对盲评。
+ * 评价只逐项写 verdict + 证据，不产生总分；旧 ablation_evaluations 保持原样。
+ * ------------------------------------------------------------------ */
+
+/** 四层准则库：owner_id 为空表示系统内置；唯一键按 (owner, level, key, version)。 */
+export const evaluationRubrics = pgTable(
+  'evaluation_rubrics',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** 空 = 系统内置，所有作者共享 */
+    ownerId: uuid('owner_id'),
+    /** universal | form | purpose | channel */
+    level: text('level').notNull(),
+    rubricKey: text('rubric_key').notNull(),
+    criteriaJson: jsonb('criteria_json')
+      .$type<Array<{ key: string; label: string; description: string; evidenceRequired: boolean }>>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    version: integer('version').notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('evaluation_rubrics_scope_unique').on(
+      sql`coalesce(${t.ownerId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      t.level,
+      t.rubricKey,
+      t.version,
+    ),
+    index('evaluation_rubrics_owner_level_idx').on(t.ownerId, t.level),
+  ],
+);
+
+/** 逐项评价结果：一行一个准则 + verdict；source 区分 ai / author / reader / platform。 */
+export const evaluationResults = pgTable(
+  'evaluation_results',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    outputId: uuid('output_id').notNull(),
+    blockId: uuid('block_id'),
+    snapshotId: uuid('snapshot_id'),
+    rubricId: uuid('rubric_id').notNull(),
+    criterionKey: text('criterion_key').notNull(),
+    /** ai | author | reader | platform */
+    source: text('source').notNull(),
+    resultText: text('result_text').notNull().default(''),
+    /** pass | fail | warn | not_applicable */
+    verdict: text('verdict').notNull(),
+    evidenceRefs: jsonb('evidence_refs').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('evaluation_results_owner_output_idx').on(t.ownerId, t.outputId),
+    index('evaluation_results_owner_snapshot_idx').on(t.ownerId, t.snapshotId),
+    index('evaluation_results_owner_project_idx').on(t.ownerId, t.projectId),
+  ],
+);
+
+/** 配对盲评记录：只记别名与作者录入的分数，不做自动评分。 */
+export const blindReviews = pgTable(
+  'blind_reviews',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    pairedGroupId: uuid('paired_group_id').notNull(),
+    outputId: uuid('output_id').notNull(),
+    reviewerAlias: text('reviewer_alias').notNull(),
+    /** author | reader | platform */
+    source: text('source').notNull(),
+    scoresJson: jsonb('scores_json').$type<Record<string, number>>().notNull().default(sql`'{}'::jsonb`),
+    notes: text('notes').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('blind_reviews_owner_group_idx').on(t.ownerId, t.pairedGroupId),
+    index('blind_reviews_owner_output_idx').on(t.ownerId, t.outputId),
+  ],
+);
+
+export type EvaluationRubricRow = typeof evaluationRubrics.$inferSelect;
+export type EvaluationResultRow = typeof evaluationResults.$inferSelect;
+export type BlindReviewRow = typeof blindReviews.$inferSelect;

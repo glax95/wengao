@@ -93,9 +93,36 @@ export default async function ExportPage({ params }: { params: Promise<{ id: str
         <a className="btn btn-primary" href={`/api/export/${project.id}`}>
           下载 Markdown
         </a>
+        <a className="btn btn-ghost" href={`/api/asset-package/${project.id}`}>
+          下载资产包（v2）
+        </a>
+        <a className="btn btn-ghost" href="/api/owner-profile-data">
+          下载作者个人资料包
+        </a>
         <Link className="btn btn-ghost" href={`/studio/${project.id}/audit`}>
           回到审校
         </Link>
+      </div>
+
+      <div className="card card-tight" style={{ marginTop: 22 }}>
+        <p className="eyebrow">资产包 v2 里有什么</p>
+        <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12.5, color: 'var(--inst-dim)', lineHeight: 1.9 }}>
+          <li>原来的 20 节全部保留：稿子、章节、消息、思想卡、大纲、访谈、审校、知识素材、作品与版本历史。</li>
+          <li>新增 12 节：多份写作输出、结构化正文块、写作任务 Profile 与解析快照、规则适用范围、工具注册与选用、工作流定义、关系端点、待处理沉淀候选、逐项评价结果、配对盲评。</li>
+          <li>导入是一整个事务：任何一步失败都会整体回滚，不会留下半本稿子。</li>
+          <li>导入会生成一份逐条报告：逐节计数、被跳过的节、ID 没对上号的行、来源待核验的候选、需要重配的凭证、以及另一端在这本稿子外面的关系。</li>
+          <li>旧版（v1）资产包仍然能导入，缺的新节按空处理；比 v2 更高的版本一律拒绝，不静默丢字段。</li>
+        </ul>
+      </div>
+
+      <div className="card card-tight" style={{ marginTop: 14, background: 'var(--inst-panel-2)' }}>
+        <p className="eyebrow">作者个人资料包（单独入口）</p>
+        <ul style={{ margin: '8px 0 0', paddingLeft: 18, fontSize: 12.5, color: 'var(--inst-dim)', lineHeight: 1.9 }}>
+          <li>只装作者级资产：全局表达偏好、你的思想关系、关系端点与确认事件引用。</li>
+          <li>项目包默认不夹带全局偏好；这份资料包也不夹带任何项目数据，两边不互相污染。</li>
+          <li>里面没有任何 Key、凭证、cookie 或备份密钥——搬过去之后模型与知识源要重新配置。</li>
+          <li>导入默认只接受空账号，已有数据不覆盖；要合并必须显式授权，冲突会逐条列出来。</li>
+        </ul>
       </div>
 
       <div className="card card-tight" style={{ marginTop: 22, background: 'var(--inst-panel-2)' }}>

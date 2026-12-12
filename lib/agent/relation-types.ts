@@ -32,22 +32,20 @@ export function isRelationType(value: unknown): value is RelationType {
   return typeof value === 'string' && (RELATION_TYPES as readonly string[]).includes(value);
 }
 
-/** 可直接承担论证作用的关系；related_to 永不在此列。 */
+/** P11.4a：只有 supports/refutes 可直接承担论证作用；其余都是结构/来源/一般关联。 */
 export function isEvidenceRelation(relation: string): boolean {
-  return relation === 'supports' || relation === 'refutes'
-    || relation === 'derives_from' || relation === 'depends_on'
-    || relation === 'sourced_from';
+  return relation === 'supports' || relation === 'refutes';
 }
 
 /**
- * 可否作为作者已确认的论据使用：作者建立的关系天然可信；
- * AI 建议必须 confirmed 且有确认凭据，excluded/related_to 一律不可用。
+ * 可否作为作者已确认的论据使用：status 必须 confirmed；
+ * AI 建议还要有非空确认凭据（仓储层进一步校验它指向真实事件），excluded 一律不可用。
  */
 export function usableAsEvidence(input: {
   relation: string;
   source: string;
   status: string;
-  confirmedRef?: string | null;
+  confirmedRef?: string | null | undefined;
 }): boolean {
   if (input.status !== 'confirmed') return false;
   if (!isEvidenceRelation(input.relation)) return false;

@@ -95,6 +95,12 @@ export function WorkbenchShell({ projectId, initialMessages, initialIdeas, chapt
         <Link className="btn btn-quiet" href={`/studio/${projectId}/dna`} style={{ marginTop: 6, paddingLeft: 10 }}>
           写作 DNA
         </Link>
+        <Link className="btn btn-quiet" href={`/studio/${projectId}/outputs`} style={{ marginTop: 6, paddingLeft: 10 }}>
+          内容作品
+        </Link>
+        <Link className="btn btn-quiet" href={`/studio/${projectId}/knowledge#style-preferences`} style={{ marginTop: 6, paddingLeft: 10 }}>
+          表达偏好
+        </Link>
         <p className="tiny muted" style={{ marginTop: 14, lineHeight: 1.7 }}>
           {chapters.length} 章 · 观点 {ideas.length} 条 · 消息 {messages.length} 条
         </p>
