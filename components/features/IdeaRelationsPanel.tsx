@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { describeFailure, readJsonSafe } from '@/lib/http/read-json-safe';
 /** P11.4a 思想关系面板：作者查看两端、确认/排除 AI 建议，建立有凭据的 sourced_from。 */
 type Candidate = { eventType: 'message' | 'action' | 'import'; sourceRef: string; label: string };
 type EndpointView = {
@@ -42,10 +43,10 @@ export function IdeaRelationsPanel({ projectId }: { projectId: string }) {
   const load = useCallback(async () => {
     try {
       const res = await fetch(`/api/idea-relations?projectId=${encodeURIComponent(projectId)}`);
-      const data = (await res.json()) as { relations?: RelationView[]; candidates?: Candidate[]; error?: string };
-      if (!res.ok) { setNotice(data.error ?? '关系列表加载失败'); return; }
-      setRelations(data.relations ?? []);
-      setCandidates(data.candidates ?? []);
+      const result = await readJsonSafe<{ relations?: RelationView[]; candidates?: Candidate[]; error?: string }>(res);
+      if (!result.ok) { setNotice(describeFailure(result)); return; }
+      setRelations(result.data.relations ?? []);
+      setCandidates(result.data.candidates ?? []);
     } catch { setNotice('网络错误，请重试'); }
   }, [projectId]);
   useEffect(() => { void load(); }, [load]);
@@ -55,9 +56,10 @@ export function IdeaRelationsPanel({ projectId }: { projectId: string }) {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ action: 'event', projectId, eventType: candidate.eventType, sourceRef: candidate.sourceRef }),
     });
-    const data = (await res.json()) as { event?: { id: string }; error?: string };
-    if (!res.ok || !data.event) throw new Error(data.error ?? '凭据登记失败');
-    return data.event.id;
+    const result = await readJsonSafe<{ event?: { id: string }; error?: string }>(res);
+    if (!result.ok) throw new Error(describeFailure(result));
+    if (!result.data.event) throw new Error(result.data.error ?? '凭据登记失败');
+    return result.data.event.id;
   }
 
   async function decide(relation: RelationView, mode: 'confirm' | 'reject') {
@@ -69,8 +71,9 @@ export function IdeaRelationsPanel({ projectId }: { projectId: string }) {
           method: 'POST', headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ action: 'reject', projectId, relationId: relation.id, reason }),
         });
-        const data = (await res.json()) as { error?: string };
-        if (!res.ok) { setNotice(data.error ?? '排除失败'); return; }
+        const result = await readJsonSafe<{ error?: string }>(res);
+        if (!result.ok) { setNotice(describeFailure(result)); return; }
+        if (result.data.error) { setNotice(result.data.error); return; }
       } else {
         const candidate = candidates.find((c) => `${c.eventType}:${c.sourceRef}` === choices[relation.id]);
         if (!candidate) { setNotice('请选一条真实作者消息或操作作为确认依据'); return; }
@@ -79,8 +82,9 @@ export function IdeaRelationsPanel({ projectId }: { projectId: string }) {
           method: 'POST', headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ action: 'confirm', projectId, relationId: relation.id, eventId }),
         });
-        const data = (await res.json()) as { error?: string };
-        if (!res.ok) { setNotice(data.error ?? '确认失败'); return; }
+        const result = await readJsonSafe<{ error?: string }>(res);
+        if (!result.ok) { setNotice(describeFailure(result)); return; }
+        if (result.data.error) { setNotice(result.data.error); return; }
       }
       setNotice(mode === 'confirm' ? '已确认关系并记录凭据。' : '已排除该建议。');
       await load();
@@ -106,8 +110,9 @@ export function IdeaRelationsPanel({ projectId }: { projectId: string }) {
           },
         }),
       });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) { setNotice(data.error ?? '新增来源关系失败'); return; }
+      const result = await readJsonSafe<{ error?: string }>(res);
+      if (!result.ok) { setNotice(describeFailure(result)); return; }
+      if (result.data.error) { setNotice(result.data.error); return; }
       setNotice(eventId ? '来源关系已建立并记录凭据。' : 'AI 来源建议已保存，待你选消息确认。');
       setTargetId(''); setSourceRef(''); setOffset('');
       await load();

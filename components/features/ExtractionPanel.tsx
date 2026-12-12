@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { describeFailure, readJsonSafe } from '@/lib/http/read-json-safe';
 
 /**
  * P11.4b 反向沉淀面板：作品写完后作者主动提取「可沉淀思想」。
@@ -47,10 +48,12 @@ export function ExtractionPanel({
   const blockId = source?.blockId ?? '';
 
   const load = useCallback(async () => {
-    const res = await fetch(`/api/extraction?projectId=${encodeURIComponent(projectId)}&status=${status}`);
-    if (!res.ok) { setNotice('读取沉淀候选失败'); return; }
-    const data = (await res.json()) as { candidates: Candidate[] };
-    setCandidates(data.candidates ?? []);
+    try {
+      const res = await fetch(`/api/extraction?projectId=${encodeURIComponent(projectId)}&status=${status}`);
+      const result = await readJsonSafe<{ candidates: Candidate[] }>(res);
+      if (!result.ok) { setNotice(describeFailure(result)); return; }
+      setCandidates(result.data.candidates ?? []);
+    } catch { setNotice('网络中断，读取候选失败'); }
   }, [projectId, status]);
 
   useEffect(() => { void load(); }, [load]);
@@ -64,9 +67,13 @@ export function ExtractionPanel({
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as { message?: string; error?: string; ai?: { failure?: string } | null };
+      const result = await readJsonSafe<{ message?: string; error?: string; ai?: { failure?: string } | null }>(res);
+      if (!result.ok) { setNotice(describeFailure(result)); return; }
+      const data = result.data;
       setNotice(data.error ?? `${data.message ?? '已处理'}${data.ai?.failure ? `（AI 建议未生成：${data.ai.failure}）` : ''}`);
       await load();
+    } catch {
+      setNotice('网络中断，请稍后重试');
     } finally { setBusy(false); }
   };
 

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
+import { describeFailure, readJsonSafe } from '@/lib/http/read-json-safe';
 import {
   CHANNEL_FAMILIES, CONTENT_FORMS, PURPOSES, blockTypesFor,
   channelFamilyLabel, contentFormLabel, purposeLabel,
@@ -52,8 +53,8 @@ export function WritingOutputsPanel({ projectId, initialOutputs }: { projectId: 
   async function loadBlocks(outputId: string) {
     try {
       const res = await fetch(`/api/writing-outputs/${outputId}/blocks`);
-      const data = (await res.json()) as { blocks?: BlockView[] };
-      if (res.ok) setBlocks((prev) => ({ ...prev, [outputId]: data.blocks ?? [] }));
+      const result = await readJsonSafe<{ blocks?: BlockView[] }>(res);
+      if (result.ok) setBlocks((prev) => ({ ...prev, [outputId]: result.data.blocks ?? [] }));
     } catch { /* 列表加载失败不阻断创建 */ }
   }
 
@@ -76,8 +77,10 @@ export function WritingOutputsPanel({ projectId, initialOutputs }: { projectId: 
           },
         }),
       });
-      const data = (await res.json()) as { output?: OutputView; error?: string };
-      if (!res.ok || !data.output) { setNotice(data.error ?? '创建失败'); return; }
+      const result = await readJsonSafe<{ output?: OutputView; error?: string }>(res);
+      if (!result.ok) { setNotice(describeFailure(result)); return; }
+      const data = result.data;
+      if (!data.output) { setNotice(data.error ?? '创建失败'); return; }
       setOutputs((prev) => [{ ...data.output as OutputView, ruleCount: 0, toolCount: 0, conflicts: [] }, ...prev]);
       setTitle(''); setNotice('已创建作品并冻结首版 Profile 快照。');
     } catch { setNotice('网络错误，请重试'); }
@@ -100,8 +103,9 @@ export function WritingOutputsPanel({ projectId, initialOutputs }: { projectId: 
           title: draft.title, content: draft.content, structured,
         }),
       });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) { setNotice(data.error ?? '添加失败'); return; }
+      const result = await readJsonSafe<{ error?: string }>(res);
+      if (!result.ok) { setNotice(describeFailure(result)); return; }
+      if (result.data.error) { setNotice(result.data.error); return; }
       setDrafts((prev) => ({ ...prev, [output.id]: { title: '', content: '', blockType: '', structured: '' } }));
       setNotice('已新增正文版本，旧版本保留。');
       await loadBlocks(output.id);
@@ -115,8 +119,9 @@ export function WritingOutputsPanel({ projectId, initialOutputs }: { projectId: 
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ action: 'confirm' }),
       });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) { setNotice(data.error ?? '确认失败'); return; }
+      const result = await readJsonSafe<{ error?: string }>(res);
+      if (!result.ok) { setNotice(describeFailure(result)); return; }
+      if (result.data.error) { setNotice(result.data.error); return; }
       setNotice('已确认该块，可作为正式正文导出。');
       await loadBlocks(output.id);
     } catch { setNotice('网络错误，请重试'); }

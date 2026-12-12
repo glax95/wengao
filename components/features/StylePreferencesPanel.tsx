@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { describeFailure, readJsonSafe } from '@/lib/http/read-json-safe';
 
 /**
  * P11.4b 作者偏好管理面板：查看 / 确认 / 修改 / 启用 / 停用 / 归档。
@@ -64,13 +65,17 @@ export function StylePreferencesPanel({
   });
 
   const load = useCallback(async () => {
-    const res = await fetch(`/api/style-preferences?projectId=${encodeURIComponent(projectId)}`);
-    if (!res.ok) {
-      setNotice('读取偏好失败');
-      return;
+    try {
+      const res = await fetch(`/api/style-preferences?projectId=${encodeURIComponent(projectId)}`);
+      const result = await readJsonSafe<{ preferences: Preference[] }>(res);
+      if (!result.ok) {
+        setNotice(describeFailure(result));
+        return;
+      }
+      setPreferences(result.data.preferences ?? []);
+    } catch {
+      setNotice('网络中断，读取偏好失败');
     }
-    const data = (await res.json()) as { preferences: Preference[] };
-    setPreferences(data.preferences ?? []);
   }, [projectId]);
 
   useEffect(() => {
@@ -85,9 +90,15 @@ export function StylePreferencesPanel({
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as { message?: string; error?: string };
-      setNotice(data.error ?? data.message ?? '已处理');
+      const result = await readJsonSafe<{ message?: string; error?: string }>(res);
+      if (!result.ok) {
+        setNotice(describeFailure(result));
+        return;
+      }
+      setNotice(result.data.error ?? result.data.message ?? '已处理');
       await load();
+    } catch {
+      setNotice('网络中断，请稍后重试');
     } finally {
       setBusy(false);
     }

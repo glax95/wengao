@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { describeFailure, readJsonSafe } from '@/lib/http/read-json-safe';
 
 /**
  * P11.5 评价面板：四层准则逐项判定 + 配对盲评记录。
@@ -47,13 +48,15 @@ export function EvaluationPanel({ projectId, outputs }: {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const query = new URLSearchParams({ projectId, ...(outputId ? { outputId } : {}) });
-    const res = await fetch(`/api/evaluation?${query.toString()}`);
-    if (!res.ok) { setNotice('读取评价准则失败'); return; }
-    const data = (await res.json()) as { rubrics: Rubric[]; results: Result[]; blindGroups: Group[] };
-    setRubrics(data.rubrics ?? []);
-    setResults(data.results ?? []);
-    setGroups(data.blindGroups ?? []);
+    try {
+      const query = new URLSearchParams({ projectId, ...(outputId ? { outputId } : {}) });
+      const res = await fetch(`/api/evaluation?${query.toString()}`);
+      const result = await readJsonSafe<{ rubrics: Rubric[]; results: Result[]; blindGroups: Group[] }>(res);
+      if (!result.ok) { setNotice(describeFailure(result)); return; }
+      setRubrics(result.data.rubrics ?? []);
+      setResults(result.data.results ?? []);
+      setGroups(result.data.blindGroups ?? []);
+    } catch { setNotice('网络中断，读取评价准则失败'); }
   }, [projectId, outputId]);
 
   useEffect(() => { void load(); }, [load]);
@@ -66,9 +69,12 @@ export function EvaluationPanel({ projectId, outputs }: {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as { message?: string; error?: string };
-      setNotice(data.error ?? data.message ?? '已处理');
+      const result = await readJsonSafe<{ message?: string; error?: string }>(res);
+      if (!result.ok) { setNotice(describeFailure(result)); return; }
+      setNotice(result.data.error ?? result.data.message ?? '已处理');
       await load();
+    } catch {
+      setNotice('网络中断，请稍后重试');
     } finally {
       setBusy(false);
     }

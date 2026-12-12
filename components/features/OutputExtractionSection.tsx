@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { ExtractionPanel } from '@/components/features/ExtractionPanel';
+import { describeFailure, readJsonSafe } from '@/lib/http/read-json-safe';
 
 /**
  * P11.4b 输出页沉淀入口：按当前选中的作品 / 正文块把正文交给 ExtractionPanel。
@@ -33,15 +34,15 @@ export function OutputExtractionSection({
     void (async () => {
       try {
         const res = await fetch(`/api/writing-outputs/${outputId}/blocks`);
-        const data = (await res.json()) as { blocks?: BlockOption[]; error?: string };
+        const result = await readJsonSafe<{ blocks?: BlockOption[]; error?: string }>(res);
         if (cancelled) return;
-        if (!res.ok) {
+        if (!result.ok) {
           setBlocks([]);
           setBlockId('');
-          setNotice(data.error ?? '读取正文块失败');
+          setNotice(describeFailure(result));
           return;
         }
-        const rows = data.blocks ?? [];
+        const rows = result.data.blocks ?? [];
         setBlocks(rows);
         setBlockId(rows[rows.length - 1]?.id ?? '');
         setNotice(rows.length === 0 ? '这个作品还没有正文块，先在上面添加一段正文再沉淀。' : '');
