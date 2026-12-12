@@ -19,6 +19,47 @@ export function JournalDetailPanel({ entry }: { entry: EntryView }) {
   const [notice, setNotice] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [coach, setCoach] = useState<{
+    runId: string;
+    note: string;
+    suggestions: { kind: string; basis: string; text: string; sourceExcerpt: string }[];
+  } | null>(null);
+  const [coaching, setCoaching] = useState(false);
+
+  async function runCoach() {
+    setCoaching(true);
+    setNotice('');
+    try {
+      const res = await fetch(`/api/daily-entries/${entry.id}/coach`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+      });
+      const result = await readJsonSafe<{
+        runId?: string; note?: string;
+        proposal?: { suggestions: { kind: string; basis: string; text: string; sourceExcerpt: string }[] };
+        error?: string;
+      }>(res);
+      if (!result.ok || !result.data.runId) { setNotice(result.ok ? (result.data.error ?? '整理失败') : describeFailure(result)); return; }
+      setCoach({
+        runId: result.data.runId,
+        note: result.data.note ?? '',
+        suggestions: result.data.proposal?.suggestions ?? [],
+      });
+    } catch {
+      setNotice('整理失败，原文不受影响');
+    } finally {
+      setCoaching(false);
+    }
+  }
+
+  async function acceptType() {
+    if (!coach) return;
+    const res = await fetch(`/api/daily-entries/${entry.id}/coach`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'acceptType', runId: coach.runId }),
+    });
+    if (res.ok) { setNotice('已采用这个类型。原文未改动。'); router.refresh(); }
+    else setNotice('采用失败，请重试');
+  }
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -87,6 +128,29 @@ export function JournalDetailPanel({ entry }: { entry: EntryView }) {
           ))}
         </section>
       )}
+
+      <section className="card card-tight" style={{ padding: 16, display: 'grid', gap: 10 }}>
+        <p className="eyebrow">COACH / 帮我整理（可选，不调模型）</p>
+        {!coach ? (
+          <button type="button" className="btn btn-quiet" onClick={runCoach} disabled={coaching}>
+            {coaching ? '整理中…' : '帮我整理这一笔'}
+          </button>
+        ) : (
+          <div style={{ display: 'grid', gap: 8 }}>
+            <p className="small muted">{coach.note}</p>
+            {coach.suggestions.map((s, i) => (
+              <div key={i} style={{ borderLeft: '2px solid var(--ui-line, #ccc)', paddingLeft: 8 }}>
+                <p className="small" style={{ margin: 0 }}>
+                  <span className="badge">{s.basis === 'unconfirmed' ? '未确认推断' : s.basis === 'derived' ? '归纳' : '原文'}</span>
+                  {' '}{s.text}
+                </p>
+                <p className="small muted" style={{ margin: '2px 0 0' }}>依据：{s.sourceExcerpt}</p>
+              </div>
+            ))}
+            <button type="button" className="btn btn-quiet" onClick={acceptType}>采用建议的类型</button>
+          </div>
+        )}
+      </section>
 
       <section className="card card-tight" style={{ padding: 16 }}>
         <p className="eyebrow">LINKS / 关联（解除不删对象）</p>

@@ -17,6 +17,7 @@
     "db:migrate:p13": "node --env-file=.env.local scripts/p13-migrate.mjs",
     "check:p13-daily": "node --env-file=.env.local scripts/check-p13-daily.mjs",
     "check:p13-habits": "node --env-file=.env.local scripts/check-p13-habits.mjs",
+    "check:p13-coach": "node --env-file=.env.local scripts/check-p13-coach.mjs",
     "db:reset": "node --env-file=.env.local scripts/migrate.mjs --reset",
     "check": "python3 scripts/check_standards.py . --multi-agent",
     "check:win": "python scripts\\check_standards.py . --multi-agent",
