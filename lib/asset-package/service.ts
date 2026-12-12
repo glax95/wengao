@@ -12,6 +12,7 @@ import {
   chapterVersions,
   chapters,
   ideaCards,
+  ideaRelations,
   interviews,
   knowledgeSources,
   messages,
@@ -53,7 +54,7 @@ export async function exportAssetPackage(ownerId: string, projectId: string): Pr
     chapterRows, messageRows, ideaRows, outlineRows, interviewRows, auditRows,
     knowledgeRows, projectRuleRows, judgmentRows, preferenceRows,
     experimentRows, versionRows, evaluationRows, provenanceRows, conclusionRows,
-    workRows, chapterVersionRows, contextRows,
+    workRows, chapterVersionRows, contextRows, relationRows,
   ] = await Promise.all([
     db.select().from(chapters).where(eq(chapters.projectId, projectId)),
     db.select().from(messages).where(eq(messages.projectId, projectId)),
@@ -73,6 +74,7 @@ export async function exportAssetPackage(ownerId: string, projectId: string): Pr
     db.select().from(works).where(eq(works.projectId, projectId)),
     db.select().from(chapterVersions).where(eq(chapterVersions.projectId, projectId)),
     db.select().from(writingContextSnapshots).where(eq(writingContextSnapshots.projectId, projectId)),
+    db.select().from(ideaRelations).where(eq(ideaRelations.projectId, projectId)),
   ]);
 
   // 知识源：只导出「曾配置/未配置」状态，不导出凭证密文或内容里的密钥字段（内容本身是作者素材，保留）。
@@ -90,6 +92,8 @@ export async function exportAssetPackage(ownerId: string, projectId: string): Pr
     { name: 'chapters', rows: chapterRows },
     { name: 'messages', rows: messageRows },
     { name: 'idea_cards', rows: ideaRows },
+    // P10.1：关系随包走，导入时按端点 id 重映射并保留确认态。
+    { name: 'idea_relations', rows: relationRows },
     { name: 'outline_proposals', rows: outlineRows },
     { name: 'interviews', rows: interviewRows },
     { name: 'audits', rows: auditRows },
@@ -245,22 +249,46 @@ export async function importAssetPackage(
       counts.messages = (counts.messages ?? 0) + 1;
     }
 
-    // 思想卡：重映射 id，清空 confirmedRef 与 sourceRef 中的旧消息 id（导入后需重新确认）。
-    for (const row of arr<Record<string, unknown>>('ideaCards')) {
-      await tx.insert(ideaCards).values({
+    // P10.1 / DEBT-021：键名与导出节一致（idea_cards），保留确认态、出处、类别与反证。
+    // 旧 trace/confirmedRef 指向的消息 id 在新项目不存在，保留为文本溯源但不伪装成新消息引用。
+    const ideaMap = new Map<string, string>();
+    for (const row of arr<Record<string, unknown>>('idea_cards')) {
+      const [card] = await tx.insert(ideaCards).values({
         projectId: newProjectId,
         ownerId,
         tag: String(row.tag ?? 'claim'),
         content: String(row.content ?? ''),
         source: String(row.source ?? 'user'),
-        sourceRef: '',
-        supports: '',
-        counter: '',
+        sourceRef: String(row.sourceRef ?? ''),
+        supports: String(row.supports ?? ''),
+        counter: String(row.counter ?? ''),
         objectType: (row.objectType as string) ?? null,
-        status: 'pending',
-        confirmedRef: '',
-      });
+        status: String(row.status ?? 'pending'),
+        confirmedRef: String(row.confirmedRef ?? ''),
+        turnId: null,
+      }).returning({ id: ideaCards.id });
+      if (card && typeof row.id === 'string') ideaMap.set(row.id, card.id);
       counts.idea_cards = (counts.idea_cards ?? 0) + 1;
+    }
+
+    // 关系边：端点重映射；缺失端点的旧包直接跳过，不制造悬空边。
+    for (const row of arr<Record<string, unknown>>('idea_relations')) {
+      const from = typeof row.fromIdeaId === 'string' ? ideaMap.get(row.fromIdeaId) : undefined;
+      const to = typeof row.toIdeaId === 'string' ? ideaMap.get(row.toIdeaId) : undefined;
+      if (!from || !to || from === to) continue;
+      await tx.insert(ideaRelations).values({
+        ownerId,
+        projectId: newProjectId,
+        fromIdeaId: from,
+        toIdeaId: to,
+        relationType: String(row.relationType ?? 'related_to'),
+        source: String(row.source ?? 'ai'),
+        status: String(row.status ?? 'pending'),
+        reason: String(row.reason ?? ''),
+        confirmedRef: String(row.confirmedRef ?? ''),
+        turnId: null,
+      }).onConflictDoNothing();
+      counts.idea_relations = (counts.idea_relations ?? 0) + 1;
     }
 
     // 大纲提议：chapters 里的 id/sourceRef 属内部引用，导入后作为独立提议保留，不建正式章。

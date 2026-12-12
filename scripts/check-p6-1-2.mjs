@@ -120,7 +120,11 @@ try {
     assert(sentPrompt.includes(needle), `抓取的 fetch body 必须包含：${needle}`);
   }
   // Must Fix 1：作者原话栏只能有作者消息，教练/主编的 ai 消息不得被标成 user 塞进去。
-  const authorSection = sentPrompt.slice(sentPrompt.indexOf('作者原话：'), sentPrompt.indexOf('核心观点：'));
+  // P9.4 结构化任务说明把作者栏改成「必须保留的作者原话/经历/证据」，断言跟随新标题。
+  const authorSection = sentPrompt.slice(
+    sentPrompt.indexOf('必须保留的作者原话/经历/证据：'),
+    sentPrompt.indexOf('可追溯来源编号'),
+  );
   assert(authorSection.includes('写成一段草稿'), '作者原话栏应含作者本轮原话');
   assert(!authorSection.includes('你刚说的现场细节') && !authorSection.includes('那这个例子的边界条件'),
     '作者原话栏不得混入 AI 教练消息');

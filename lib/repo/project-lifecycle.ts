@@ -8,6 +8,7 @@ import {
   ablationProvenance,
   ablationVersions,
   agentHandoffs,
+  assetExtractionSuggestions,
   agentTasks,
   audits,
   chapterVersions,
@@ -15,6 +16,7 @@ import {
   draftAdoptions,
   growthExperiments,
   ideaCards,
+  ideaRelations,
   interviews,
   llmCalls,
   messages,
@@ -26,6 +28,8 @@ import {
   projects,
   ruleJudgments,
   rulePreferences,
+  styleFeedback,
+  stylePreferences,
   workMetrics,
   works,
   writingContextSnapshots,
@@ -53,6 +57,10 @@ export type DeleteResult =
  * idempotency_operations 无 project_id，保留其审计摘要不随项目删除（TTL 自清）。
  */
 const PROJECT_SCOPED_TABLES = [
+  // P10.1 关系边先于思想卡删除，避免项目删除后留下悬空关系。
+  { name: 'idea_relations', table: ideaRelations },
+  { name: 'asset_extraction_suggestions', table: assetExtractionSuggestions },
+  { name: 'style_feedback', table: styleFeedback },
   { name: 'chapter_versions', table: chapterVersions },
   { name: 'messages', table: messages },
   { name: 'idea_cards', table: ideaCards },
@@ -126,6 +134,13 @@ export async function deleteProjectCascade(ownerId: string, projectId: string): 
       const rows = await tx.delete(table).where(eq(table.projectId, projectId)).returning();
       counts[name] = rows.length;
     }
+
+    // P10.3：偏好是作者级资产，删项目只清除项目级 scope，不删除偏好本身。
+    const scopedPrefs = await tx.update(stylePreferences)
+      .set({ scopeProjectId: null, updatedAt: new Date() })
+      .where(and(eq(stylePreferences.ownerId, ownerId), eq(stylePreferences.scopeProjectId, projectId)))
+      .returning({ id: stylePreferences.id });
+    counts.style_preferences_unscoped = scopedPrefs.length;
 
     // 最后删项目本体。
     const deletedProjects = await tx

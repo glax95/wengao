@@ -69,6 +69,10 @@
     "check:p9-draft": "node scripts/check-p9-draft.mjs",
     "check:p9-review": "node scripts/check-p9-review.mjs",
     "check:p9-cost": "node scripts/check-p9-cost.mjs",
+    "check:p10-relations": "node scripts/check-p10-relations.mjs",
+    "check:p10-extract": "node scripts/check-p10-extract.mjs",
+    "check:p10-dna": "node scripts/check-p10-dna.mjs",
+    "check:p10-personal": "node scripts/check-p10-personal.mjs",
     "keys:rotate": "node --env-file=.env.local scripts/rotate-encryption-key.mjs"
   },
   "dependencies": {

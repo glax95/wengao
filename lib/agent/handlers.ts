@@ -32,6 +32,8 @@ import { checkDraft } from '@/lib/agent/draft-check';
 import type { DraftCheckReport } from '@/lib/agent/draft-check';
 import { modelReviewChapter } from '@/lib/agent/review-ai';
 import { addReviewComment } from '@/lib/repo/review-comments';
+import { listStylePreferences } from '@/lib/repo/style-preferences';
+import { expressionForDraft } from '@/lib/style/preferences';
 import type { IdeaCardRow, OutlineProposalChapter, WritingContextSnapshotRow } from '@/lib/db/schema';
 
 export type HandlerResult = {
@@ -538,7 +540,11 @@ export async function handleDraft(ctx: HandlerContext): Promise<HandlerResult> {
   }
   // P9.4：有统一上下文时生成结构化写作任务说明（必保项/禁用事实/篇幅偏好显式列出）；
   // 旧调用方没传上下文时保留原降级组装，不伪造证据。
-  const taskSpec = ctx.context ? buildDraftTaskSpec(ctx.context) : null;
+  // P10.3：只注入作者主动确认且当前项目可用的偏好；读库失败降级为空，不阻断起草。
+  const preferences = await listStylePreferences(ctx.ownerId, ctx.projectId).catch(() => []);
+  const taskSpec = ctx.context
+    ? buildDraftTaskSpec(ctx.context, undefined, expressionForDraft(preferences, ctx.projectId))
+    : null;
   const userPrompt = taskSpec
     ? `${renderTaskSpec(taskSpec)}\n\n本轮作者的话：${ctx.text}`
     : `下面是作者亲口说的素材，按编号引用。请把它们连成一段 300–600 字的文章草稿。

@@ -378,6 +378,101 @@ export const styleProfiles = pgTable(
   (t) => [index('style_profiles_owner_idx').on(t.ownerId)],
 );
 
+/**
+ * P10.1 思想对象关系：七类关系，AI 建议须作者确认才成为事实。
+ * from/to 必须同 owner；允许跨项目连边，删项目/删思想卡时清边。
+ */
+export const ideaRelations = pgTable(
+  'idea_relations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    fromIdeaId: uuid('from_idea_id').notNull(),
+    toIdeaId: uuid('to_idea_id').notNull(),
+    /** supports/refutes/derives_from/depends_on/contradicts/related_to/sourced_from */
+    relationType: text('relation_type').notNull(),
+    source: text('source').notNull().default('ai'),
+    status: text('status').notNull().default('pending'),
+    reason: text('reason').notNull().default(''),
+    confirmedRef: text('confirmed_ref').notNull().default(''),
+    turnId: uuid('turn_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('idea_relations_project_idx').on(t.projectId),
+    index('idea_relations_from_idx').on(t.ownerId, t.fromIdeaId),
+    index('idea_relations_to_idx').on(t.ownerId, t.toIdeaId),
+    index('idea_relations_status_idx').on(t.ownerId, t.status),
+  ],
+);
+
+/** P10.2 文章→资产提取建议：作者确认前不是长期思想资产。 */
+export const assetExtractionSuggestions = pgTable(
+  'asset_extraction_suggestions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    chapterId: uuid('chapter_id').notNull(),
+    quote: text('quote').notNull().default(''),
+    segmentOffset: integer('segment_offset'),
+    segmentLength: integer('segment_length'),
+    objectType: text('object_type').notNull(),
+    content: text('content').notNull(),
+    category: text('category').notNull().default(''),
+    dedupeKey: text('dedupe_key').notNull().default(''),
+    status: text('status').notNull().default('pending'),
+    reason: text('reason').notNull().default(''),
+    sourceChapterTitle: text('source_chapter_title').notNull().default(''),
+    turnId: uuid('turn_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('asset_extraction_project_idx').on(t.projectId),
+    index('asset_extraction_owner_status_idx').on(t.ownerId, t.status),
+  ],
+);
+
+/** P10.3 作者可控表达偏好：作者级，scope_project_id 为空表示全局。 */
+export const stylePreferences = pgTable(
+  'style_preferences',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    dimension: text('dimension').notNull(),
+    /** observed / preferred / suggested */
+    mode: text('mode').notNull().default('suggested'),
+    enabled: boolean('enabled').notNull().default(true),
+    value: jsonb('value').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    scopeProjectId: uuid('scope_project_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('style_preferences_owner_idx').on(t.ownerId, t.dimension)],
+);
+
+/** P10.3 草稿反馈记录：只记录行为，不自动固化偏好。 */
+export const styleFeedback = pgTable(
+  'style_feedback',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    chapterId: uuid('chapter_id'),
+    action: text('action').notNull(),
+    preferenceKey: text('preference_key').notNull().default(''),
+    turnId: uuid('turn_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('style_feedback_project_idx').on(t.projectId),
+    index('style_feedback_owner_idx').on(t.ownerId),
+  ],
+);
+
 /** 作品档案：写完之后的一本书，连到原项目，带 AI 复盘。 */
 export const works = pgTable(
   'works',
@@ -993,3 +1088,7 @@ export type AblationProvenanceRow = typeof ablationProvenance.$inferSelect;
 export type AblationConclusionRow = typeof ablationConclusions.$inferSelect;
 export type ProjectFirstRunRow = typeof projectFirstRuns.$inferSelect;
 export type DraftAdoptionRow = typeof draftAdoptions.$inferSelect;
+export type IdeaRelationRow = typeof ideaRelations.$inferSelect;
+export type AssetExtractionSuggestionRow = typeof assetExtractionSuggestions.$inferSelect;
+export type StylePreferenceRow = typeof stylePreferences.$inferSelect;
+export type StyleFeedbackRow = typeof styleFeedback.$inferSelect;
