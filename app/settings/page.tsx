@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { PreferencesPanel } from '@/components/features/PreferencesPanel';
 import { LlmSettingsPanel } from '@/components/features/LlmSettingsPanel';
+import { ReminderSettingsPanel } from '@/components/features/ReminderSettingsPanel';
 import { SpeakButton } from '@/components/features/Speech';
 
 export const metadata: Metadata = {
@@ -53,6 +54,7 @@ export default function SettingsPage() {
 
       <PreferencesPanel />
       <LlmSettingsPanel />
+      <ReminderSettingsPanel />
     </main>
   );
 }

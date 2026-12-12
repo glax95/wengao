@@ -1729,8 +1729,20 @@ export const userSettings = pgTable('user_settings', {
   reminderEnabled: boolean('reminder_enabled').notNull().default(false),
   reminderTime: text('reminder_time').notNull().default('20:00'),
   reminderPausedUntil: timestamp('reminder_paused_until', { withTimezone: true }),
+  /** P13.6 显式授权的应用内轻提示渠道；'' 表示未授权，绝不为 '' 之外的渠道发送内容。 */
+  reminderChannel: text('reminder_channel').notNull().default(''),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
+
+/** P13.6 每个 owner 每个本地自然日最多展示一次轻提示。 */
+export const dailyReminderShows = pgTable('daily_reminder_shows', {
+  ownerId: uuid('owner_id').notNull(),
+  localDate: date('local_date').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.ownerId, t.localDate] }),
+  index('daily_reminder_shows_owner_date_idx').on(t.ownerId, t.localDate),
+]);
 
 /** 每日一笔：rawInput 原文权威不可覆盖；local_date 为创建时本地日期，不随设置变化。 */
 export const dailyEntries = pgTable(

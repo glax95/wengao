@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 
-const VERSIONS = ["0023_p13_daily"];
+const VERSIONS = ["0023_p13_daily", "0024_p13_reminders"];
 const checksumOf = (text) => createHash('sha256').update(text).digest('hex');
 
 /** 接受已连接的 pg.Client，逐版本事务应用当前存在的 P13 追加迁移。 */

@@ -4,6 +4,7 @@ import { TopicCapture } from '@/components/features/TopicCapture';
 import { FirstVisitGuide } from '@/components/features/FirstVisitGuide';
 import { DailyCapture } from '@/components/features/DailyCapture';
 import { ContinueWritingPanel } from '@/components/features/ContinueWritingPanel';
+import { ReminderNudge } from '@/components/features/ReminderNudge';
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3000';
 
@@ -146,6 +147,7 @@ export default function HomePage() {
       <p className="inst-caption">WENGAO://HOME — QUESTIONS, NOT SENTENCES</p>
 
       <FirstVisitGuide />
+      <ReminderNudge />
 
       <section className="inst-section" aria-labelledby="daily-title">
         <div className="inst-section-head">
