@@ -19,37 +19,67 @@ export type ContentForm = (typeof CONTENT_FORM_IDS)[number];
 export type WritingPurpose = (typeof PURPOSE_IDS)[number];
 export type ChannelFamily = (typeof CHANNEL_FAMILY_IDS)[number];
 
-type Category<T extends string> = { id: T; label: string };
+/** 分类目录的展示文案与校验规则同源：文档 P11-PROFILE-CATALOG.md §1 是文案真源。 */
+type Category<T extends string> = { id: T; label: string; description: string };
 
 export const CONTENT_FORMS: ReadonlyArray<Category<ContentForm> & { blockTypes: readonly string[] }> = [
-  { id: 'long_form', label: '长篇文本', blockTypes: ['section', 'claim', 'evidence', 'transition'] },
-  { id: 'spoken_script', label: '口播与视听脚本', blockTypes: ['beat', 'spoken', 'visual', 'caption', 'cta'] },
-  { id: 'course', label: '课程与教学', blockTypes: ['objective', 'module', 'lesson', 'activity', 'assessment'] },
+  {
+    id: 'long_form',
+    label: '长篇文本',
+    description: '公众号文章、博客、专栏、电子书与书籍章节。块结构：章节 / 论点 / 论据 / 过渡。',
+    blockTypes: ['section', 'claim', 'evidence', 'transition'],
+  },
+  {
+    id: 'spoken_script',
+    label: '口播与视听脚本',
+    description: '抖音、视频号、小红书视频、B站、YouTube、播客。块结构：节拍 / 口播 / 画面 / 字幕 / CTA，可设时长。',
+    blockTypes: ['beat', 'spoken', 'visual', 'caption', 'cta'],
+  },
+  {
+    id: 'course',
+    label: '课程与教学',
+    description: '课程大纲、模块、课时、教案、讲稿、练习与测评。块结构：目标 / 模块 / 课时 / 活动 / 测评，目标需与测评对齐。',
+    blockTypes: ['objective', 'module', 'lesson', 'activity', 'assessment'],
+  },
   {
     id: 'research_document',
     label: '研究与专业论证',
+    description: '论文、研究报告、综述与白皮书。块结构：问题 / 方法 / 证据 / 论点 / 引用 / 局限。',
     blockTypes: ['question', 'method', 'evidence', 'claim', 'citation', 'limitation'],
   },
 ];
 
 export const PURPOSES: ReadonlyArray<Category<WritingPurpose>> = [
-  { id: 'share', label: '分享与记录' },
-  { id: 'explain', label: '解释与科普' },
-  { id: 'persuade', label: '观点与说服' },
-  { id: 'teach', label: '教学与指导' },
-  { id: 'convert', label: '获客与转化' },
-  { id: 'research', label: '研究论证（专用）' },
+  { id: 'share', label: '分享与记录', description: '分享经历、观察与思考，不强行改成说服。' },
+  { id: 'explain', label: '解释与科普', description: '让受众理解概念或机制，不编造来源。' },
+  { id: 'persuade', label: '观点与说服', description: '让受众理解或重新考虑，必须给理由与反例边界。' },
+  { id: 'teach', label: '教学与指导', description: '让受众掌握知识或技能，目标—教学—评价需对齐。' },
+  { id: 'convert', label: '获客与转化', description: '推动明确的下一步；必须写清受众、价值承诺与行动路径（CTA）。' },
+  { id: 'research', label: '研究论证（专用）', description: '回答研究问题并给有边界的结论；仅用于研究文稿，不是泛化风格标签。' },
 ];
 
 export const CHANNEL_FAMILIES: ReadonlyArray<Category<ChannelFamily>> = [
-  { id: 'article_platform', label: '图文平台' },
-  { id: 'short_video', label: '短视频' },
-  { id: 'long_video_audio', label: '中长视频与音频' },
-  { id: 'book_publishing', label: '图书出版' },
-  { id: 'course_delivery', label: '课程交付' },
-  { id: 'academic_publishing', label: '学术出版' },
-  { id: 'general', label: '通用（不指定）' },
+  { id: 'article_platform', label: '图文平台', description: '微信公众号、通用博客 / 专栏：长文、解释、观点、获客。' },
+  { id: 'short_video', label: '短视频', description: '抖音、小红书视频、微信视频号：口播与短视频脚本。' },
+  { id: 'long_video_audio', label: '中长视频与音频', description: 'B站、YouTube、播客：中长视频或音频。' },
+  { id: 'book_publishing', label: '图书出版', description: '电子书、纸书、专栏出版：书籍与长篇文本。' },
+  { id: 'course_delivery', label: '课程交付', description: '在线课程、直播课程、线下课程：课程与教学材料。' },
+  { id: 'academic_publishing', label: '学术出版', description: '学位论文、期刊、会议论文：研究文稿。' },
+  { id: 'general', label: '通用（不指定）', description: '暂不指定渠道，不阻断写作。' },
 ];
+
+/** 块类型中文标签：目录展示与创作面板共用，避免两处字面量漂移。 */
+export const BLOCK_TYPE_LABELS: Readonly<Record<string, string>> = {
+  section: '章节', claim: '论点', evidence: '论据', transition: '过渡',
+  beat: '节拍', spoken: '口播', visual: '画面', caption: '字幕', cta: '行动号召',
+  objective: '目标', module: '模块', lesson: '课时', activity: '活动', assessment: '测评',
+  question: '问题', method: '方法', citation: '引用', limitation: '局限',
+};
+
+/** 取块类型中文名；未知 id 原样返回，便于审计。 */
+export function blockTypeLabel(id: string): string {
+  return BLOCK_TYPE_LABELS[id] ?? id;
+}
 
 export const DEFAULT_CONTENT_FORM: ContentForm = 'long_form';
 export const DEFAULT_CHANNEL_FAMILY: ChannelFamily = 'general';

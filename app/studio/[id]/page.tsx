@@ -146,6 +146,17 @@ export default async function ProjectOverviewPage({ params }: { params: Promise<
 
       <aside style={{ display: 'grid', gap: 16 }}>
         <section className="card card-tight">
+          <p className="eyebrow">OUTPUTS / 多形态创作</p>
+          <h2 style={{ fontSize: 18, marginTop: 8 }}>四形态 · 六目的 · 七渠道族</h2>
+          <p className="small muted" style={{ marginTop: 6, lineHeight: 1.7 }}>
+            同一主题下另建长文、口播、课程或研究文稿，各自冻结 Profile 快照、正文版本与导出。
+          </p>
+          <Link className="btn btn-primary" href={`/studio/${project.id}/outputs`} style={{ marginTop: 12, width: '100%' }}>
+            进入内容作品 →
+          </Link>
+        </section>
+
+        <section className="card card-tight">
           <p className="eyebrow">GATES / 门禁</p>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginTop: 8 }}>
             <span className="mono" style={{ fontSize: 32, fontWeight: 300, color: 'var(--inst-green)' }}>

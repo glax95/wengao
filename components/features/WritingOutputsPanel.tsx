@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { describeFailure, readJsonSafe } from '@/lib/http/read-json-safe';
 import {
-  CHANNEL_FAMILIES, CONTENT_FORMS, PURPOSES, blockTypesFor,
+  CHANNEL_FAMILIES, CONTENT_FORMS, PURPOSES, blockTypeLabel, blockTypesFor,
   channelFamilyLabel, contentFormLabel, purposeLabel,
   type ChannelFamily, type ContentForm, type WritingPurpose,
 } from '@/lib/p11/taxonomy';
@@ -20,19 +20,12 @@ type BlockView = {
   confirmedBy: string | null; createdBy: string; contentVersion: number;
 };
 
-const BLOCK_LABEL: Record<string, string> = {
-  section: '章节', claim: '论点', evidence: '论据', transition: '过渡',
-  beat: '节拍', spoken: '口播', visual: '画面', caption: '字幕', cta: '行动号召',
-  objective: '目标', module: '模块', lesson: '课时', activity: '活动', assessment: '测评',
-  question: '问题', method: '方法', citation: '引用', limitation: '局限',
-};
-
 /** 结构化要点摘要：只展示非空标量，最多三条，避免整段 JSON 刷屏。 */
 function structuredSummary(structured: Record<string, unknown>): string {
   const parts = Object.entries(structured ?? {})
     .filter(([, v]) => v !== null && v !== '' && typeof v !== 'object')
     .slice(0, 3)
-    .map(([k, v]) => `${BLOCK_LABEL[k] ?? k}:${String(v).slice(0, 40)}`);
+    .map(([k, v]) => `${blockTypeLabel(k)}:${String(v).slice(0, 40)}`);
   return parts.join(' · ');
 }
 
@@ -161,8 +154,8 @@ export function WritingOutputsPanel({ projectId, initialOutputs }: { projectId: 
               {output.conflicts.length > 0 && <div className="small" style={{ color: '#8a5a00' }}>冲突说明：{output.conflicts.join('；')}</div>}
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <select className="input" value={draft.blockType} onChange={(e) => setDrafts((p) => ({ ...p, [output.id]: { ...draft, blockType: e.target.value } }))}>
-                  <option value="">块类型（默认：{BLOCK_LABEL[types[0] ?? ''] ?? types[0]}）</option>
-                  {types.map((t) => <option key={t} value={t}>{BLOCK_LABEL[t] ?? t}</option>)}
+                  <option value="">块类型（默认：{blockTypeLabel(types[0] ?? '')}）</option>
+                  {types.map((t) => <option key={t} value={t}>{blockTypeLabel(t)}</option>)}
                 </select>
                 <input className="input" placeholder="块标题" value={draft.title} onChange={(e) => setDrafts((p) => ({ ...p, [output.id]: { ...draft, title: e.target.value } }))} />
               </div>
@@ -179,7 +172,7 @@ export function WritingOutputsPanel({ projectId, initialOutputs }: { projectId: 
                 const summary = structuredSummary(block.structured);
                 return (
                   <div key={block.id} className="tiny" style={{ borderTop: '1px solid #ddd', paddingTop: 6 }}>
-                    <span className="badge" style={{ fontSize: 10 }}>{BLOCK_LABEL[block.blockType] ?? block.blockType}</span>
+                    <span className="badge" style={{ fontSize: 10 }}>{blockTypeLabel(block.blockType)}</span>
                     {' '}<span className="muted">v{block.contentVersion} · {block.title || '未命名块'}</span>
                     {pending && <span className="badge" style={{ fontSize: 10, color: '#8a5a00' }}>待确认</span>}
                     {summary && <div className="muted">要点：{summary}</div>}

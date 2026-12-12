@@ -43,6 +43,7 @@ export function StageNav({
     { label: '立项', href: `${base}/setup` },
     { label: '访谈', href: `${base}/interview` },
     { label: '知识库', href: `${base}/knowledge` },
+    { label: '内容作品', href: `${base}/outputs` },
     { label: '规则', href: `${base}/rules` },
     { label: '写作 DNA', href: `${base}/dna` },
     { label: '增长', href: `${base}/growth` },

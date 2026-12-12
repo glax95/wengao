@@ -4,6 +4,7 @@ import { requireOwnerId } from '@/lib/auth/session';
 import { getProject } from '@/lib/repo/writing';
 import { listWritingOutputs } from '@/lib/repo/writing-outputs';
 import { getResolvedProfileSnapshot } from '@/lib/repo/profile-snapshots';
+import { ProfileCatalogPanel } from '@/components/features/ProfileCatalogPanel';
 import { WritingOutputsPanel } from '@/components/features/WritingOutputsPanel';
 import { OutputExtractionSection } from '@/components/features/OutputExtractionSection';
 import { ToolPageHeader } from '@/components/features/ToolPageHeader';
@@ -50,6 +51,7 @@ export default async function OutputsPage({ params }: Props) {
         description="同一主题项目下可创建长文、口播、课程等互相独立的作品。各自保留 Profile、正文版本与导出；思想资产仍来自原项目，旧章节原样在工作台编辑。"
         backTo={`/studio/${id}/workbench`}
       />
+      <ProfileCatalogPanel />
       <WritingOutputsPanel
         projectId={id}
         initialOutputs={resolved}
