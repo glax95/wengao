@@ -1,6 +1,6 @@
 import 'server-only';
 import { createHash } from 'node:crypto';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, lt, sql } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
 import { outputBlocks, writingOutputs, type OutputBlockRow } from '@/lib/db/schema';
 import { validateBlockType } from '@/lib/p11/taxonomy';
@@ -134,6 +134,30 @@ export async function addOutputBlock(
     }
   }
   throw new BlockValidationError('正文块写入失败');
+}
+
+/**
+ * 取同一 ordinal 的上一版本内容哈希；不存在返回 null。
+ * P13.5 用它区分「真实正文变更」与重复提交，只有哈希变化才记写作进展。
+ */
+export async function previousBlockHash(
+  ownerId: string,
+  outputId: string,
+  ordinal: number,
+  beforeVersion: number,
+): Promise<string | null> {
+  const rows = await db
+    .select({ contentHash: outputBlocks.contentHash })
+    .from(outputBlocks)
+    .where(and(
+      eq(outputBlocks.ownerId, ownerId),
+      eq(outputBlocks.outputId, outputId),
+      eq(outputBlocks.ordinal, ordinal),
+      lt(outputBlocks.contentVersion, beforeVersion),
+    ))
+    .orderBy(desc(outputBlocks.contentVersion))
+    .limit(1);
+  return rows[0]?.contentHash ?? null;
 }
 
 /** 默认只返回每个 ordinal 的最新版本；allVersions=true 供历史审计。 */

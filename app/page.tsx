@@ -3,6 +3,7 @@ import { EDITORIAL_RULES } from '@/lib/standard/rules';
 import { TopicCapture } from '@/components/features/TopicCapture';
 import { FirstVisitGuide } from '@/components/features/FirstVisitGuide';
 import { DailyCapture } from '@/components/features/DailyCapture';
+import { ContinueWritingPanel } from '@/components/features/ContinueWritingPanel';
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3000';
 
@@ -157,6 +158,15 @@ export default function HomePage() {
           <Link className="inst-btn" href="/journal">看看我的记录 →</Link>
           <Link className="inst-btn inst-btn-ghost" href="/journal/weekly">生成每周回顾 →</Link>
         </div>
+      </section>
+
+      <section className="inst-section" aria-labelledby="carry-title">
+        <div className="inst-section-head">
+          <span className="inst-k">SECTION 00B / KEEP WRITING</span>
+          <h2 id="carry-title">接着上次写。</h2>
+          <p>只挑一篇最值得继续的稿子，给一个小动作。不想做，忽略就好。</p>
+        </div>
+        <ContinueWritingPanel />
       </section>
 
       <section className="inst-section" aria-labelledby="topics-title">

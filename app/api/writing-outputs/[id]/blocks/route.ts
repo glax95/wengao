@@ -6,6 +6,7 @@ import {
   listOutputBlocks,
   OutputBlockNotFoundError,
 } from '@/lib/repo/output-blocks';
+import { noteWritingProgressForBlock } from '@/lib/repo/writing-carry';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -55,6 +56,12 @@ export async function POST(
   }
   try {
     const block = await addOutputBlock(ownerId, { outputId: id, ...parsed.data });
+    // P13.5：正文已成功保存且内容哈希真实变化才记写作进展。记账失败不影响已保存的正文。
+    try {
+      await noteWritingProgressForBlock(ownerId, id, block);
+    } catch (error) {
+      console.error('P13.5 写作进展记录失败：', error instanceof Error ? error.message : '未知错误');
+    }
     return NextResponse.json({ block }, { status: 201 });
   } catch (error) {
     const message = error instanceof Error ? error.message : '正文块写入失败';
