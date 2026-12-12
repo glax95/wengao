@@ -1634,3 +1634,30 @@ export const topicTaskLinks = pgTable(
 
 export type TopicRow = typeof topics.$inferSelect;
 export type TopicTaskLinkRow = typeof topicTaskLinks.$inferSelect;
+
+/** P12.2 选题分析运行：每次冻结规则版本与提案，不覆盖作者原文。 */
+export const topicAnalysisRuns = pgTable(
+  'topic_analysis_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    topicId: uuid('topic_id').notNull(),
+    /** topic_discovery | topic_evaluation | topic_development | research */
+    stage: text('stage').notNull(),
+    proposalJson: jsonb('proposal_json').$type<Record<string, unknown>>().notNull(),
+    appliedRules: jsonb('applied_rules').$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    promptVersion: text('prompt_version').notNull().default('p12.2-default'),
+    modelName: text('model_name').notNull().default(''),
+    turns: integer('turns').notNull().default(1),
+    /** pending | running | done | failed | cancelled */
+    status: text('status').notNull().default('done'),
+    errorKind: text('error_kind').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('topic_analysis_runs_owner_topic_idx').on(t.ownerId, t.topicId),
+    index('topic_analysis_runs_owner_created_idx').on(t.ownerId, t.createdAt),
+  ],
+);
+
+export type TopicAnalysisRunRow = typeof topicAnalysisRuns.$inferSelect;

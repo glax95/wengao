@@ -21,10 +21,16 @@ import { ToolPageHeader } from '@/components/features/ToolPageHeader';
 export const metadata: Metadata = { title: '规则' };
 
 const STAGE_LABELS: Record<RuleStage, string> = {
+  topic_discovery: '选题发现',
+  topic_evaluation: '选题评估',
+  topic_development: '选题打磨',
+  research: '研究',
   setup: '立项',
   interview: '访谈',
   outline: '章纲',
+  drafting: '起草',
   draft: '写作',
+  review: '复看',
   audit: '审校',
 };
 

@@ -53,6 +53,31 @@ export function TopicDetailPanel({
     valueProposition: topic.valueProposition,
   });
   const [notice, setNotice] = useState('');
+  const [coaching, setCoaching] = useState(false);
+  const [proposal, setProposal] = useState<{
+    proposedTitle: string; coreQuestion: string; strengths: string[]; uncertainties: string[];
+    keyQuestions: string[]; appliedRuleRefs: { ruleId: string; version: string; stage: string }[];
+  } | null>(null);
+  const [proposalNote, setProposalNote] = useState('');
+
+  async function coach() {
+    setCoaching(true);
+    setNotice('');
+    setProposal(null);
+    try {
+      const res = await fetch(`/api/topics/${topic.id}/coach`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+      });
+      const result = await readJsonSafe<{
+        proposal?: typeof proposal; note?: string; error?: string;
+      }>(res);
+      if (!result.ok) { setNotice(describeFailure(result)); return; }
+      if (result.data.error) { setNotice(result.data.error); return; }
+      setProposal(result.data.proposal ?? null);
+      setProposalNote(result.data.note ?? '');
+    } catch { setNotice('网络错误，请重试'); }
+    finally { setCoaching(false); }
+  }
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -127,9 +152,30 @@ export function TopicDetailPanel({
         {notice && <p className="small" role="status">{notice}</p>}
       </form>
 
-      <section className="card card-tight" style={{ padding: 16 }}>
-        <p className="eyebrow">NEXT / 下一步</p>
-        <p className="small muted" style={{ marginTop: 6 }}>打磨与 AI 选题发现将在后续阶段接入这里；现在可以先把想法和问题记清楚。</p>
+      <section className="card card-tight" style={{ padding: 16, display: 'grid', gap: 10 }}>
+        <p className="eyebrow">COACH / 选题打磨</p>
+        <p className="small muted">按现有规则检查问题意识、证据基础与延展空间。当前为规则驱动的确定性整理，不调模型、不编造来源；模型接入后会明确标注。</p>
+        <button type="button" className="btn btn-quiet" onClick={() => void coach()} disabled={coaching}>
+          {coaching ? '整理中…' : '按规则整理选题'}
+        </button>
+        {proposalNote && <p className="tiny muted">{proposalNote}</p>}
+        {proposal && (
+          <div style={{ display: 'grid', gap: 8, borderTop: '1px solid var(--inst-line)', paddingTop: 10 }}>
+            <p className="small"><strong>建议标题：</strong>{proposal.proposedTitle}</p>
+            {proposal.coreQuestion && <p className="small"><strong>核心问题：</strong>{proposal.coreQuestion}</p>}
+            {proposal.strengths.length > 0 && <p className="small"><strong>已具备：</strong>{proposal.strengths.join('；')}</p>}
+            {proposal.uncertainties.length > 0 && <p className="small"><strong>缺口：</strong>{proposal.uncertainties.join('；')}</p>}
+            {proposal.keyQuestions.length > 0 && (
+              <div className="small"><strong>建议追问：</strong>
+                <ol style={{ margin: '6px 0 0', paddingLeft: 20 }}>{proposal.keyQuestions.map((q) => <li key={q}>{q}</li>)}</ol>
+              </div>
+            )}
+            {proposal.appliedRuleRefs.length > 0 && (
+              <p className="tiny muted">当次规则：{proposal.appliedRuleRefs.map((r) => `${r.ruleId}@${r.version}`).join('、')}</p>
+            )}
+            <p className="tiny muted">以上只是建议，不会自动改你的原文或选题卡；要把建议写回上面字段，请手动修改后保存。</p>
+          </div>
+        )}
       </section>
     </div>
   );

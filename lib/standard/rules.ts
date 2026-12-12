@@ -7,7 +7,14 @@ import { DEFAULT_RULES } from '@/lib/standard/default-rules';
  * DEFAULT_RULES 只用于首次 seeding 和公开介绍页的「预置模板」说明。
  */
 
-export const RULE_STAGES = ['setup', 'interview', 'outline', 'draft', 'audit'] as const;
+/**
+ * 创作生命周期阶段。P12 追加选题三阶段与 research；旧值全部保留，
+ * 历史规则的空 stage_scope 仍按「全阶段适用」解释，无需迁移。
+ */
+export const RULE_STAGES = [
+  'topic_discovery', 'topic_evaluation', 'topic_development',
+  'research', 'setup', 'interview', 'outline', 'drafting', 'draft', 'review', 'audit',
+] as const;
 export type RuleStage = (typeof RULE_STAGES)[number];
 
 export type EditorialRule = {

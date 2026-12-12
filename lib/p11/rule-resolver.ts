@@ -137,6 +137,25 @@ export const RULE_SEEDS: Array<{
     strength: 'soft', sourceType: 'system', version: '1', contentHash: 'channel-shortvideo@1',
     canDisable: true, conflictNote: '',
   },
+  // P12 选题阶段：复用同一套规则库，只声明适用阶段，不复制规则正文（DEC-05）。
+  {
+    ruleId: 'claim', formScope: [], purposeScope: [], channelScope: [],
+    stageScope: ['topic_evaluation', 'topic_development', 'outline'],
+    strength: 'soft', sourceType: 'book', version: '1', contentHash: 'claim@topic-v1',
+    canDisable: true, conflictNote: '问题意识：选题必须落到可反驳的具体问题。',
+  },
+  {
+    ruleId: 'evidence', formScope: [], purposeScope: [], channelScope: [],
+    stageScope: ['topic_evaluation', 'research', 'review'],
+    strength: 'soft', sourceType: 'book', version: '1', contentHash: 'evidence@topic-v1',
+    canDisable: true, conflictNote: '证据基础：缺口要写成待研究问题，不能编造。',
+  },
+  {
+    ruleId: 'framework', formScope: [], purposeScope: [], channelScope: [],
+    stageScope: ['topic_development', 'outline'],
+    strength: 'soft', sourceType: 'book', version: '1', contentHash: 'framework@topic-v1',
+    canDisable: true, conflictNote: '延展空间：判断选题能否支撑目标体量。',
+  },
 ];
 
 /** 幂等写入规则种子；onConflictDoNothing 保护作者已改过的行。 */
