@@ -185,7 +185,7 @@ export async function addChapterFormAction(projectId: string, formData: FormData
   const title = String(formData.get('title') ?? '').trim();
   const parsed = addChapterSchema.safeParse({ projectId, title });
   if (!parsed.success) redirectWithNotice(formData, '章节标题不合法', 'error');
-  await addChapter(parsed.data.projectId, parsed.data.title);
+  await addChapter(ownerId, parsed.data.projectId, parsed.data.title);
   revalidatePath(`/studio/${projectId}/outline`);
   revalidatePath(`/studio/${projectId}`);
   redirectWithNotice(formData, '章节已添加');
@@ -197,7 +197,7 @@ export async function addChapterAction(projectId: string, title: string): Promis
   if (!(await assertOwnsProject(ownerId, projectId))) return { ok: false, message: '找不到这本稿子' };
   const parsed = addChapterSchema.safeParse({ projectId, title });
   if (!parsed.success) return { ok: false, message: '章节信息不合法' };
-  const chapter = await addChapter(parsed.data.projectId, parsed.data.title);
+  const chapter = await addChapter(ownerId, parsed.data.projectId, parsed.data.title);
   revalidatePath(`/studio/${projectId}/outline`);
   revalidatePath(`/studio/${projectId}`);
   return { ok: true, message: chapter.id };
@@ -256,7 +256,7 @@ export async function saveInterviewAction(input: {
   if (!parsed.success) {
     return { ok: false, message: parsed.error.issues[0]?.message ?? '内容不合法' };
   }
-  await addInterview(parsed.data);
+  await addInterview({ ...parsed.data, ownerId });
   revalidatePath(`/studio/${input.projectId}/interview`);
   return { ok: true, message: '素材已收下，原话保留' };
 }
@@ -271,7 +271,7 @@ export async function runAuditAction(projectId: string): Promise<ActionResult> {
   const judgments = await listRuleJudgments(ownerId, projectId);
   const items = auditBook(book.project, book.chapters, rules, judgments);
   const summary = auditSummary(items, rules);
-  await addAudit({ projectId, items, summary });
+  await addAudit({ ownerId, projectId, items, summary });
   revalidatePath(`/studio/${projectId}/audit`);
   revalidatePath(`/studio/${projectId}`);
   return { ok: true, message: summary };

@@ -53,7 +53,7 @@ export async function POST(request: Request) {
   }
   const project = await getProject(ownerId, parsed.data.projectId);
   if (!project) return NextResponse.json({ error: '找不到这本稿子' }, { status: 404 });
-  const stats = await bookStats(parsed.data.projectId);
+  const stats = await bookStats(ownerId, parsed.data.projectId);
   const title = parsed.data.title ?? project.title;
   const summary = `归档时：${stats.chapterCount} 章，约 ${stats.hanCount} 字。`;
   try {

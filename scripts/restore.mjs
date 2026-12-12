@@ -9,9 +9,12 @@
  */
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { register } from 'node:module';
 import path from 'node:path';
 import pg from 'pg';
 import { describeConnectionTarget, isProductionConnection } from './db-target.mjs';
+register('./ts-test-loader.mjs', import.meta.url);
+const { isEncryptedBackup, openBackup } = await import('../lib/crypto/backup.ts');
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -47,9 +50,24 @@ if (!checksumOk) {
   console.error('备份校验和不匹配：文件可能被改动，拒绝恢复');
   process.exit(2);
 }
+// P8.6：加密备份先按文件头解密（GCM tag 校验 = 错误密钥/篡改在进入 schema 检查前就失败）。
+let jsonText = raw;
+if (isEncryptedBackup(raw)) {
+  if (!process.env.BACKUP_ENCRYPTION_KEY?.trim()) {
+    console.error('这是加密备份（wgbk2），需要 BACKUP_ENCRYPTION_KEY 才能恢复');
+    process.exit(2);
+  }
+  try {
+    jsonText = openBackup(raw);
+    console.log('[restore] 已解密加密备份（wgbk2/sha256）');
+  } catch {
+    console.error('加密备份解密失败：密钥错误或文件被篡改，拒绝恢复');
+    process.exit(2);
+  }
+}
 let backup;
 try {
-  backup = JSON.parse(raw);
+  backup = JSON.parse(jsonText);
 } catch {
   console.error('备份 JSON 无法解析');
   process.exit(2);

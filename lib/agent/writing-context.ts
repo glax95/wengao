@@ -164,7 +164,7 @@ export async function buildWritingContext(input: {
 }): Promise<WritingContext> {
   const [project, chapters, messages, cards, revision] = await Promise.all([
     getProject(input.ownerId, input.projectId),
-    getChapters(input.projectId),
+    getChapters(input.ownerId, input.projectId),
     listMessages(input.ownerId, input.projectId),
     listIdeaCards(input.ownerId, input.projectId),
     ensureProjectRevision(input.ownerId, input.projectId),

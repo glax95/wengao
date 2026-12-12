@@ -32,7 +32,7 @@ export default async function AuditPage({ params, searchParams }: Props) {
   const judgments = await listRuleJudgments(ownerId, id);
   const items = auditBook(project, chapters, rules, judgments);
   const passCount = items.filter((item) => item.pass).length;
-  const history = await listAudits(project.id);
+  const history = await listAudits(ownerId, project.id);
   const runAudit = runAuditFormAction.bind(null, project.id);
   const customRules = rules.filter(isCustomRule);
   const editorialIssues = items.map((item) =>

@@ -57,7 +57,11 @@
     "check:p8-quota": "node scripts/check-p8-quota.mjs",
     "check:p8-tasks": "node scripts/check-p8-tasks.mjs",
     "check:p8-idempotency": "node scripts/check-p8-idempotency.mjs",
-    "check:p8-delete": "node scripts/check-p8-delete.mjs"
+    "check:p8-delete": "node scripts/check-p8-delete.mjs",
+    "check:p8-assets": "node scripts/check-p8-assets.mjs",
+    "check:p8-keys": "node scripts/check-p8-keys.mjs",
+    "check:p8-ownership": "node scripts/check-p8-ownership.mjs",
+    "keys:rotate": "node --env-file=.env.local scripts/rotate-encryption-key.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",

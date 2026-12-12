@@ -8,13 +8,20 @@
  * 数据漂移造成「表 A 是旧状态、表 B 是新状态」的不一致备份。
  * 备份文件与校验和设为 0600（仅当前用户可读），含凭证密文，禁止提交进仓库。
  *
- *   npm run db:backup
+ *   npm run db:backup                    # 明文 JSON（兼容历史）
+ *   npm run db:backup -- --encrypt       # AES-256-GCM 加密，需 BACKUP_ENCRYPTION_KEY
+ *
+ * P8.6：加密格式 `wgbk2:<kdf>:<salt>:<iv>:<tag>:<ciphertext>`，密钥独立于
+ * SESSION_SECRET/APP_ENCRYPTION_KEY；密钥不写文件/日志/仓库。restore 按文件头自动识别。
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { register } from 'node:module';
 import path from 'node:path';
 import pg from 'pg';
 import { describeConnectionTarget } from './db-target.mjs';
+register('./ts-test-loader.mjs', import.meta.url);
+const { sealBackup, hasBackupKey } = await import('../lib/crypto/backup.ts');
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -52,19 +59,31 @@ try {
   }
   await client.query('COMMIT');
 
+  const encrypt = process.argv.includes('--encrypt');
+  if (encrypt && !hasBackupKey()) throw new Error('--encrypt 需要 BACKUP_ENCRYPTION_KEY');
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-');
   const dir = path.resolve(process.cwd(), 'backups');
   await mkdir(dir, { recursive: true });
-  const file = path.join(dir, `wengao-${stamp}.json`);
+
   const body = JSON.stringify(
     { format: 'wengao-backup-v1', createdAt: new Date().toISOString(), tableCount: tableRows.length, rowCount: total, tables },
     null,
     2,
   );
-  await writeFile(file, body + '\n', { encoding: 'utf8', mode: FILE_MODE });
-  const checksum = createHash('sha256').update(body + '\n').digest('hex');
+  let payload;
+  let ext;
+  if (encrypt) {
+    payload = sealBackup(body + '\n');
+    ext = '.wgbk2';
+  } else {
+    payload = body + '\n';
+    ext = '.json';
+  }
+  const file = path.join(dir, `wengao-${stamp}${ext}`);
+  await writeFile(file, payload, { encoding: 'utf8', mode: FILE_MODE });
+  const checksum = createHash('sha256').update(payload).digest('hex');
   await writeFile(`${file}.sha256`, `${checksum}  ${path.basename(file)}\n`, { encoding: 'utf8', mode: FILE_MODE });
-  console.log(`[backup] ${path.relative(process.cwd(), file)}（${tableRows.length} 表 / ${total} 行，快照事务）`);
+  console.log(`[backup] ${path.relative(process.cwd(), file)}（${tableRows.length} 表 / ${total} 行，快照事务${encrypt ? '，AES-256-GCM 加密' : ''}）`);
   console.log(`[backup] SHA-256 ${checksum}；文件权限 0600`);
 } catch (error) {
   await client.query('ROLLBACK').catch(() => undefined);

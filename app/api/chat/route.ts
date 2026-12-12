@@ -168,7 +168,7 @@ function chatStream(input: {
         // 提示失败不能影响主对话，故整段吞错。
         if (!closed && result.level !== 'L0') {
           try {
-            const chapters = await getChapters(parsed.projectId);
+            const chapters = await getChapters(ownerId, parsed.projectId);
             const chapter = chapters.find((c) => c.body.trim().length > 0);
             if (chapter) {
               const rules = await listEnabledRules(ownerId, parsed.projectId);

@@ -35,7 +35,7 @@ export default async function InterviewPage({ params, searchParams }: Props) {
   if (!book) notFound();
 
   const rules = await listEnabledRules(ownerId, id);
-  const materials = await listInterviews(book.project.id);
+  const materials = await listInterviews(ownerId, book.project.id);
   const answeredTags = materials.map((item) => item.tag as QuestionTag);
   const askedTexts = materials.map((item) => item.question);
   const seed = Number.parseInt(seedParam ?? '', 10);

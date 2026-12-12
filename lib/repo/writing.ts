@@ -125,9 +125,18 @@ export async function getProject(ownerId: string, projectId: string): Promise<Pr
   return rows[0] ?? null;
 }
 
-/** 按章号取一本书的全部章节（章节归属由调用方先用 getProject 校验）。 */
-export async function getChapters(projectId: string): Promise<ChapterRow[]> {
-  return db.select().from(chapters).where(eq(chapters.projectId, projectId)).orderBy(asc(chapters.idx));
+/**
+ * 按章号取一本书的全部章节。
+ * P8.8：ownerId 第一参数，通过 join projects 在 SQL 同句带双条件；跨 owner 返回空数组，不靠调用方自觉。
+ */
+export async function getChapters(ownerId: string, projectId: string): Promise<ChapterRow[]> {
+  return db
+    .select({ chapter: chapters })
+    .from(chapters)
+    .innerJoin(projects, eq(chapters.projectId, projects.id))
+    .where(and(eq(chapters.projectId, projectId), eq(projects.ownerId, ownerId)))
+    .orderBy(asc(chapters.idx))
+    .then((rows) => rows.map((r) => r.chapter));
 }
 
 /** 取一章并带上它所属的书；归属不符返回 null。 */
@@ -189,7 +198,9 @@ export async function deleteProject(ownerId: string, projectId: string): Promise
 }
 
 /** 新章接在最后一章后面；章号不跳号。 */
-export async function addChapter(projectId: string, title: string): Promise<ChapterRow> {
+export async function addChapter(ownerId: string, projectId: string, title: string): Promise<ChapterRow> {
+  // P8.8：写入前先校验归属，跨 owner 直接拒绝。
+  if (!(await assertOwnsProject(ownerId, projectId))) throw new Error('找不到这本稿子');
   const rows = await db
     .select({ max: sql<number>`coalesce(max(${chapters.idx}), 0)` })
     .from(chapters)
@@ -278,23 +289,27 @@ export async function deleteChapter(ownerId: string, chapterId: string): Promise
   }
 }
 
-/** 列出一本书已收的素材，最近的在前。 */
-export async function listInterviews(projectId: string): Promise<InterviewRow[]> {
+/** 列出一本书已收的素材，最近的在前（P8.8：join projects 带 owner 归属）。 */
+export async function listInterviews(ownerId: string, projectId: string): Promise<InterviewRow[]> {
   return db
-    .select()
+    .select({ row: interviews })
     .from(interviews)
-    .where(eq(interviews.projectId, projectId))
-    .orderBy(desc(interviews.createdAt));
+    .innerJoin(projects, eq(interviews.projectId, projects.id))
+    .where(and(eq(interviews.projectId, projectId), eq(projects.ownerId, ownerId)))
+    .orderBy(desc(interviews.createdAt))
+    .then((rows) => rows.map((r) => r.row));
 }
 
-/** 存一条素材：作者原话原样入库，不做任何改写。 */
+/** 存一条素材：作者原话原样入库，不做任何改写（P8.8：写入前校验归属）。 */
 export async function addInterview(input: {
+  ownerId: string;
   projectId: string;
   chapterId?: string | null | undefined;
   tag: string;
   question: string;
   answer: string;
 }): Promise<InterviewRow> {
+  if (!(await assertOwnsProject(input.ownerId, input.projectId))) throw new Error('找不到这本稿子');
   const rows = await db
     .insert(interviews)
     .values({
@@ -311,21 +326,25 @@ export async function addInterview(input: {
 }
 
 /** 列出一本书最近的审校记录（最多 20 条）。 */
-export async function listAudits(projectId: string): Promise<AuditRow[]> {
+export async function listAudits(ownerId: string, projectId: string): Promise<AuditRow[]> {
   return db
-    .select()
+    .select({ row: audits })
     .from(audits)
-    .where(eq(audits.projectId, projectId))
+    .innerJoin(projects, eq(audits.projectId, projects.id))
+    .where(and(eq(audits.projectId, projectId), eq(projects.ownerId, ownerId)))
     .orderBy(desc(audits.createdAt))
-    .limit(20);
+    .limit(20)
+    .then((rows) => rows.map((r) => r.row));
 }
 
-/** 存一次审校判定；未过项照写，不粉饰。 */
+/** 存一次审校判定；未过项照写，不粉饰（P8.8：写入前校验归属）。 */
 export async function addAudit(input: {
+  ownerId: string;
   projectId: string;
   items: StandardAuditItem[];
   summary: string;
 }): Promise<AuditRow> {
+  if (!(await assertOwnsProject(input.ownerId, input.projectId))) throw new Error('找不到这本稿子');
   const rows = await db
     .insert(audits)
     .values({ projectId: input.projectId, items: input.items, summary: input.summary })
@@ -336,11 +355,12 @@ export async function addAudit(input: {
 }
 
 /** 一本书的规模：章数与总字数，工作台与导出都用它。 */
-export async function bookStats(projectId: string): Promise<{ chapterCount: number; hanCount: number }> {
+export async function bookStats(ownerId: string, projectId: string): Promise<{ chapterCount: number; hanCount: number }> {
   const rows = await db
     .select({ body: chapters.body, claim: chapters.claim })
     .from(chapters)
-    .where(eq(chapters.projectId, projectId));
+    .innerJoin(projects, eq(chapters.projectId, projects.id))
+    .where(and(eq(chapters.projectId, projectId), eq(projects.ownerId, ownerId)));
   let hanCount = 0;
   for (const row of rows) {
     const text = `${row.claim}${row.body}`;

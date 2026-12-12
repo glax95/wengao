@@ -19,7 +19,7 @@ export default async function AblationPage({ params }: Props) {
   if (!project) notFound();
   const [rules, chapters, experiments, works] = await Promise.all([
     listEnabledRules(ownerId, id),
-    getChapters(id),
+    getChapters(ownerId, id),
     listExperiments(ownerId, id),
     listWorks(ownerId, id),
   ]);
