@@ -106,15 +106,21 @@ try {
       `INSERT INTO topic_task_links (owner_id,topic_id,output_id,is_primary) VALUES ($1,$2,$3,true)`,
       [owner, topic.id, out.id],
     );
+    // 0022 后：一个选题可派生多个主任务；但同一任务不能有两个主选题。
+    const { rows: [otherTopic] } = await client.query(
+      `INSERT INTO topics (owner_id, raw_input, title, status) VALUES ($1,$2,'另一个选题','inbox') RETURNING id`,
+      [owner, '另一个选题的原文内容'],
+    );
     let rejected = false;
     try {
       await client.query(
         `INSERT INTO topic_task_links (owner_id,topic_id,output_id,is_primary) VALUES ($1,$2,$3,true)`,
-        [owner, topic.id, '44444444-4444-4444-8444-444444444444'],
+        [owner, otherTopic.id, out.id],
       );
     } catch { rejected = true; }
-    assert(rejected, '一个选题只能有一个主任务');
+    assert(rejected, '一个写作任务只能有一个主选题（0022 修正）');
     await client.query('DELETE FROM topic_task_links WHERE output_id=$1', [out.id]);
+    await client.query('DELETE FROM topics WHERE id=$1', [otherTopic.id]);
     await client.query('DELETE FROM writing_outputs WHERE id=$1', [out.id]);
   }
 

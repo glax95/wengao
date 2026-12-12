@@ -56,13 +56,17 @@ export type TopicProposal = {
 };
 
 /** 校验模型返回的提案结构，拒绝夹带总分或空壳结果。 */
-export function validateTopicProposal(raw: unknown): { ok: true; proposal: TopicProposal } | { ok: false; reason: string } {
+export function validateTopicProposal(
+  raw: unknown,
+  options: { requireCoreQuestion?: boolean } = {},
+): { ok: true; proposal: TopicProposal } | { ok: false; reason: string } {
   if (!raw || typeof raw !== 'object') return { ok: false, reason: '提案不是对象' };
   const value = raw as Record<string, unknown>;
   if (typeof value.proposedTitle !== 'string' || !value.proposedTitle.trim()) {
     return { ok: false, reason: '缺少建议标题' };
   }
-  if (typeof value.coreQuestion !== 'string' || !value.coreQuestion.trim()) {
+  // 确定性整理的核心问题本来就可能为空（它正要追问这个问题）；只有模型提案必须给出。
+  if (options.requireCoreQuestion !== false && (typeof value.coreQuestion !== 'string' || !value.coreQuestion.trim())) {
     return { ok: false, reason: '缺少核心问题：选题必须落到具体问题上' };
   }
   if ('score' in value || 'totalScore' in value) {
@@ -76,7 +80,7 @@ export function validateTopicProposal(raw: unknown): { ok: true; proposal: Topic
     ok: true,
     proposal: {
       proposedTitle: value.proposedTitle.trim().slice(0, 300),
-      coreQuestion: value.coreQuestion.trim().slice(0, 2000),
+      coreQuestion: typeof value.coreQuestion === 'string' ? value.coreQuestion.trim().slice(0, 2000) : '',
       coreAngle: typeof value.coreAngle === 'string' ? value.coreAngle.trim().slice(0, 2000) : '',
       intendedAudience: typeof value.intendedAudience === 'string' ? value.intendedAudience.trim().slice(0, 1000) : '',
       valueProposition: typeof value.valueProposition === 'string' ? value.valueProposition.trim().slice(0, 2000) : '',

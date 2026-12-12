@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { db } from '@/lib/db/client';
 import { ruleApplicabilities, topicAnalysisRuns, topics } from '@/lib/db/schema';
 import type { RuleStage } from '@/lib/standard/rules';
-import { scopeMatches } from '@/lib/p11/rule-resolver';
+import { ensureRuleCatalog, scopeMatches } from '@/lib/p11/rule-resolver';
 import { TOPIC_RULE_MAP, type TopicProposal, validateTopicProposal } from '@/lib/p12/topic-rubric';
 
 export class TopicAnalysisError extends Error {
@@ -28,6 +28,9 @@ export async function resolveTopicRules(
   ownerId: string,
   stage: RuleStage,
 ): Promise<TopicEffectiveRule[]> {
+  // 旧作者可能从未初始化过 P11.2 规则适用范围；按作者惰性补种子（幂等），
+  // 否则选题阶段解析为空，规则不会在正确的阶段生效。
+  await ensureRuleCatalog(ownerId);
   const apps = await db
     .select()
     .from(ruleApplicabilities)
@@ -61,6 +64,8 @@ export async function saveTopicAnalysis(input: {
   promptVersion: string;
   modelName: string;
   turns?: number;
+  /** 模型提案必须给出核心问题；确定性整理允许留空并追问。 */
+  requireCoreQuestion?: boolean;
 }): Promise<{ id: string; proposal: TopicProposal }> {
   const [topic] = await db
     .select({ id: topics.id })
@@ -69,7 +74,9 @@ export async function saveTopicAnalysis(input: {
     .limit(1);
   if (!topic) throw new TopicAnalysisError('找不到这条选题');
 
-  const parsed = validateTopicProposal(input.proposal);
+  const parsed = validateTopicProposal(input.proposal, {
+    requireCoreQuestion: input.requireCoreQuestion ?? true,
+  });
   if (!parsed.ok) throw new TopicAnalysisError(parsed.reason);
   const proposal: TopicProposal = {
     ...parsed.proposal,

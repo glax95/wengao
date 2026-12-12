@@ -44,17 +44,21 @@ async function count(client, table, ownerId) {
 
 const serviceText = readFileSync(path.resolve(process.cwd(), 'lib/asset-package/service.ts'), 'utf8');
 assert(ASSET_FORMAT === 'wengao-asset-v1', '格式名仍是 wengao-asset-v1（识别旧包）');
-assert(ASSET_VERSION === 2 && serviceText.includes('export const ASSET_VERSION = 2;'), '资产包版本升到 v2');
+assert(ASSET_VERSION === 3 && serviceText.includes('export const ASSET_VERSION = 3;'), '资产包版本升到 v3');
 for (const section of [
   'writing_outputs', 'output_blocks', 'writing_task_profiles', 'resolved_profile_snapshots',
   'rule_applicabilities', 'tool_definitions', 'tool_selections', 'workflow_definitions',
   'relation_endpoints', 'asset_extraction_suggestions', 'evaluation_results', 'blind_reviews',
+  'topics', 'topic_task_links', 'topic_analysis_runs',
 ]) {
-  assert(serviceText.includes(`name: '${section}'`), `v2 资产包含新节 ${section}`);
+  assert(serviceText.includes(`name: '${section}'`), `资产包含新节 ${section}`);
 }
-assert(Object.keys(EXPORT_ONLY_SECTIONS).length >= 9 && serviceText.includes('拒绝静默丢字段'), '只导出留档的节登记 + 高版本明确拒绝');
+assert(Object.keys(EXPORT_ONLY_SECTIONS).length >= 12 && serviceText.includes('拒绝静默丢字段'), '只导出留档的节登记 + 高版本明确拒绝');
+for (const section of ['topics', 'topic_task_links', 'topic_analysis_runs']) {
+  assert(Object.keys(EXPORT_ONLY_SECTIONS).includes(section), `选题节 ${section} 仅留档不重建`);
+}
 assert(readFileSync(path.resolve(process.cwd(), 'lib/asset-package/import-report.ts'), 'utf8').includes('externalEndpoints'), '导入报告含跨项目外部端点分类');
-ok('边界：ASSET_VERSION=2，12 个新节与导入报告齐备');
+ok('边界：ASSET_VERSION=3，15 个新节与导入报告齐备');
 
 const client = new pg.Client({ connectionString: dbUrl });
 const owner = crypto.randomUUID();
@@ -277,13 +281,16 @@ try {
   const sourceWorks = (await client.query('select count(*)::int as n from works where project_id=$1', [projectA])).rows[0].n;
 
   const zip = await exportAssetPackage(owner, projectA);
-  assert(zip && zip.length > 0, 'v2 导出应产出 ZIP');
+  assert(zip && zip.length > 0, 'v3 导出应产出 ZIP');
   const entries = decodeZip(zip);
   const names = entries.map((entry) => entry.name.replace(/\.json$/, ''));
   const manifest = JSON.parse(entries.find((entry) => entry.name === 'manifest.json').data.toString());
-  assert(manifest.format === 'wengao-asset-v1' && manifest.version === 2, 'manifest 为 v2 且格式名不变');
+  assert(manifest.format === 'wengao-asset-v1' && manifest.version === 3, 'manifest 为 v3 且格式名不变');
   for (const section of ['writing_outputs', 'output_blocks', 'resolved_profile_snapshots', 'relation_endpoints', 'evaluation_results', 'blind_reviews', 'asset_extraction_suggestions']) {
-    assert(names.includes(section), `v2 包含 ${section} 节`);
+    assert(names.includes(section), `v3 包含 ${section} 节`);
+  }
+  for (const section of ['topics', 'topic_task_links', 'topic_analysis_runs']) {
+    assert(names.includes(section), `v3 包含选题节 ${section}`);
   }
   assert(!names.includes('style_preferences'), '项目包不夹带全局偏好');
   assert(manifest.externalEndpointCount >= 1, 'manifest 标记包外端点数');
@@ -291,22 +298,24 @@ try {
   assert(packageOutputs.length >= 2, '多输出一起导出');
   assert(packageOutputs.every((row) => row.ownerId === undefined), '新节不携带旧 owner id');
   assert(packageOutputs.every((row) => row.contentForm !== undefined && row.audience !== undefined), '输出分类与受众随包导出');
-  ok('v2 导出：12 节新数据、无全局偏好、无旧 owner id');
+  const packageTopics = JSON.parse(entries.find((entry) => entry.name === 'topics.json').data.toString());
+  assert(packageTopics.every((row) => row.ownerId === undefined && row.rawInput !== undefined), '选题节带原文但不带 owner id');
+  ok('v3 导出：15 节新数据、无全局偏好、无旧 owner id');
 
   const v2Pre = await preflightAssetPackage(zip, owner);
-  assert(v2Pre.result.ok === true && v2Pre.result.version === 2, 'v2 预检通过');
+  assert(v2Pre.result.ok === true && v2Pre.result.version === 3, 'v3 预检通过');
   assert(v2Pre.result.counts.writing_outputs >= 2, '预检计数正确');
   assert(v2Pre.result.report.skippedSections.some((row) => row.name === 'project_rules'), '预检报告列出被跳过的节');
-  ok('v2 预检：逐节计数 + 被跳过的节');
+  ok('v3 预检：逐节计数 + 被跳过的节');
 
   {
     const tampered = decodeZip(zip);
     const mf = tampered.find((entry) => entry.name === 'manifest.json');
     const obj = JSON.parse(mf.data.toString());
-    obj.version = 3;
+    obj.version = 4;
     mf.data = Buffer.from(JSON.stringify(obj), 'utf8');
     const bad = await preflightAssetPackage(encodeZip(tampered), owner);
-    assert(!bad.result.ok && bad.result.reason.includes('版本'), '高版本 v3 明确拒绝');
+    assert(!bad.result.ok && bad.result.reason.includes('版本'), '高版本 v4 明确拒绝');
     const beforeProjects = (await client.query('select count(*)::int as n from projects where owner_id=$1', [owner])).rows[0].n;
     const broken = decodeZip(zip);
     const blockEntry = broken.find((entry) => entry.name === 'output_blocks.json');
@@ -315,11 +324,11 @@ try {
     assert(!failedImport.ok, '数据节哈希不符时拒绝导入');
     const afterProjects = (await client.query('select count(*)::int as n from projects where owner_id=$1', [owner])).rows[0].n;
     assert(afterProjects === beforeProjects, '导入失败整体回滚，不留半成品');
-    ok('v2 失败路径：高版本拒绝 + 篡改包零新增项目');
+    ok('v3 失败路径：高版本拒绝 + 篡改包零新增项目');
   }
 
   const v2Import = await importAssetPackage(zip, owner);
-  assert(v2Import.ok === true, `v2 导入应成功：${v2Import.reason ?? ''}`);
+  assert(v2Import.ok === true, `v3 导入应成功：${v2Import.reason ?? ''}`);
   createdProjects.push(v2Import.projectId);
   {
     const outputs = await client.query(
@@ -421,7 +430,7 @@ try {
     ok('v1 兼容：旧包缺新节按空导入，报告逐条说明');
   }
 
-  console.log(`ALL PASS: P11.1 输出物边界 + P11.6 资产包 v2（PASS ${passed} / FAIL ${failed}）`);
+  console.log(`ALL PASS: P11.1 输出物边界 + P11.6/P12.6 资产包 v3（PASS ${passed} / FAIL ${failed}）`);
 } finally {
   const tables = [
     'blind_reviews', 'evaluation_results', 'asset_extraction_suggestions', 'tool_selections',

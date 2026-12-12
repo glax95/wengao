@@ -33,6 +33,9 @@ import {
   rules,
   toolDefinitions,
   toolSelections,
+  topicAnalysisRuns,
+  topics,
+  topicTaskLinks,
   works,
   workflowDefinitions,
   writingContextSnapshots,
@@ -43,18 +46,20 @@ import { ImportReportBuilder, type ImportReport } from './import-report';
 import { encodeZip, decodeZip, type ZipEntry } from './zip';
 
 /**
- * P8.6 项目资产包导出/导入；P11.6 升到 v2。
+ * P8.6 项目资产包导出/导入；P11.6 升到 v2，P12.6 升到 v3。
  * - 导出：ZIP 容器 + 版本化 manifest（格式版本/导出时间/项目 ID 映射/每节 SHA-256 与计数）；
  *   凭证字段只导出 hasCredential 布尔，绝不导出密钥明文或 SESSION/APP/BACKUP 密钥。
  * - 导入：先预检（版本/字段/引用/数量），再在单事务内创建新项目并重映射内部 ID；
  *   失败整体回滚，不留半成品；高版本格式明确拒绝（不静默丢字段）。
  * - P11.6 新增节：多输出、结构化块、Profile 与快照、规则适用范围、工具注册与选用、
  *   关系端点、待处理沉淀候选、评价结果与盲评。旧 v1 包仍可按空节导入。
+ * - P12.6 v3 新增节：topics / topic_task_links / topic_analysis_runs，只带「派生过本项目
+ *   任务」的选题及其打磨记录；Topic 是 owner 级，导入端不跨账号静默重建，只留档写报告。
  * - 导入报告逐条列出被跳过的节、ID 未映射行、来源待核验候选、凭证需重配警告与跨项目外部端点。
  */
 
 export const ASSET_FORMAT = 'wengao-asset-v1';
-export const ASSET_VERSION = 2;
+export const ASSET_VERSION = 3;
 const MANIFEST = 'manifest.json';
 
 type Row = Record<string, unknown>;
@@ -71,6 +76,9 @@ export const EXPORT_ONLY_SECTIONS: Record<string, string> = {
   ablation_provenance: '消融溯源仅导出留档，不随项目重建',
   ablation_conclusions: '规则结论仅导出留档，不随项目重建',
   writing_context_snapshots: '旧写作上下文快照指向旧素材 id，导入后不重建',
+  topics: '选题是作者级资产，跨账号不重建；原文/状态/来源仅留档，需作者手动确认后录入',
+  topic_task_links: '选题↔任务关系指向旧任务 id，导入后留档，不静默伪造关联',
+  topic_analysis_runs: '打磨历史含规则版本与提案快照，仅留档，不重建运行记录',
 };
 
 const CONTENT_FORMS = ['long_form', 'spoken_script', 'course', 'research_document'] as const;
@@ -163,6 +171,24 @@ export async function exportAssetPackage(ownerId: string, projectId: string): Pr
   ]);
 
   const outputIds = outputRows.map((row) => row.id);
+
+  // P12.6 v3：只导出「派生过本项目任务」的选题，避免把作者级选题库夹带进单个项目包。
+  const topicLinkRows = outputIds.length > 0
+    ? await db.select().from(topicTaskLinks)
+      .where(and(eq(topicTaskLinks.ownerId, ownerId), inArray(topicTaskLinks.outputId, outputIds)))
+    : [];
+  const topicIds = [...new Set(topicLinkRows.map((row) => row.topicId))];
+  const [topicRows, analysisRows] = await Promise.all([
+    topicIds.length > 0
+      ? db.select().from(topics)
+        .where(and(eq(topics.ownerId, ownerId), inArray(topics.id, topicIds)))
+      : Promise.resolve([]),
+    topicIds.length > 0
+      ? db.select().from(topicAnalysisRuns)
+        .where(and(eq(topicAnalysisRuns.ownerId, ownerId), inArray(topicAnalysisRuns.topicId, topicIds)))
+      : Promise.resolve([]),
+  ]);
+
   const selectionSnapshotIds = [...new Set(selectionRows.map((row) => row.snapshotId))];
   const ruleIds = [...new Set(projectRuleRows.map((row) => row.ruleId))];
   const ruleKeys = ownerRuleRows.filter((row) => ruleIds.includes(row.id)).map((row) => row.key);
@@ -291,6 +317,10 @@ export async function exportAssetPackage(ownerId: string, projectId: string): Pr
       }),
     },
     { name: 'blind_reviews', rows: blindReviewRows.map(stripOwner) },
+    // P12.6 v3：选题原文/结构化字段/状态/来源 + 派生关系 + 打磨历史，仅带本项目相关项。
+    { name: 'topics', rows: topicRows.map(stripOwner) },
+    { name: 'topic_task_links', rows: topicLinkRows.map(stripOwner) },
+    { name: 'topic_analysis_runs', rows: analysisRows.map(stripOwner) },
   ];
 
   const manifest = {
@@ -397,8 +427,8 @@ export async function preflightAssetPackage(
     report.skipSection(name, 0, reason);
   }
   if (version < ASSET_VERSION) {
-    report.note(`旧包 v${version}：缺 P11.6 新节，按空节导入；格式版本保持 ${ASSET_FORMAT} 以识别旧包`);
-    warnings.push('旧版资产包：P11 新表按空节处理，导入后不会凭空生成输出/评价/端点');
+    report.note(`旧包 v${version}：缺 P11.6/P12.6 新节，按空节导入；格式版本保持 ${ASSET_FORMAT} 以识别旧包`);
+    warnings.push('旧版资产包：P11/P12 新表按空节处理，导入后不会凭空生成输出/评价/端点/选题');
   }
   // 凭证警告是常驻项：包内永远不含密钥，导入后必须重新配置模型与知识源。
   report.credentialWarning('资产包不含任何密钥/凭证，导入后 LLM Key 与知识源凭证需重新配置');

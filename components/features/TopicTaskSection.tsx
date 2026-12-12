@@ -29,6 +29,8 @@ export function TopicTaskSection({
   const [form, setForm] = useState('long_form');
   const [purpose, setPurpose] = useState('share');
   const [channel, setChannel] = useState('general');
+  const [valuePromise, setValuePromise] = useState('');
+  const [callToAction, setCallToAction] = useState('');
   const [notice, setNotice] = useState('');
 
   async function createTask(event: FormEvent) {
@@ -39,7 +41,10 @@ export function TopicTaskSection({
       const res = await fetch(`/api/topics/${topicId}/tasks`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ projectId, title, contentForm: form, primaryPurpose: purpose, channelFamily: channel }),
+        body: JSON.stringify({
+          projectId, title, contentForm: form, primaryPurpose: purpose, channelFamily: channel,
+          valuePromise, callToAction,
+        }),
       });
       const result = await readJsonSafe<{ output?: { id: string; title: string }; error?: string }>(res);
       if (!result.ok) { setNotice(describeFailure(result)); return; }
@@ -85,6 +90,10 @@ export function TopicTaskSection({
           <label className="field">主要目的<select className="input" value={purpose} onChange={(e) => setPurpose(e.target.value)}>{PURPOSES.map((i) => <option key={i.id} value={i.id}>{i.label}</option>)}</select></label>
           <label className="field">渠道族<select className="input" value={channel} onChange={(e) => setChannel(e.target.value)}>{CHANNEL_FAMILIES.map((i) => <option key={i.id} value={i.id}>{i.label}</option>)}</select></label>
         </div>
+        {purpose === 'convert' && (<>
+          <label className="field">价值承诺<input className="input" value={valuePromise} onChange={(e) => setValuePromise(e.target.value)} required maxLength={1000} placeholder="读者按你说的做，能得到什么" /></label>
+          <label className="field">行动路径 CTA<input className="input" value={callToAction} onChange={(e) => setCallToAction(e.target.value)} required maxLength={1000} placeholder="希望他们下一步做什么" /></label>
+        </>)}
         <button type="submit" className="btn btn-quiet">从这个选题创建任务</button>
       </form>
       {notice && <p className="small" role="status">{notice}</p>}

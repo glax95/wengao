@@ -68,8 +68,8 @@ try {
     assert(zip && zip.length > 0, '导出应产出 ZIP');
     const entries = decodeZip(zip);
     const manifest = JSON.parse(entries.find((e) => e.name === 'manifest.json').data.toString());
-    // P11.6：格式名保持 wengao-asset-v1 以识别旧包，版本号升到 2；旧 v1 包仍能导入（见步骤 5b）。
-    assert(manifest.format === 'wengao-asset-v1' && manifest.version === ASSET_VERSION && ASSET_VERSION === 2, 'manifest 版本正确（v2）');
+    // P11.6 升 v2、P12.6 升 v3：格式名保持 wengao-asset-v1 以识别旧包；旧 v1/v2 包仍能导入（见步骤 5b）。
+    assert(manifest.format === 'wengao-asset-v1' && manifest.version === ASSET_VERSION && ASSET_VERSION === 3, 'manifest 版本正确（v3）');
     assert(manifest.sections.some((s) => s.name === 'chapter_versions'), 'manifest 含章节版本节');
     const allText = entries.map((e) => e.data.toString()).join('\n');
     assert(!allText.includes('sk-secret-credential'), '资产包不得含凭证明文');

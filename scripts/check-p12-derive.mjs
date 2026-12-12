@@ -80,7 +80,11 @@ try {
     );
   }
   const { rows: links } = await client.query('SELECT output_id, is_primary FROM topic_task_links WHERE topic_id=$1', [row.id]);
-  assert(links.length === 2 && links.filter((l) => l.is_primary).length === 1, '一个选题派生两个任务，只有一个主任务');
+  assert(links.length === 2, '一个选题派生两个任务可并存（0022 修正后）');
+  const { rows: primaryPerOutput } = await client.query(
+    'SELECT output_id, count(*)::int AS n FROM topic_task_links WHERE is_primary GROUP BY output_id',
+  );
+  assert(primaryPerOutput.every((r) => r.n === 1), '每个写作任务只有一个主选题');
   const { rows: foreignSight } = await client.query(
     'SELECT id FROM topic_task_links WHERE topic_id=$1 AND owner_id=$2', [row.id, other],
   );

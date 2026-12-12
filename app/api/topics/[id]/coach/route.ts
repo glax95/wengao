@@ -10,9 +10,10 @@ export const dynamic = 'force-dynamic';
 type Ctx = { params: Promise<{ id: string }> };
 
 /**
- * P12.2 选题打磨：默认确定性分析（规则 + 已填字段），不调模型、不编造。
- * 只有作者显式 useModel=true 且配置存在时接真实模型；模型失败返回明确原因，
- * 不把降级结果冒充 AI 输出。
+ * P12.2 选题打磨：确定性分析（规则 + 已填字段），当前不接模型、不编造。
+ * modelProposal 固定为 null，因此 source 恒为 deterministic；保留 source 分支
+ * 只为将来接模型时复用同一校验闸门。作者显式 applyToTopic 才写回，且只写
+ * 作者已确认的字段，建议只作运行记录，绝不冒充 AI 输出。
  */
 export async function POST(request: Request, { params }: Ctx) {
   const ownerId = await requireOwnerId();
@@ -42,6 +43,7 @@ export async function POST(request: Request, { params }: Ctx) {
       rules,
       promptVersion: source === 'model' ? 'p12.2-model-v1' : 'p12.2-deterministic-v1',
       modelName: source === 'model' ? 'pending' : '',
+      requireCoreQuestion: source === 'model',
     });
 
     // 作者显式确认字段后才写回选题卡；AI/确定性建议只作为运行记录，不改作者原文。
