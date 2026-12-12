@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { getProject, getChapters } from '@/lib/repo/writing';
 import { listMessages, listIdeaCards, ensureProjectRevision } from '@/lib/repo/conversation';
 import { saveContextSnapshot } from '@/lib/repo/agent-context';
+import { wrapUntrustedData } from '@/lib/agent/untrusted';
 import type { IdeaCardRow, MessageRow, WritingContextSnapshotRow } from '@/lib/db/schema';
 
 /**
@@ -178,20 +179,24 @@ export async function buildWritingContext(input: {
   const { confirmed, avoid, answeredAgentIds } = extractSignals(messages, excludedTargets);
   const openQuestions = extractOpenQuestions(messages, answeredAgentIds);
 
-  const fromCard = (c: IdeaCardRow): Sourced<string> => ({
-    value: clip(c.content),
-    source: c.source,
-    sourceId: c.id,
-  });
+  // 外部资料（knowledge/external）进入 Prompt 前加不可信边界；作者原话与 AI 推断保持原样。
+  const fromCard = (c: IdeaCardRow, untrusted = false): Sourced<string> => {
+    const value = clip(c.content);
+    return {
+      value: untrusted ? wrapUntrustedData({ kind: c.source, sourceRef: c.sourceRef || c.id, content: value }) : value,
+      source: c.source,
+      sourceId: c.id,
+    };
+  };
   // P7：excluded 卡一律不进起草；核心观点取 user + confirmed，AI 推断恒单列、不冒充作者观点。
   const active = cards.filter((c) => c.status !== 'excluded');
   // listIdeaCards 按创建时间倒序返回；这里 reverse 成正序，预算截断时先保留最早的核心观点。
-  const corePoints = active.filter((c) => c.source === 'user' || c.source === 'confirmed').reverse().map(fromCard);
-  const materials = active.filter((c) => c.source === 'knowledge' || c.source === 'external').reverse().map(fromCard);
+  const corePoints = active.filter((c) => c.source === 'user' || c.source === 'confirmed').reverse().map((c) => fromCard(c));
+  const materials = active.filter((c) => c.source === 'knowledge' || c.source === 'external').reverse().map((c) => fromCard(c, true));
   // AI 推断单列：只放 source=ai，绝不进 userWords/corePoints/confirmedPoints。
-  const aiInferences = active.filter((c) => c.source === 'ai').reverse().map(fromCard);
+  const aiInferences = active.filter((c) => c.source === 'ai').reverse().map((c) => fromCard(c));
   const counterEvidence = active.filter((c) => Boolean(c.counter)).reverse().map((c) => ({
-    value: clip(c.counter ?? ''),
+    value: wrapUntrustedData({ kind: c.source, sourceRef: c.sourceRef || c.id, content: clip(c.counter ?? '') }),
     source: c.source,
     sourceId: c.id,
   }));
@@ -229,7 +234,10 @@ export async function buildWritingContext(input: {
       source: m.source,
       sourceId: m.id,
     })),
-    retrieval: input.retrieval ?? [],
+    retrieval: (input.retrieval ?? []).map((item) => ({
+      ...item,
+      value: wrapUntrustedData({ kind: item.source, sourceRef: item.sourceId, content: item.value }),
+    })),
     driveLevel: revision.driveLevel,
     stageFromRevision: revision.stage,
     aiInferences,
@@ -317,6 +325,8 @@ export async function snapshotWritingContext(input: {
   supersedesId?: string | null;
   /** P6.1：复用编排层已组装好的同一份上下文，避免一轮内建两次导致起草与快照不一致、IO 翻倍 */
   context?: WritingContext | null;
+  /** P8.10：本快照归属的逻辑轮次，供 turnId 全链路联查 */
+  turnId?: string | undefined;
 }): Promise<{ context: WritingContext; snapshot: WritingContextSnapshotRow }> {
   const context = input.context ?? await buildWritingContext(input);
   const snapshot = await saveContextSnapshot({
@@ -326,6 +336,7 @@ export async function snapshotWritingContext(input: {
     contextHash: contextHash(context),
     supersedesId: input.supersedesId ?? null,
     payload: context as unknown as Record<string, unknown>,
+    turnId: input.turnId ?? null,
   });
   return { context, snapshot };
 }

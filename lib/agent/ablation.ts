@@ -4,6 +4,7 @@ import { invokeModel, invokeStatusOf } from '@/lib/llm/invoke';
 import { checkChapter } from '@/lib/standard/gates';
 import { filterDrafts } from '@/lib/coach/engine';
 import { containsFabricatedNumber } from '@/lib/agent/retrospective';
+import { untrustedSystemRule, wrapUntrustedData } from '@/lib/agent/untrusted';
 import type { EditorialRule } from '@/lib/standard/rules';
 import type { WorkMetricRow } from '@/lib/db/schema';
 
@@ -152,13 +153,19 @@ export async function generateVariant(input: {
     const idea = ideaById.get(id);
     if (!idea) return `[${i + 1}] id=${id}（未取到素材正文，不能作为依据）`;
     const origin = idea.sourceRef ? idea.sourceRef : '作者原话';
-    return `[${i + 1}] id=${id} (${idea.source}) ${idea.content.replace(/\s+/g, ' ').slice(0, 240)}（出处：${origin}）`;
+    const value = idea.content.replace(/\s+/g, ' ').slice(0, 240);
+    // 旁路也不能让外部资料直接挤进 user prompt：知识/外部来源放进不可信数据块。
+    const body = idea.source === 'knowledge' || idea.source === 'external'
+      ? wrapUntrustedData({ kind: idea.source, sourceRef: idea.sourceRef || id, content: value })
+      : value;
+    return `[${i + 1}] id=${id} (${idea.source}) ${body}（出处：${origin}）`;
   }).join('\n');
   const system = [
     '你是写作实验助手。基于同一份内容与素材生成一个对照版本，只关闭目标规则，其余主题、观点、素材与结构尽量不变。',
     '严禁新增素材里没有的事实、案例、数字、引用。不要写"实验证明"这类结论。',
     '末尾另起一行写 TRACE: 素材id,素材id（只填真正用到的；没有可用素材就写 TRACE: 无）。',
     `本次要关闭的规则：${input.design.ruleName}。假设：${input.design.hypothesis}`,
+    untrustedSystemRule(),
   ].join('\n');
   const user = [
     `原文标题：${input.chapter.title}`,

@@ -23,6 +23,7 @@ import { isConfigured, type LLMConfig } from '@/lib/llm/client';
 import { quotaStatus } from '@/lib/llm/quota';
 import { invokeModel } from '@/lib/llm/invoke';
 import { SOURCE_LABELS, type DriveLevel, type SourceKind } from '@/lib/agent/types';
+import { wrapUntrustedData } from '@/lib/agent/untrusted';
 import { isBareConfirmation, type WritingContext, type Sourced } from '@/lib/agent/writing-context';
 import type { IdeaCardRow, OutlineProposalChapter, WritingContextSnapshotRow } from '@/lib/db/schema';
 
@@ -69,6 +70,8 @@ export type HandlerContext = {
   context?: WritingContext | null;
   /** P6.1：resume 用「本轮写快照之前」读到的历史快照，不读自己刚写的恢复快照 */
   resumeSnapshot?: WritingContextSnapshotRow | null;
+  /** P8.10：本轮逻辑操作 id，透传到 llm_calls 审计供全链路联查 */
+  turnId?: string | undefined;
 };
 
 /** P7 六类思想对象标签与旧卡 tag 的回退映射（object_type 为 NULL 时按 tag 推断）。 */
@@ -287,8 +290,13 @@ export async function handleResearch(ctx: HandlerContext): Promise<HandlerResult
   }
 
   const lines = result.hits.map((hit, idx) => {
-    const counter = hit.counter ? `；反证：${hit.counter}` : '；未找到明确反证，请自行核验';
-    return `${idx + 1}. [${SOURCE_LABELS[hit.source]}] ${hit.content}${counter}（出处：${hit.sourceName}）`;
+    // 资料正文逐字保留在不可信边界块内；标签与出处仍在块外，便于作者核对。
+    const body = hit.wrappedContent
+      ?? wrapUntrustedData({ kind: hit.source, sourceRef: hit.sourceRef, content: hit.content });
+    const counter = hit.counter
+      ? `；反证：${wrapUntrustedData({ kind: hit.source, sourceRef: hit.sourceRef, content: hit.counter })}`
+      : '；未找到明确反证，请自行核验';
+    return `${idx + 1}. [${SOURCE_LABELS[hit.source]}] ${body}${counter}（出处：${hit.sourceName}）`;
   });
 
   return {
@@ -326,8 +334,11 @@ function parseDraft(text: string, validIds: Set<string>): { text: string; trace:
  */
 export function buildDraftPrompt(context: WritingContext, latestWords: string): string {
   const line = (item: Sourced<string>) => `[${item.sourceId}|${item.source}] ${item.value}`;
-  const section = (title: string, items: Sourced<string>[], empty = '（无）') =>
-    `${title}：\n${items.length > 0 ? items.map(line).join('\n') : empty}`;
+  // 知识/反证/检索是外部资料：保留原文，只在 user prompt 里加不可信数据边界。
+  const dataLine = (item: Sourced<string>) =>
+    `[${item.sourceId}|${item.source}] ${wrapUntrustedData({ kind: item.source, sourceRef: item.sourceId, content: item.value })}`;
+  const section = (title: string, items: Sourced<string>[], empty = '（无）', untrusted = false) =>
+    `${title}：\n${items.length > 0 ? items.map(untrusted ? dataLine : line).join('\n') : empty}`;
   const structure = context.structure.length > 0
     ? context.structure.map((c) => `第${c.chapterIdx}章《${c.title}》：${c.claim}（缺口：${c.gap || '未标注'}）`).join('\n')
     : '（无）';
@@ -341,11 +352,11 @@ export function buildDraftPrompt(context: WritingContext, latestWords: string): 
     section('作者原话', context.userWords),
     section('核心观点', context.corePoints),
     section('已确认观点', context.confirmedPoints),
-    section('知识素材（含出处编号）', context.materials),
-    section('反证', context.counterEvidence),
+    section('知识素材（含出处编号）', context.materials, '（无）', true),
+    section('反证', context.counterEvidence, '（无）', true),
     section('未决问题', context.openQuestions),
     section('避免表达', context.avoidExpressions),
-    section('检索结果', context.retrieval),
+    section('检索结果', context.retrieval, '（无）', true),
     `章节结构：\n${structure}`,
     `AI 推断（单独列示，不混入作者观点）：\n${aiInferences}`,
     `本轮作者的话：${latestWords}`,
@@ -407,6 +418,7 @@ ${authorCards.map((c, idx) => `[${idx + 1}] id=${c.id} (${c.source}) ${c.content
     ],
     signal: ctx.signal,
     fetchImpl: ctx.fetchImpl,
+    ...(ctx.turnId ? { turnId: ctx.turnId } : {}),
   });
 
   if (invoked.kind !== 'success') {

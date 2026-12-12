@@ -61,6 +61,7 @@
     "check:p8-assets": "node scripts/check-p8-assets.mjs",
     "check:p8-keys": "node scripts/check-p8-keys.mjs",
     "check:p8-ownership": "node scripts/check-p8-ownership.mjs",
+    "check:p8-untrusted": "node scripts/check-p8-untrusted.mjs",
     "keys:rotate": "node --env-file=.env.local scripts/rotate-encryption-key.mjs"
   },
   "dependencies": {

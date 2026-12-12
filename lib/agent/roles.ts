@@ -16,6 +16,7 @@ import {
   type DriveLevel,
   type SourceKind,
 } from '@/lib/agent/types';
+import { untrustedSystemRule } from '@/lib/agent/untrusted';
 
 export type AgentDefinition = {
   role: AgentRole;
@@ -113,7 +114,7 @@ export function availableAgents(level: DriveLevel): AgentDefinition[] {
 export function systemPromptFor(role: AgentRole, level: DriveLevel): string {
   const def = AGENT_DEFINITIONS[role];
   if (!levelAtLeast(level, def.minLevel)) {
-    return `${def.label}在当前驾驶等级（${level}）下不介入。`;
+    return `${def.label}在当前驾驶等级（${level}）下不介入。\n${untrustedSystemRule()}`;
   }
   const draftRule = def.canDraft && allowsDraft(level)
     ? '当前等级允许产出草稿，但每段必须带非空 trace。'
@@ -121,6 +122,7 @@ export function systemPromptFor(role: AgentRole, level: DriveLevel): string {
   return [
     `你是「${def.label}」。职责：${def.duty}`,
     ...SOURCE_DISCIPLINE,
+    untrustedSystemRule(),
     draftRule,
     ...def.principles.map((p, i) => `守${i + 1}：${p}`),
   ].join('\n');

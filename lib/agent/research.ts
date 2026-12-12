@@ -17,6 +17,7 @@
 import 'server-only';
 import { listKnowledgeSources, listIdeaCards, ownsProject } from '@/lib/repo/conversation';
 import type { SourceKind } from '@/lib/agent/types';
+import { wrapUntrustedData } from '@/lib/agent/untrusted';
 
 export type ResearchHit = {
   /** 只允许 knowledge / external：检索命中的是资料，不是作者原话或 AI 生成 */
@@ -26,6 +27,8 @@ export type ResearchHit = {
   sourceName: string;
   tag: string;
   content: string;
+  /** 资料回显用的不可信边界块；content 原文保持不变，供落库与去重使用 */
+  wrappedContent?: string | undefined;
   /** 本轮要支撑的论点，取自作者查询原文，不编造 */
   supports: string;
   /** 内容里显式标注的反证句；没有则空 */
@@ -91,6 +94,17 @@ function sourceKindFor(kind: string): ResearchHit['source'] {
   return kind === 'api' ? 'external' : 'knowledge';
 }
 
+/** 命中摘要的不可信包装：来源四项齐全才包装，原始 content 保持逐字不变。 */
+function wrappedSummary(hit: {
+  source: string;
+  sourceRef: string;
+  sourceName: string;
+  content: string;
+}): string | undefined {
+  if (!hit.source || !hit.sourceRef || !hit.sourceName || !hit.content) return undefined;
+  return wrapUntrustedData({ kind: hit.source, sourceRef: hit.sourceRef, content: hit.content });
+}
+
 /**
  * 按查询检索某项目的知识源。只读启用状态的知识源，且按 ownerId 归属隔离。
  */
@@ -126,12 +140,17 @@ export async function searchKnowledge(
       const lower = passage.toLowerCase();
       const score = tokens.reduce((n, t) => n + (lower.includes(t) ? 1 : 0), 0);
       if (score === 0) continue;
-      hits.push({
-        source: sourceKindFor(source.kind),
+      const summary = {
+        source: sourceKindFor(source.kind) as ResearchHit['source'],
         sourceRef: source.id,
         sourceName: source.name,
-        tag: 'evidence',
         content: passage.slice(0, 240),
+      };
+      const wrapped = wrappedSummary(summary);
+      hits.push({
+        ...summary,
+        ...(wrapped ? { wrappedContent: wrapped } : {}),
+        tag: 'evidence',
         supports,
         counter: extractCounter(passage),
         score,
@@ -146,12 +165,17 @@ export async function searchKnowledge(
     const lower = card.content.toLowerCase();
     const score = tokens.reduce((n, t) => n + (lower.includes(t) ? 1 : 0), 0);
     if (score === 0) continue;
-    hits.push({
-      source: card.source,
+    const summary = {
+      source: card.source as ResearchHit['source'],
       sourceRef: card.sourceRef || card.id,
       sourceName: card.sourceRef ? '知识卡片' : '已存素材',
-      tag: card.tag,
       content: card.content.slice(0, 240),
+    };
+    const wrapped = wrappedSummary(summary);
+    hits.push({
+      ...summary,
+      ...(wrapped ? { wrappedContent: wrapped } : {}),
+      tag: card.tag,
       supports,
       counter: card.counter,
       score,
