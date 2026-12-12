@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   boolean,
   check,
+  date,
   index,
   integer,
   jsonb,
@@ -1718,3 +1719,136 @@ export const topicRecommendations = pgTable(
 
 export type TopicDiscoveryRunRow = typeof topicDiscoveryRuns.$inferSelect;
 export type TopicRecommendationRow = typeof topicRecommendations.$inferSelect;
+
+// ---- P13 持续记录与写作习惯系统（0023_p13_daily.sql）----
+
+/** owner 级设置：时区与低压力提醒（默认关闭）。 */
+export const userSettings = pgTable('user_settings', {
+  ownerId: uuid('owner_id').primaryKey(),
+  timezone: text('timezone').notNull().default('Asia/Shanghai'),
+  reminderEnabled: boolean('reminder_enabled').notNull().default(false),
+  reminderTime: text('reminder_time').notNull().default('20:00'),
+  reminderPausedUntil: timestamp('reminder_paused_until', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+/** 每日一笔：rawInput 原文权威不可覆盖；local_date 为创建时本地日期，不随设置变化。 */
+export const dailyEntries = pgTable(
+  'daily_entries',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    requestKey: text('request_key').notNull(),
+    rawInput: text('raw_input').notNull(),
+    currentText: text('current_text').notNull(),
+    timezoneLabel: text('timezone_label').notNull(),
+    localDate: date('local_date').notNull(),
+    backfilled: boolean('backfilled').notNull().default(false),
+    entryType: text('entry_type').notNull().default(''),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('daily_entries_owner_request_unique').on(t.ownerId, t.requestKey),
+    index('daily_entries_owner_date_idx').on(t.ownerId, t.localDate),
+    index('daily_entries_owner_created_idx').on(t.ownerId, t.createdAt),
+    check('daily_entries_type_check', sql`${t.entryType} in ('','idea','question','experience','observation','learning','writing_progress','other')`),
+  ],
+);
+
+/** 编辑历史：每次改动留快照，不覆盖原文。 */
+export const dailyEntryEdits = pgTable(
+  'daily_entry_edits',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    entryId: uuid('entry_id').notNull().references(() => dailyEntries.id, { onDelete: 'cascade' }),
+    textSnapshot: text('text_snapshot').notNull(),
+    editedAt: timestamp('edited_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('daily_entry_edits_owner_entry_idx').on(t.ownerId, t.entryId, t.editedAt)],
+);
+
+/** 显式关联：解除只删关联行，不删两端对象。 */
+export const dailyEntryRelations = pgTable(
+  'daily_entry_relations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    entryId: uuid('entry_id').notNull().references(() => dailyEntries.id, { onDelete: 'cascade' }),
+    targetKind: text('target_kind').notNull(),
+    targetId: uuid('target_id').notNull(),
+    relationNote: text('relation_note').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('daily_entry_relations_unique').on(t.ownerId, t.entryId, t.targetKind, t.targetId),
+    index('daily_entry_relations_owner_target_idx').on(t.ownerId, t.targetKind, t.targetId),
+    check('daily_entry_relations_kind_check', sql`${t.targetKind} in ('topic','idea_card','writing_task','knowledge_source','daily_entry')`),
+  ],
+);
+
+/** 独立活动事件；entry_created 每条 Entry 唯一（部分唯一索引见迁移）。 */
+export const habitActivities = pgTable(
+  'habit_activities',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    activityType: text('activity_type').notNull(),
+    entryId: uuid('entry_id'),
+    targetKind: text('target_kind').notNull().default(''),
+    targetId: uuid('target_id'),
+    localDate: date('local_date').notNull(),
+    timezoneLabel: text('timezone_label').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('habit_activities_owner_date_idx').on(t.ownerId, t.localDate),
+    check('habit_activities_type_check', sql`${t.activityType} in ('entry_created','writing_progress','weekly_review_completed')`),
+  ],
+);
+
+/** P13.3 AI 整理运行：原文与派生分离，状态明确。 */
+export const dailyEntryAiRuns = pgTable(
+  'daily_entry_ai_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    entryId: uuid('entry_id').notNull().references(() => dailyEntries.id, { onDelete: 'cascade' }),
+    status: text('status').notNull().default('done'),
+    summary: text('summary').notNull().default(''),
+    inferredType: text('inferred_type').notNull().default(''),
+    suggestions: jsonb('suggestions').$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    sourceKind: text('source_kind').notNull().default('deterministic'),
+    promptVersion: text('prompt_version').notNull().default(''),
+    modelName: text('model_name').notNull().default(''),
+    errorKind: text('error_kind').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('daily_entry_ai_runs_owner_entry_idx').on(t.ownerId, t.entryId, t.createdAt)],
+);
+
+/** P13.4 每周回顾：requestKey 幂等，highlights 每条带来源可展开。 */
+export const weeklyReviews = pgTable(
+  'weekly_reviews',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    weekStart: date('week_start').notNull(),
+    weekEnd: date('week_end').notNull(),
+    version: integer('version').notNull().default(1),
+    requestKey: text('request_key').notNull(),
+    highlights: jsonb('highlights').$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    sourceEntryIds: jsonb('source_entry_ids').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    insufficient: boolean('insufficient').notNull().default(false),
+    sourceKind: text('source_kind').notNull().default('deterministic'),
+    promptVersion: text('prompt_version').notNull().default(''),
+    modelName: text('model_name').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex('weekly_reviews_owner_key_unique').on(t.ownerId, t.requestKey)],
+);
+
+export type DailyEntryRow = typeof dailyEntries.$inferSelect;
+export type HabitActivityRow = typeof habitActivities.$inferSelect;

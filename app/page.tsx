@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { EDITORIAL_RULES } from '@/lib/standard/rules';
 import { TopicCapture } from '@/components/features/TopicCapture';
 import { FirstVisitGuide } from '@/components/features/FirstVisitGuide';
+import { DailyCapture } from '@/components/features/DailyCapture';
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3000';
 
@@ -144,6 +145,19 @@ export default function HomePage() {
       <p className="inst-caption">WENGAO://HOME — QUESTIONS, NOT SENTENCES</p>
 
       <FirstVisitGuide />
+
+      <section className="inst-section" aria-labelledby="daily-title">
+        <div className="inst-section-head">
+          <span className="inst-k">SECTION 00 / EVERY DAY</span>
+          <h2 id="daily-title">今天，留下一笔。</h2>
+          <p>一个想法、一件经历、一个问题，都可以。一句话也算一次完整的成功。</p>
+        </div>
+        <DailyCapture compact />
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
+          <Link className="inst-btn" href="/journal">看看我的记录 →</Link>
+          <Link className="inst-btn inst-btn-ghost" href="/journal/weekly">生成每周回顾 →</Link>
+        </div>
+      </section>
 
       <section className="inst-section" aria-labelledby="topics-title">
         <div className="inst-section-head">

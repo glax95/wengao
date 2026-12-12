@@ -14,6 +14,8 @@
     "db:migrate": "node --env-file=.env.local scripts/migrate.mjs",
     "db:migrate:p11": "node --env-file=.env.local scripts/p11-migrate.mjs",
     "db:migrate:p12": "node --env-file=.env.local scripts/p12-migrate.mjs",
+    "db:migrate:p13": "node --env-file=.env.local scripts/p13-migrate.mjs",
+    "check:p13-daily": "node --env-file=.env.local scripts/check-p13-daily.mjs",
     "db:reset": "node --env-file=.env.local scripts/migrate.mjs --reset",
     "check": "python3 scripts/check_standards.py . --multi-agent",
     "check:win": "python scripts\\check_standards.py . --multi-agent",
