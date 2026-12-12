@@ -1572,3 +1572,65 @@ export const blindReviews = pgTable(
 export type EvaluationRubricRow = typeof evaluationRubrics.$inferSelect;
 export type EvaluationResultRow = typeof evaluationResults.$inferSelect;
 export type BlindReviewRow = typeof blindReviews.$inferSelect;
+
+// ---- P12 选题发现与创作引导（0018_p12_topics.sql）----
+
+/** 选题：owner 级，raw_input 原文不可被 AI 覆盖；archived_at 为软删除态。 */
+export const topics = pgTable(
+  'topics',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    rawInput: text('raw_input').notNull(),
+    title: text('title').notNull().default(''),
+    summary: text('summary').notNull().default(''),
+    coreQuestion: text('core_question').notNull().default(''),
+    coreAngle: text('core_angle').notNull().default(''),
+    intendedAudience: text('intended_audience').notNull().default(''),
+    valueProposition: text('value_proposition').notNull().default(''),
+    /** inbox | developing | selected | in_progress | paused | archived */
+    status: text('status').notNull().default('inbox'),
+    primaryPurpose: text('primary_purpose'),
+    suggestedContentForms: text('suggested_content_forms').array().notNull().default(sql`'{}'::text[]`),
+    suggestedChannels: text('suggested_channels').array().notNull().default(sql`'{}'::text[]`),
+    /** manual_capture | personal_knowledge | knowledge_gap | work_derivative | user_prompted | external_research */
+    sourceType: text('source_type').notNull().default('manual_capture'),
+    sourceRefs: jsonb('source_refs').$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    evidenceGaps: text('evidence_gaps').array().notNull().default(sql`'{}'::text[]`),
+    ownerConfirmedFields: text('owner_confirmed_fields').array().notNull().default(sql`'{}'::text[]`),
+    dedupeHash: text('dedupe_hash').notNull().default(''),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('topics_owner_status_idx').on(t.ownerId, t.status),
+    index('topics_owner_updated_idx').on(t.ownerId, t.updatedAt),
+    check(
+      'topics_status_check',
+      sql`${t.status} in ('inbox','developing','selected','in_progress','paused','archived')`,
+    ),
+  ],
+);
+
+/** 选题 ↔ 写作任务：一个选题多个任务、一个任务一个主选题（is_primary 唯一）。 */
+export const topicTaskLinks = pgTable(
+  'topic_task_links',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    topicId: uuid('topic_id').notNull(),
+    outputId: uuid('output_id').notNull(),
+    isPrimary: boolean('is_primary').notNull().default(false),
+    sourceSnapshot: jsonb('source_snapshot').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('topic_task_links_topic_output_unique').on(t.topicId, t.outputId),
+    uniqueIndex('topic_task_links_one_primary').on(t.topicId).where(sql`${t.isPrimary}`),
+    index('topic_task_links_owner_idx').on(t.ownerId, t.outputId),
+  ],
+);
+
+export type TopicRow = typeof topics.$inferSelect;
+export type TopicTaskLinkRow = typeof topicTaskLinks.$inferSelect;

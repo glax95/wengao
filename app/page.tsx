@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { EDITORIAL_RULES } from '@/lib/standard/rules';
+import { TopicCapture } from '@/components/features/TopicCapture';
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3000';
 
@@ -140,6 +141,19 @@ export default function HomePage() {
       </section>
 
       <p className="inst-caption">WENGAO://HOME — QUESTIONS, NOT SENTENCES</p>
+
+      <section className="inst-section" aria-labelledby="topics-title">
+        <div className="inst-section-head">
+          <span className="inst-k">SECTION 01B / FROM AN IDEA</span>
+          <h2 id="topics-title">先有想法，再有稿子。</h2>
+          <p>不用一开始就想好写什么。记一句，后面再慢慢打磨；也可以让 AI 从你已有的想法里发现选题。</p>
+        </div>
+        <TopicCapture compact />
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
+          <Link className="inst-btn" href="/topics">打开选题库 →</Link>
+          <Link className="inst-btn inst-btn-ghost" href="/studio/new">我已有明确任务，直接创作 →</Link>
+        </div>
+      </section>
 
       <section className="inst-section" aria-labelledby="steps-title">
         <div className="inst-section-head">

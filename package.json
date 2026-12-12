@@ -13,6 +13,7 @@
     "db:dev": "node scripts/dev-db.mjs",
     "db:migrate": "node --env-file=.env.local scripts/migrate.mjs",
     "db:migrate:p11": "node --env-file=.env.local scripts/p11-migrate.mjs",
+    "db:migrate:p12": "node --env-file=.env.local scripts/p12-migrate.mjs",
     "db:reset": "node --env-file=.env.local scripts/migrate.mjs --reset",
     "check": "python3 scripts/check_standards.py . --multi-agent",
     "check:win": "python scripts\\check_standards.py . --multi-agent",
@@ -84,6 +85,7 @@
     "check:p11-assets": "node scripts/check-p11-assets.mjs",
     "check:p11-personal-package": "node scripts/check-p11-personal-package.mjs",
     "check:p11-eval": "node scripts/check-p11-eval.mjs",
+    "check:p12-topics": "node --env-file=.env.local scripts/check-p12-topics.mjs",
     "keys:rotate": "node --env-file=.env.local scripts/rotate-encryption-key.mjs"
   },
   "dependencies": {

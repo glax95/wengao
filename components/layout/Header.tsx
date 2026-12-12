@@ -19,6 +19,9 @@ export function Header() {
         </Link>
         <span className="brand-sub">写作工作台</span>
         <nav className="nav" aria-label="主导航">
+          <Link href="/topics" className="nav-hide" data-active={active('/topics')}>
+            选题库
+          </Link>
           <Link href="/standards" className="nav-hide" data-active={active('/standards')}>
             写作标准
           </Link>
