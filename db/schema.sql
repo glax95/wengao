@@ -178,10 +178,34 @@ CREATE TABLE IF NOT EXISTS knowledge_sources (
   credential text NOT NULL DEFAULT '',
   content text NOT NULL DEFAULT '',
   enabled boolean NOT NULL DEFAULT true,
+  -- registered | synced | failed | needs_auth；没有真实抓取就只能停在 registered
+  sync_status text NOT NULL DEFAULT 'registered',
+  sync_error text NOT NULL DEFAULT '',
+  last_synced_at timestamptz,
+  source_time timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS knowledge_sources_owner_idx ON knowledge_sources (owner_id);
 CREATE INDEX IF NOT EXISTS knowledge_sources_project_idx ON knowledge_sources (project_id);
+
+-- 知识源分块：BM25 检索的最小单位，逐块指回知识源 id
+CREATE TABLE IF NOT EXISTS knowledge_chunks (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  source_id uuid NOT NULL,
+  owner_id uuid NOT NULL,
+  project_id uuid,
+  chunk_index integer NOT NULL,
+  content text NOT NULL,
+  content_hash text NOT NULL,
+  token_count integer NOT NULL DEFAULT 0,
+  source_time timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS knowledge_chunks_source_chunk_unique
+  ON knowledge_chunks (source_id, chunk_index);
+CREATE INDEX IF NOT EXISTS knowledge_chunks_owner_idx ON knowledge_chunks (owner_id);
+CREATE INDEX IF NOT EXISTS knowledge_chunks_project_idx ON knowledge_chunks (project_id);
 
 -- 写作 DNA 画像
 CREATE TABLE IF NOT EXISTS style_profiles (

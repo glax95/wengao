@@ -324,11 +324,42 @@ export const knowledgeSources = pgTable(
     content: text('content').notNull().default(''),
     /** 是否启用 */
     enabled: boolean('enabled').notNull().default(true),
+    /** registered | synced | failed | needs_auth；没有真实抓取就只能停在 registered */
+    syncStatus: text('sync_status').notNull().default('registered'),
+    /** 同步失败摘要；不写凭证明文 */
+    syncError: text('sync_error').notNull().default(''),
+    lastSyncedAt: timestamp('last_synced_at', { withTimezone: true }),
+    /** 资料本身的发布时间，不等同于落库时间 */
+    sourceTime: timestamp('source_time', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
     index('knowledge_sources_owner_idx').on(t.ownerId),
     index('knowledge_sources_project_idx').on(t.projectId),
+  ],
+);
+
+/** 知识源分块：BM25 检索的最小单位，逐块指回知识源 id。 */
+export const knowledgeChunks = pgTable(
+  'knowledge_chunks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    sourceId: uuid('source_id').notNull(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id'),
+    chunkIndex: integer('chunk_index').notNull(),
+    content: text('content').notNull(),
+    contentHash: text('content_hash').notNull(),
+    tokenCount: integer('token_count').notNull().default(0),
+    /** 资料本身的发布时间，可为空 */
+    sourceTime: timestamp('source_time', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('knowledge_chunks_source_chunk_unique').on(t.sourceId, t.chunkIndex),
+    index('knowledge_chunks_owner_idx').on(t.ownerId),
+    index('knowledge_chunks_project_idx').on(t.projectId),
   ],
 );
 
@@ -857,7 +888,17 @@ export type MessageRow = typeof messages.$inferSelect;
 export type AgentTaskRow = typeof agentTasks.$inferSelect;
 export type IdeaCardRow = typeof ideaCards.$inferSelect;
 export type OutlineProposalRow = typeof outlineProposals.$inferSelect;
-export type KnowledgeSourceRow = typeof knowledgeSources.$inferSelect;
+/** 完整行（含 P9 同步字段），供直接读表使用。 */
+export type KnowledgeSourceFullRow = typeof knowledgeSources.$inferSelect;
+/**
+ * 兼容旧仓储的安全行形状：listKnowledgeSources 显式 select 的列集不含 P9 同步字段，
+ * 保持该导出类型不变可避免旧调用方误以为安全视图已经下发同步状态。
+ */
+export type KnowledgeSourceRow = Omit<
+  KnowledgeSourceFullRow,
+  'syncStatus' | 'syncError' | 'lastSyncedAt' | 'sourceTime'
+>;
+export type KnowledgeChunkRow = typeof knowledgeChunks.$inferSelect;
 export type StyleProfileRow = typeof styleProfiles.$inferSelect;
 export type WorkRow = typeof works.$inferSelect;
 export type WorkMetricRow = typeof workMetrics.$inferSelect;

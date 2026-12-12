@@ -63,6 +63,7 @@
     "check:p8-ownership": "node scripts/check-p8-ownership.mjs",
     "check:p8-untrusted": "node scripts/check-p8-untrusted.mjs",
     "check:p8-trace": "node scripts/check-p8-trace.mjs",
+    "check:p9-search": "node scripts/check-p9-search.mjs",
     "keys:rotate": "node --env-file=.env.local scripts/rotate-encryption-key.mjs"
   },
   "dependencies": {
