@@ -1851,4 +1851,5 @@ export const weeklyReviews = pgTable(
 );
 
 export type DailyEntryRow = typeof dailyEntries.$inferSelect;
+export type WeeklyReviewRow = typeof weeklyReviews.$inferSelect;
 export type HabitActivityRow = typeof habitActivities.$inferSelect;
