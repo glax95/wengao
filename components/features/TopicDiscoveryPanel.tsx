@@ -74,7 +74,7 @@ export function TopicDiscoveryPanel() {
   }
 
   return (
-    <section className="card card-tight" style={{ padding: 16, display: 'grid', gap: 12 }} aria-labelledby="topic-discover-title">
+    <section id="discover" className="card card-tight" style={{ padding: 16, display: 'grid', gap: 12 }} aria-labelledby="topic-discover-title">
       <div>
         <p className="eyebrow">DISCOVER / 从你的资料里发现</p>
         <h2 id="topic-discover-title" style={{ fontSize: 18, marginTop: 6 }}>帮我发现选题</h2>

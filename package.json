@@ -89,6 +89,7 @@
     "check:p12-rubric": "node --env-file=.env.local scripts/check-p12-rubric.mjs",
     "check:p12-discovery": "node --env-file=.env.local scripts/check-p12-discovery.mjs",
     "check:p12-derive": "node --env-file=.env.local scripts/check-p12-derive.mjs",
+    "check:p12-help": "node scripts/check-p12-help.mjs",
     "keys:rotate": "node --env-file=.env.local scripts/rotate-encryption-key.mjs"
   },
   "dependencies": {

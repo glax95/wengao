@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { EDITORIAL_RULES } from '@/lib/standard/rules';
 import { TopicCapture } from '@/components/features/TopicCapture';
+import { FirstVisitGuide } from '@/components/features/FirstVisitGuide';
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3000';
 
@@ -141,6 +142,8 @@ export default function HomePage() {
       </section>
 
       <p className="inst-caption">WENGAO://HOME — QUESTIONS, NOT SENTENCES</p>
+
+      <FirstVisitGuide />
 
       <section className="inst-section" aria-labelledby="topics-title">
         <div className="inst-section-head">

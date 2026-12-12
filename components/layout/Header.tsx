@@ -25,6 +25,9 @@ export function Header() {
           <Link href="/standards" className="nav-hide" data-active={active('/standards')}>
             写作标准
           </Link>
+          <Link href="/help" className="nav-hide" data-active={active('/help')}>
+            帮助与指南
+          </Link>
           <Link href="/about" className="nav-hide" data-active={active('/about')}>
             关于问稿
           </Link>

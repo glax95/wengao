@@ -5,6 +5,7 @@ import { countTopicsByStatus } from '@/lib/repo/topics';
 import { topicStatusLabel, MAIN_LIST_STATUSES } from '@/lib/p12/topic-status';
 import { TopicCapture } from '@/components/features/TopicCapture';
 import { TopicDiscoveryPanel } from '@/components/features/TopicDiscoveryPanel';
+import { ContextHelp } from '@/components/features/ContextHelp';
 import { TopicList, type TopicView } from '@/components/features/TopicList';
 import { ToolPageHeader } from '@/components/features/ToolPageHeader';
 
@@ -43,6 +44,10 @@ export default async function TopicsPage() {
           </span>
         ))}
       </div>
+      <ContextHelp id="topics-status" title="选题状态">
+        待整理、打磨中、已入选、创作中、暂缓是五个工作分组；归档默认不显示。
+        想法记录与正式写作是两件事，随手记一句不会启动任何创作任务。
+      </ContextHelp>
       <TopicCapture />
       <TopicDiscoveryPanel />
       <TopicList initialTopics={topics} />
