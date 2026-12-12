@@ -1115,6 +1115,8 @@ export const writingOutputs = pgTable(
     archivedAt: timestamp('archived_at', { withTimezone: true }),
     /** 仅当前展示指针；历史快照由 output_blocks 与实验独立引用 */
     latestResolvedProfileId: uuid('latest_resolved_profile_id'),
+    /** P12.4 主选题指针（可空）；旧作品与直接创作的任务保持 NULL。 */
+    primaryTopicId: uuid('primary_topic_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },

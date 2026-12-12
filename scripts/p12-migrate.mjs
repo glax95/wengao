@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 
-const VERSIONS = ['0018_p12_topics', '0019_p12_topic_analysis', '0020_p12_discovery'];
+const VERSIONS = ['0018_p12_topics', '0019_p12_topic_analysis', '0020_p12_discovery', '0021_p12_topic_tasks'];
 const checksumOf = (text) => createHash('sha256').update(text).digest('hex');
 
 /** 接受已连接的 pg.Client，逐版本事务应用当前存在的 P12 追加迁移。 */

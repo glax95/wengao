@@ -5,6 +5,7 @@ import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { describeFailure, readJsonSafe } from '@/lib/http/read-json-safe';
 import { topicStatusLabel } from '@/lib/p12/topic-status';
+import { TopicTaskSection } from '@/components/features/TopicTaskSection';
 
 type TopicDetail = {
   id: string;
@@ -36,12 +37,21 @@ const FIELDS: { key: Field; label: string; rows: number }[] = [
 ];
 
 /** P12.1 选题详情：原文置顶不可编辑，结构化字段逐步补全并显式确认。 */
+type DerivedTask = {
+  id: string; title: string; contentForm: string; primaryPurpose: string; channelFamily: string;
+  workflowStatus: string; confirmedFields: string[]; projectId?: string | undefined;
+};
+
 export function TopicDetailPanel({
   topic,
   possibleDuplicates,
+  projects,
+  tasks,
 }: {
   topic: TopicDetail;
   possibleDuplicates: { id: string; title: string; rawInput: string }[];
+  projects: { id: string; title: string }[];
+  tasks: DerivedTask[];
 }) {
   const router = useRouter();
   const [values, setValues] = useState<Record<Field, string>>({
@@ -151,6 +161,8 @@ export function TopicDetailPanel({
         </div>
         {notice && <p className="small" role="status">{notice}</p>}
       </form>
+
+      <TopicTaskSection topicId={topic.id} initialTasks={tasks} projects={projects} />
 
       <section className="card card-tight" style={{ padding: 16, display: 'grid', gap: 10 }}>
         <p className="eyebrow">COACH / 选题打磨</p>

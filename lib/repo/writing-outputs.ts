@@ -107,11 +107,13 @@ export type CreateWritingOutputInput = {
 };
 
 /** 输出 + 首版 Profile + 首版快照必须在同一事务里落地，供创建与导入共用。 */
-async function insertWritingOutputInTx(
+/** P12.4 供选题派生复用；topicId 可选，直接创作保持 NULL。 */
+export async function insertWritingOutputInTx(
   tx: Transaction,
   ownerId: string,
   input: CreateWritingOutputInput,
   profile: WritingTaskProfile = parseWritingTaskProfile(input.profile),
+  topicId: string | null = null,
 ): Promise<WritingOutputDetail> {
   const [output] = await tx
     .insert(writingOutputs)
@@ -128,6 +130,7 @@ async function insertWritingOutputInTx(
       audience: profile.audience,
       taskConstraints: profile.constraints,
       workflowStatus: input.workflowStatus ?? 'draft',
+      ...(topicId ? { primaryTopicId: topicId } : {}),
     })
     .returning();
   if (!output) throw new Error('写作输出写入失败：数据库没有返回记录');
