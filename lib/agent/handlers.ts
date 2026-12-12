@@ -25,6 +25,13 @@ import { invokeModel } from '@/lib/llm/invoke';
 import { SOURCE_LABELS, type DriveLevel, type SourceKind } from '@/lib/agent/types';
 import { wrapUntrustedData } from '@/lib/agent/untrusted';
 import { isBareConfirmation, type WritingContext, type Sourced } from '@/lib/agent/writing-context';
+import { contextQuestions } from '@/lib/coach/context-questions';
+import { recentQuestionKeys, saveCandidateQuestion } from '@/lib/repo/coach-questions';
+import { buildDraftTaskSpec, DRAFT_PROMPT_VERSION, renderTaskSpec } from '@/lib/agent/draft-spec';
+import { checkDraft } from '@/lib/agent/draft-check';
+import type { DraftCheckReport } from '@/lib/agent/draft-check';
+import { modelReviewChapter } from '@/lib/agent/review-ai';
+import { addReviewComment } from '@/lib/repo/review-comments';
 import type { IdeaCardRow, OutlineProposalChapter, WritingContextSnapshotRow } from '@/lib/db/schema';
 
 export type HandlerResult = {
@@ -54,6 +61,10 @@ export type HandlerResult = {
   degradeReason?: string;
   /** 仅写作编辑成功起草时为 true；决定编排层是否套用草稿的 trace 硬闸门 */
   isDraft?: boolean;
+  /** P9.4：起草后六维确定性检查报告（建议，不自动覆盖原文） */
+  draftCheck?: DraftCheckReport | undefined;
+  /** P9.4：本轮起草任务说明的 Prompt 版本，供回归对比 */
+  promptVersion?: string | undefined;
 };
 
 export type HandlerContext = {
@@ -100,37 +111,81 @@ function objectTypeOf(card: IdeaCardRow): string {
 /* --------------------------- 思想教练 --------------------------- */
 
 /**
- * 观点捕捉：作者原话一字不改存进素材卡，再用题库追问一句。
- * 追问不调用模型——题库是确定性底座，模型没接入也能继续采访。
+ * 观点捕捉（P9.1）：作者原话一字不改存进素材卡，再追问一个最有价值的问题。
+ * 追问优先由当前 WritingContext 驱动（引用具体上下文、说明提出原因），候选落库并标记来源；
+ * 模型可用时把候选润色得更贴上下文，模型不可用时诚实降级为规则追问，不冒充 AI 生成。
+ * 候选问题不是作者观点，必须作者确认后才成为 confirmed 思想对象。
  */
 export async function handleCapture(ctx: HandlerContext): Promise<HandlerResult> {
   const tag = inferTag(ctx.text);
-  // 追问基于本工作台自己的素材卡：旧 interviews 表是旧七标签流程的，
-  // Q5 下不回填也不作为新工作台的追问依据，否则 seed/已答标签恒空、永远问同一题。
   const cards = await listIdeaCards(ctx.ownerId, ctx.projectId);
-  const answeredTags = cards.map((c) => c.tag).filter((t): t is QuestionTag =>
-    QUESTION_BANK.some((q) => q.tag === t),
-  );
-  // 已问过的问题文本没有单独落库；seed 随素材卡数递增，题库按 tag 轮转，
-  // 配合 answeredTags 优先补未答类型，不会每次停在同一句。
-  const [question] = pickInterviewQuestions({
-    answeredTags,
-    askedTexts: [],
-    count: 1,
-    seed: cards.length,
-  });
-  const followUp = question ? followUpFor(question, ctx.text) : null;
-  const ask = followUp ?? question?.text ?? '这件事里，哪一个细节是你亲眼见到的？说一个具体的人和时间。';
 
-  // P7：纯确认短句（对/确认/可以…）不是观点，由 extractSignals 关联成确认卡，
-  // 这里绝不能再落一条 content="对" 的 user 卡冒充作者观点、污染起草上下文。
+  // P7：纯确认短句不是观点，不落 user 卡、不追问新问题，避免污染起草上下文。
   const bareConfirm = isBareConfirmation(ctx.text);
+
+  // P9.1：确定性候选——引用当前上下文的具体片段，绝不臆造经历。
+  const contextCandidates = ctx.context ? contextQuestions(ctx.context, 3) : [];
+  const asked = await recentQuestionKeys(ctx.ownerId, ctx.projectId).catch(() => new Set<string>());
+  const candidate = contextCandidates.find((q) => !asked.has(q.dedupeKey));
+
+  let ask: string;
+  let degraded = false;
+  let degradeReason: string | undefined;
+  // 回复消息来源始终是 ai（主编/教练的话）；规则 vs 模型用 sourceKind 标记落候选表，不混进消息来源。
+  let questionSource: 'ai' | 'rule' = 'rule';
+
+  if (candidate) {
+    // 模型可用时润色候选（仍只引用原片段，不新增事实）；失败则退回原候选文本。
+    if (isConfigured(ctx.config) && ctx.config) {
+      const invoked = await invokeModel({
+        ownerId: ctx.ownerId, projectId: ctx.projectId, purpose: 'coach-question',
+        promptVersion: 'coach-v1-p9',
+        config: ctx.config,
+        messages: [
+          { role: 'system', content: '你是思想教练。把下面的问题改写成一个更自然、更短的追问。只能使用问题里出现的事实，不得新增作者经历或案例；只输出改写后的问题本身，不要解释。' },
+          { role: 'user', content: candidate.text },
+        ],
+        signal: ctx.signal, fetchImpl: ctx.fetchImpl,
+        ...(ctx.turnId ? { turnId: ctx.turnId } : {}),
+      });
+      if (invoked.kind === 'success' && invoked.text.trim()) {
+        ask = invoked.text.trim();
+        questionSource = 'ai';
+      } else {
+        ask = candidate.text;
+        degraded = true;
+        degradeReason = '模型润色失败，使用规则追问';
+      }
+    } else {
+      ask = candidate.text;
+      degraded = true;
+      degradeReason = '规则追问（模型未接入）';
+    }
+    // 候选落库供作者确认/拒绝；落库失败不阻断主对话。
+    await saveCandidateQuestion({
+      ownerId: ctx.ownerId, projectId: ctx.projectId, candidate, source: questionSource,
+      ...(ctx.turnId ? { turnId: ctx.turnId } : {}),
+    }).catch(() => undefined);
+  } else {
+    // 没有上下文候选（如首轮无观点）时退回固定题库，明确标为规则追问。
+    const answeredTags = cards.map((c) => c.tag).filter((t): t is QuestionTag =>
+      QUESTION_BANK.some((q) => q.tag === t),
+    );
+    const [question] = pickInterviewQuestions({ answeredTags, askedTexts: [], count: 1, seed: cards.length });
+    const followUp = question ? followUpFor(question, ctx.text) : null;
+    ask = followUp ?? question?.text ?? '这件事里，哪一个细节是你亲眼见到的？说一个具体的人和时间。';
+    degraded = true;
+    degradeReason = '规则追问（题库）';
+  }
+
   return {
     content: bareConfirm
       ? `好，记下你的确认。追问一句：${ask}`
       : `记下了。追问一句：${ask}`,
     source: 'ai',
     trace: [],
+    degraded,
+    ...(degradeReason ? { degradeReason } : {}),
     newCards: bareConfirm ? [] : [{ tag, content: ctx.text.trim(), source: 'user', sourceRef: 'chat' }],
   };
 }
@@ -138,9 +193,10 @@ export async function handleCapture(ctx: HandlerContext): Promise<HandlerResult>
 /* --------------------------- 结构编辑 --------------------------- */
 
 /**
- * P7 框架：基于已确认思想对象（作者亲口/确认且未排除）提议章节，
- * 每条指回具体思想对象 id，提议落 outline_proposals；用户确认前不建正式章节。
- * 无思想对象时如实返回提示、不写空提议行。
+ * P9.2 结构编辑：基于已确认思想对象提议「有主线、有论证任务」的章节结构。
+ * 有模型时生成论证结构并经 Zod 校验；无模型/校验失败降级到确定性分组，明确标记，
+ * 绝不伪造作者观点。每章指向来源思想对象，无来源标「待补充」；反例/限制条件不丢弃。
+ * 大纲仍先作为提议落 outline_proposals，作者确认前不建正式章节。
  */
 export async function handleOutline(ctx: HandlerContext): Promise<HandlerResult> {
   const cards = await listIdeaCards(ctx.ownerId, ctx.projectId);
@@ -154,40 +210,101 @@ export async function handleOutline(ctx: HandlerContext): Promise<HandlerResult>
       trace: [],
     };
   }
-  const groups = new Map<string, IdeaCardRow[]>();
-  for (const card of thoughts) {
-    const type = objectTypeOf(card);
-    const key = OBJECT_TYPE_LABELS[type] ?? type;
-    groups.set(key, [...(groups.get(key) ?? []), card]);
+
+  const validIds = new Set(thoughts.map((c) => c.id));
+  let chapters: OutlineProposalChapter[];
+  let mainline = '';
+  let degraded = false;
+  let degradeReason: string | undefined;
+
+  const outline = await buildArgumentOutline(ctx, thoughts).catch(() => null);
+  if (outline) {
+    // 服务端二次校验：sourceRefs 必须指向真实思想对象，剔除伪造/越权 id。
+    chapters = outline.chapters.map((ch, idx) => {
+      const refs = ch.sourceRefs.filter((r) => validIds.has(r));
+      const roleTag = `【${ch.argumentRole}】`;
+      const task = ch.argumentTask ? ` 论证任务：${ch.argumentTask}` : '';
+      const gapNote = refs.length === 0 ? '待补充：本章没有来源思想对象，不能视作作者观点' : ch.gap;
+      return {
+        idx: idx + 1,
+        title: ch.title,
+        claim: `${roleTag}${ch.claim}${task}`.slice(0, 300),
+        gap: gapNote,
+        sourceRef: refs[0] ?? '',
+        sourceRefs: refs,
+      };
+    });
+    mainline = outline.mainline;
+    if (outline.gaps.length > 0) {
+      chapters[chapters.length - 1] = {
+        ...chapters[chapters.length - 1]!,
+        gap: `${chapters[chapters.length - 1]!.gap}；论证链缺口：${outline.gaps.join('；')}`.slice(0, 500),
+      };
+    }
+  } else {
+    // 确定性降级：按 objectType 分组，保留反例/边界独立成章，不静默丢弃。
+    const groups = new Map<string, IdeaCardRow[]>();
+    for (const card of thoughts) {
+      const type = objectTypeOf(card);
+      const key = OBJECT_TYPE_LABELS[type] ?? type;
+      groups.set(key, [...(groups.get(key) ?? []), card]);
+    }
+    chapters = [...groups.entries()].map(([label, items], idx) => {
+      const ids = items.map((c) => c.id);
+      return {
+        idx: idx + 1,
+        title: label,
+        claim: (items[0]?.content ?? '').replace(/\s+/g, ' ').slice(0, 60),
+        gap: items.length > 1 ? '缺一条能推翻它的反证' : '缺具体经历或出处',
+        sourceRef: ids[0] ?? '',
+        sourceRefs: ids,
+      };
+    });
+    degraded = true;
+    degradeReason = isConfigured(ctx.config) ? '论证结构校验未通过，使用确定性分组' : '规则分组（模型未接入）';
   }
-  const chapters: OutlineProposalChapter[] = [...groups.entries()].map(([label, items], idx) => {
-    const ids = items.map((c) => c.id);
-    return {
-      idx: idx + 1,
-      title: label,
-      claim: (items[0]?.content ?? '').replace(/\s+/g, ' ').slice(0, 60),
-      gap: items.length > 1 ? '缺一条能推翻它的反证' : '缺具体经历或出处',
-      sourceRef: ids[0] ?? '',
-      sourceRefs: ids,
-    };
-  });
+
   await saveOutlineProposal({
     ownerId: ctx.ownerId,
     projectId: ctx.projectId,
     chapters,
-    frameworkName: '思想框架',
-    frameworkParts: chapters.map((c) => c.title),
+    frameworkName: mainline ? '论证主线' : '思想框架',
+    frameworkParts: mainline ? [mainline, ...chapters.map((c) => c.title)] : chapters.map((c) => c.title),
   });
 
   const lines = chapters.map((c) =>
     `${c.idx}. ${c.title}：${c.claim.slice(0, 34)}${c.sourceRefs.length > 1 ? `（另有 ${c.sourceRefs.length - 1} 条）` : ''}`,
   );
   return {
-    content: `按你已经说过/确认过的 ${thoughts.length} 条思想对象，先提议这 ${chapters.length} 章：\n${lines.join('\n')}\n这只是提议，还没有生成正式章节；你可以在大纲页改标题、论点与顺序后再确认。`,
+    content: `${mainline ? `论证主线：${mainline}\n` : ''}按你已经说过/确认过的 ${thoughts.length} 条思想对象，先提议这 ${chapters.length} 章：\n${lines.join('\n')}\n这只是提议，还没有生成正式章节；你可以在大纲页改标题、论点与顺序后再确认。`,
     source: 'ai',
     trace: thoughts.map((c) => c.id),
+    degraded,
+    ...(degradeReason ? { degradeReason } : {}),
     proposedOutline: chapters,
   };
+}
+
+/** 有模型时生成论证结构，Zod 校验后返回；无模型返回 null 走确定性降级。 */
+async function buildArgumentOutline(ctx: HandlerContext, thoughts: IdeaCardRow[]) {
+  if (!isConfigured(ctx.config) || !ctx.config) return null;
+  const material = thoughts.map((c, i) =>
+    `[${i + 1}] id=${c.id} 类别=${objectTypeOf(c)} ${c.content.replace(/\s+/g, ' ').slice(0, 120)}${c.counter ? ` 反证：${c.counter.slice(0, 80)}` : ''}`,
+  ).join('\n');
+  const invoked = await invokeModel({
+    ownerId: ctx.ownerId, projectId: ctx.projectId, purpose: 'outline-structure',
+    promptVersion: 'outline-v1-p9',
+    config: ctx.config,
+    messages: [
+      { role: 'system', content: '你是结构编辑。把思想对象组织成有主线的论证结构：识别主张/理由/证据/案例/反例/限制/结论，说明每章论证任务与章节关系。每章 sourceRefs 只能引用给定 id，不得编造；反例与限制条件不得丢弃；论证不足时指出缺口而不是补造事实。只输出 JSON：{mainline, chapters:[{idx,title,claim,gap,argumentRole,relationToPrev,sourceRefs,argumentTask}], gaps:[]}。' },
+      { role: 'user', content: `作者目标读者：${ctx.context?.goal.reader ?? '普通读者'}\n思想对象：\n${material}\n本轮作者的话：${ctx.text}` },
+    ],
+    signal: ctx.signal, fetchImpl: ctx.fetchImpl,
+    ...(ctx.turnId ? { turnId: ctx.turnId } : {}),
+  });
+  if (invoked.kind !== 'success') return null;
+  const { parseArgumentOutline } = await import('@/lib/agent/outline-schema');
+  return parseArgumentOutline(invoked.text);
 }
 
 /* --------------------------- 批判编辑 --------------------------- */
@@ -246,11 +363,35 @@ export async function handleReview(ctx: HandlerContext): Promise<HandlerResult> 
     trace.push(chapter.id);
     if (report.failCount === 0) {
       lines.push(`第 ${chapter.idx} 章：机械检测无未过项，仍需你去审校页逐条签字。`);
-      continue;
+    } else {
+      const failed = report.items.filter((i) => i.level === 'fail').map((i) => i.label);
+      lines.push(`第 ${chapter.idx} 章未过：${failed.join('、')}。${brief.next}`);
     }
-    const failed = report.items.filter((i) => i.level === 'fail').map((i) => i.label);
-    lines.push(`第 ${chapter.idx} 章未过：${failed.join('、')}。${brief.next}`);
     for (const mark of brief.marks.slice(0, 2)) trace.push(mark.ruleId);
+
+    // P9.5：模型审查作为增强，逐条意见落库（source=ai），与确定性门禁分开保存。
+    // 无配置/调用失败不阻断门禁结论；不把模型个人偏好伪装成客观错误（见 review-ai.ts）。
+    if (isConfigured(ctx.config) && ctx.config) {
+      const opinions = await modelReviewChapter({
+        ownerId: ctx.ownerId, projectId: ctx.projectId, chapterId: chapter.id,
+        chapterTitle: chapter.title, chapterBody: chapter.body, level: ctx.level,
+        config: ctx.config, signal: ctx.signal, fetchImpl: ctx.fetchImpl,
+        ...(ctx.turnId ? { turnId: ctx.turnId } : {}),
+      }).catch(() => []);
+      for (const op of opinions) {
+        await addReviewComment({
+          ownerId: ctx.ownerId, projectId: ctx.projectId, chapterId: chapter.id,
+          quote: op.quote,
+          offset: chapter.body.indexOf(op.quote),
+          length: op.quote.length,
+          category: op.category,
+          text: op.text,
+          source: 'ai',
+          ...(ctx.turnId ? { turnId: ctx.turnId } : {}),
+        }).catch(() => undefined);
+      }
+      if (opinions.length > 0) lines.push(`第 ${chapter.idx} 章另有 ${opinions.length} 条模型审查意见，已在审校记录里等你逐条处置。`);
+    }
   }
 
   const content = lines.length > 0
@@ -395,9 +536,11 @@ export async function handleDraft(ctx: HandlerContext): Promise<HandlerResult> {
   if (!config) {
     return { content: '模型未配置。', source: 'ai', trace: [], degraded: true, degradeReason: '模型未配置' };
   }
-  // P6.1：优先使用编排层组装好的统一上下文；旧调用方没传时保留原降级组装，不伪造证据。
-  const userPrompt = ctx.context
-    ? buildDraftPrompt(ctx.context, ctx.text)
+  // P9.4：有统一上下文时生成结构化写作任务说明（必保项/禁用事实/篇幅偏好显式列出）；
+  // 旧调用方没传上下文时保留原降级组装，不伪造证据。
+  const taskSpec = ctx.context ? buildDraftTaskSpec(ctx.context) : null;
+  const userPrompt = taskSpec
+    ? `${renderTaskSpec(taskSpec)}\n\n本轮作者的话：${ctx.text}`
     : `下面是作者亲口说的素材，按编号引用。请把它们连成一段 300–600 字的文章草稿。
 规则：只使用素材里出现的事实，不新增案例、数字、引用；写明哪一节用了哪条素材。
 末尾另起一行写 TRACE: 素材id,素材id（只填真正用到的）。
@@ -411,6 +554,7 @@ ${authorCards.map((c, idx) => `[${idx + 1}] id=${c.id} (${c.source}) ${c.content
     ownerId: ctx.ownerId,
     projectId: ctx.projectId,
     purpose: 'draft',
+    promptVersion: DRAFT_PROMPT_VERSION,
     config,
     messages: [
       { role: 'system', content: systemPromptFor('writing-editor', ctx.level) },
@@ -445,7 +589,17 @@ ${authorCards.map((c, idx) => `[${idx + 1}] id=${c.id} (${c.source}) ${c.content
       degradeReason: '草稿无有效 trace',
     };
   }
-  return { content: parsed.text, source: 'ai', trace: parsed.trace, isDraft: true };
+  // P9.4：起草后六维确定性检查。TRACE 可追溯性与思想忠实度分别报告，不给总分；
+  // 检查只作为建议返回给作者，绝不自动覆盖原文。
+  const draftCheck = taskSpec ? checkDraft(parsed.text, parsed.trace, taskSpec) : undefined;
+  return {
+    content: parsed.text,
+    source: 'ai',
+    trace: parsed.trace,
+    isDraft: true,
+    ...(draftCheck ? { draftCheck } : {}),
+    ...(taskSpec ? { promptVersion: taskSpec.promptVersion } : {}),
+  };
 }
 
 /* --------------------------- 继续刚才 --------------------------- */

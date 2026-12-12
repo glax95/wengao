@@ -11,6 +11,8 @@ import {
 } from '@/lib/llm/client';
 import { commitReservation, consumeQuota, refundReservation } from '@/lib/llm/quota';
 import { recordLlmCall } from '@/lib/repo/agent-context';
+import { tokensFromUsage } from '@/lib/agent/cost';
+import { roleForPurpose } from '@/lib/agent/roles';
 
 /**
  * P6-2 统一模型调用：占用额度 → 有限重试 → 逐次审计 → 成功/失败退还。
@@ -77,6 +79,10 @@ export type InvokeInput = {
   params?: Record<string, unknown>;
   /** P8.10：本调用归属的逻辑轮次，写入审计供 turnId 联查 */
   turnId?: string;
+  /** P9.6：发起调用的 Agent 角色；未知用途不传，不冒充角色 */
+  agentRole?: string;
+  /** P9.6：Prompt/任务说明版本，供回归对比 */
+  promptVersion?: string;
 };
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -94,6 +100,8 @@ export async function invokeModel(input: InvokeInput): Promise<InvokeResult> {
     promptHash: hash,
     params: input.params ?? {},
     taskId: input.taskId ?? null,
+    agentRole: input.agentRole ?? roleForPurpose(input.purpose),
+    ...(input.promptVersion ? { promptVersion: input.promptVersion } : {}),
   };
   let activeReservationId: string | null = null;
   const withAuditLinks = () => ({
@@ -176,6 +184,7 @@ export async function invokeModel(input: InvokeInput): Promise<InvokeResult> {
         status: 'success',
         errorKind: null,
         usage: result.usage ? (result.usage as unknown as Record<string, unknown>) : null,
+        tokenEstimate: tokensFromUsage(result.usage as unknown as Record<string, unknown> | undefined),
         latencyMs: Date.now() - started,
         attempt,
       }).catch(() => undefined);

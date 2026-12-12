@@ -721,11 +721,18 @@ export const llmCalls = pgTable(
     reservationId: uuid('reservation_id'),
     /** P8.10：本调用归属的逻辑轮次 */
     turnId: uuid('turn_id'),
+    /** P9.6：发起本次调用的 Agent 角色；旧行为空 */
+    agentRole: text('agent_role'),
+    /** P9.6：Prompt/任务说明版本，供回归对比 */
+    promptVersion: text('prompt_version'),
+    /** P9.6：token 用量估算，不是金额（无可信价格表不编造费用） */
+    tokenEstimate: integer('token_estimate').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
     index('llm_calls_owner_project_idx').on(t.ownerId, t.projectId),
     index('llm_calls_task_idx').on(t.taskId),
+    index('llm_calls_role_idx').on(t.ownerId, t.agentRole, t.createdAt),
   ],
 );
 
@@ -898,6 +905,70 @@ export type KnowledgeSourceRow = Omit<
   KnowledgeSourceFullRow,
   'syncStatus' | 'syncError' | 'lastSyncedAt' | 'sourceTime'
 >;
+/**
+ * P9.1 思想教练候选问题：模型候选与作者确认分离。
+ * 候选不自动成为作者观点，作者确认后才落 idea_cards。
+ */
+export const coachQuestions = pgTable(
+  'coach_questions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    text: text('text').notNull(),
+    contextRefs: jsonb('context_refs').$type<unknown>().notNull().default(sql`'[]'::jsonb`),
+    reason: text('reason').notNull().default(''),
+    /** ai=模型候选 / rule=确定性降级题库 */
+    source: text('source').notNull().default('rule'),
+    /** pending | confirmed | rejected | expired */
+    status: text('status').notNull().default('pending'),
+    confirmedCardId: uuid('confirmed_card_id'),
+    dedupeKey: text('dedupe_key').notNull().default(''),
+    turnId: uuid('turn_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('coach_questions_owner_project_idx').on(t.ownerId, t.projectId),
+    index('coach_questions_status_idx').on(t.projectId, t.status),
+    index('coach_questions_dedupe_idx').on(t.ownerId, t.projectId, t.dedupeKey),
+  ],
+);
+
+/**
+ * P9.5 批判编辑审查意见：句段定位 + 分类 + 作者处置，与确定性门禁分开保存。
+ */
+export const reviewComments = pgTable(
+  'review_comments',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    chapterId: uuid('chapter_id'),
+    segmentOffset: integer('segment_offset'),
+    segmentLength: integer('segment_length'),
+    quote: text('quote').notNull().default(''),
+    /** fact/evidence/logic/expression/preference */
+    category: text('category').notNull(),
+    /** rule=确定性门禁 / ai=模型审查 */
+    source: text('source').notNull(),
+    text: text('text').notNull(),
+    /** pending/accepted/rejected/deferred */
+    decision: text('decision').notNull().default('pending'),
+    rejectReason: text('reject_reason').notNull().default(''),
+    turnId: uuid('turn_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index('review_comments_owner_project_idx').on(t.ownerId, t.projectId),
+    index('review_comments_chapter_idx').on(t.projectId, t.chapterId),
+    index('review_comments_decision_idx').on(t.projectId, t.decision),
+  ],
+);
+
+export type ReviewCommentRow = typeof reviewComments.$inferSelect;
+export type CoachQuestionRow = typeof coachQuestions.$inferSelect;
 export type KnowledgeChunkRow = typeof knowledgeChunks.$inferSelect;
 export type StyleProfileRow = typeof styleProfiles.$inferSelect;
 export type WorkRow = typeof works.$inferSelect;

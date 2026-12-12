@@ -207,6 +207,26 @@ CREATE UNIQUE INDEX IF NOT EXISTS knowledge_chunks_source_chunk_unique
 CREATE INDEX IF NOT EXISTS knowledge_chunks_owner_idx ON knowledge_chunks (owner_id);
 CREATE INDEX IF NOT EXISTS knowledge_chunks_project_idx ON knowledge_chunks (project_id);
 
+-- P9.1 思想教练候选问题（模型候选与作者确认分离）
+CREATE TABLE IF NOT EXISTS coach_questions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL,
+  project_id uuid NOT NULL,
+  text text NOT NULL,
+  context_refs jsonb NOT NULL DEFAULT '[]'::jsonb,
+  reason text NOT NULL DEFAULT '',
+  source text NOT NULL DEFAULT 'rule',
+  status text NOT NULL DEFAULT 'pending',
+  confirmed_card_id uuid,
+  dedupe_key text NOT NULL DEFAULT '',
+  turn_id uuid,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS coach_questions_owner_project_idx ON coach_questions (owner_id, project_id);
+CREATE INDEX IF NOT EXISTS coach_questions_status_idx ON coach_questions (project_id, status);
+CREATE INDEX IF NOT EXISTS coach_questions_dedupe_idx ON coach_questions (owner_id, project_id, dedupe_key);
+
 -- 写作 DNA 画像
 CREATE TABLE IF NOT EXISTS style_profiles (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -366,3 +386,31 @@ CREATE TABLE IF NOT EXISTS rule_preferences (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (project_id, rule_id, owner_id)
 );
+
+-- P9.5 批判编辑审查意见（与确定性门禁分开保存）
+CREATE TABLE IF NOT EXISTS review_comments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id uuid NOT NULL,
+  project_id uuid NOT NULL,
+  chapter_id uuid,
+  segment_offset integer,
+  segment_length integer,
+  quote text NOT NULL DEFAULT '',
+  category text NOT NULL,
+  source text NOT NULL,
+  text text NOT NULL,
+  decision text NOT NULL DEFAULT 'pending',
+  reject_reason text NOT NULL DEFAULT '',
+  turn_id uuid,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS review_comments_owner_project_idx ON review_comments (owner_id, project_id);
+CREATE INDEX IF NOT EXISTS review_comments_chapter_idx ON review_comments (project_id, chapter_id);
+CREATE INDEX IF NOT EXISTS review_comments_decision_idx ON review_comments (project_id, decision);
+
+-- P9.6：角色成本治理（纯追加，旧行默认值为空/0）
+ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS agent_role text;
+ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS prompt_version text;
+ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS token_estimate integer NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS llm_calls_role_idx ON llm_calls (owner_id, agent_role, created_at);

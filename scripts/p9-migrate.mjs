@@ -1,5 +1,5 @@
 /**
- * P9 自包含迁移助手：只应用 P9 自己的追加迁移（0009_p9_coach、0010_p9_search）。
+ * P9 自包含迁移助手：只应用 P9 自己的追加迁移（0009_p9_coach ~ 0012_p9_cost）。
  * 不跑全量 migrate，绝不触碰 0001-0008，也绝不修改已存在迁移记录行的 checksum。
  * 已应用且 checksum 一致则跳过；不一致立即停止。
  */
@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 
-const VERSIONS = ['0009_p9_coach', '0010_p9_search'];
+const VERSIONS = ['0009_p9_coach', '0010_p9_search', '0011_p9_review', '0012_p9_cost'];
 const checksumOf = (text) => createHash('sha256').update(text).digest('hex');
 
 /** 供测试脚本 import：接受一个已连接的 pg.Client，应用 P9 追加迁移。 */
@@ -50,7 +50,7 @@ if (process.argv[1] && import.meta.url.endsWith(path.basename(process.argv[1])))
   await client.connect();
   try {
     await applyP9Migrations(client);
-    console.log('[p9-migrate] 0009/0010 已就位');
+    console.log('[p9-migrate] 0009/0010/0011/0012 已就位');
   } finally {
     await client.end();
   }

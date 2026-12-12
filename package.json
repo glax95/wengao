@@ -64,6 +64,11 @@
     "check:p8-untrusted": "node scripts/check-p8-untrusted.mjs",
     "check:p8-trace": "node scripts/check-p8-trace.mjs",
     "check:p9-search": "node scripts/check-p9-search.mjs",
+    "check:p9-coach": "node scripts/check-p9-coach.mjs",
+    "check:p9-outline": "node scripts/check-p9-outline.mjs",
+    "check:p9-draft": "node scripts/check-p9-draft.mjs",
+    "check:p9-review": "node scripts/check-p9-review.mjs",
+    "check:p9-cost": "node scripts/check-p9-cost.mjs",
     "keys:rotate": "node --env-file=.env.local scripts/rotate-encryption-key.mjs"
   },
   "dependencies": {

@@ -132,3 +132,131 @@ export function systemPromptFor(role: AgentRole, level: DriveLevel): string {
 export function isValidSource(source: string): source is SourceKind {
   return source === 'user' || source === 'confirmed' || source === 'knowledge' || source === 'external' || source === 'ai';
 }
+
+/* ------------------------ P9.6 角色调用契约与成本预算 ------------------------ */
+
+export type RoleTrigger =
+  | 'default' | 'capture' | 'research' | 'outline' | 'draft' | 'review' | 'retrospective' | 'ablation-diff';
+
+export type AgentRoleContract = {
+  role: AgentRole;
+  /** 输入/输出 Schema 的稳定名称，供 handler 与测试共同引用 */
+  inputSchema: string;
+  outputSchema: string;
+  triggers: RoleTrigger[];
+  /** 什么条件才值得调模型；确定性可完成的角色 modelCapable=false */
+  modelCapable: boolean;
+  callCondition: string;
+  /** 模型不可用时的诚实降级；不得冒充模型产出 */
+  fallback: string;
+  budget: { maxCallsPerTurn: number; maxTokens: number };
+};
+
+/**
+ * 六角色调用契约。模型只在需要理解/推理/生成的角色上启用；
+ * 主编负责编排、研究员负责确定性检索，二者不额外消耗模型调用。
+ * 预算是「每逻辑轮次」上限，不是全项目上限。
+ */
+export const ROLE_CONTRACTS: Record<AgentRole, AgentRoleContract> = {
+  'editor-in-chief': {
+    role: 'editor-in-chief',
+    inputSchema: 'WritingContext|编排状态',
+    outputSchema: 'TurnResult',
+    triggers: ['default'],
+    modelCapable: false,
+    callCondition: '主编是唯一默认对话对象；编排与下一步指派由确定性逻辑完成。',
+    fallback: '确定性编排，不产出模型正文，不冒充其他角色。',
+    budget: { maxCallsPerTurn: 0, maxTokens: 0 },
+  },
+  'thought-coach': {
+    role: 'thought-coach',
+    inputSchema: 'WritingContext + 作者原话 + 近期候选去重键',
+    outputSchema: 'CandidateQuestion[]（kind/text/contextRefs/reason/dedupeKey）',
+    triggers: ['capture'],
+    modelCapable: true,
+    callCondition: '仅在有具体上下文候选且模型已配置时润色一个问题；候选须作者确认才落思想卡。',
+    fallback: '确定性规则追问，明确标注规则来源，不冒充模型推理。',
+    budget: { maxCallsPerTurn: 1, maxTokens: 800 },
+  },
+  researcher: {
+    role: 'researcher',
+    inputSchema: '检索查询 + owner 范围',
+    outputSchema: 'SearchHit[]（来源/原文/命中方式/相关度依据）',
+    triggers: ['research'],
+    modelCapable: false,
+    callCondition: '检索由 BM25/关键词与来源元数据确定性完成，不为「Agent 化」多调模型。',
+    fallback: '返回确定性命中与命中方式；无命中如实说明，不伪造引用。',
+    budget: { maxCallsPerTurn: 0, maxTokens: 0 },
+  },
+  'structure-editor': {
+    role: 'structure-editor',
+    inputSchema: '思想对象列表 + 目标读者 + 论证缺口',
+    outputSchema: 'ArgumentOutline（Zod 校验，含 sourceRefs/gaps）',
+    triggers: ['outline'],
+    modelCapable: true,
+    callCondition: '有可组织的思想对象且模型已配置时才生成结构提议，输出必须过 Schema 校验。',
+    fallback: '确定性分组并标记降级，不伪造论证关系；仍保持先提议后确认。',
+    budget: { maxCallsPerTurn: 1, maxTokens: 1200 },
+  },
+  'writing-editor': {
+    role: 'writing-editor',
+    inputSchema: 'DraftTaskSpec（目标/必保原话/来源/边界/禁止补充）',
+    outputSchema: '草稿正文 + 非空 TRACE + promptVersion',
+    triggers: ['draft'],
+    modelCapable: true,
+    callCondition: '仅在允许起草的驾驶等级且有可追溯素材时调用； Revision 轮次上限 1。',
+    fallback: '不落库并说明原因，不把降级说明伪装成草稿。',
+    budget: { maxCallsPerTurn: 1, maxTokens: 2500 },
+  },
+  'critical-editor': {
+    role: 'critical-editor',
+    inputSchema: '章节正文 + 确定性门禁结果 + 驾驶等级',
+    outputSchema: 'ReviewComment[] / 评价 JSON（句段定位 + 分类）',
+    triggers: ['review', 'retrospective', 'ablation-diff'],
+    modelCapable: true,
+    callCondition: '确定性门禁先跑；模型只补隐含假设/论证跳跃/反方遗漏等非确定性判断。',
+    fallback: '保留门禁结论并标注模型未参与，不伪造模型意见。',
+    budget: { maxCallsPerTurn: 2, maxTokens: 1500 },
+  },
+};
+
+/** purpose → 角色；未知用途回主编（不触发额外模型调用），不猜角色。 */
+const PURPOSE_ROLE: Record<string, AgentRole> = {
+  capture: 'thought-coach',
+  'coach-question': 'thought-coach',
+  research: 'researcher',
+  outline: 'structure-editor',
+  'outline-structure': 'structure-editor',
+  draft: 'writing-editor',
+  review: 'critical-editor',
+  'review-model': 'critical-editor',
+  retrospective: 'critical-editor',
+  'ablation-diff': 'critical-editor',
+};
+
+/** 用途 → 角色映射；未登记的用途回主编，避免模型被未知任务误触发。 */
+export function roleForPurpose(purpose: string): AgentRole {
+  return PURPOSE_ROLE[purpose] ?? 'editor-in-chief';
+}
+
+export type ModelCallDecision = {
+  purpose: string;
+  configured: boolean;
+  level: DriveLevel;
+  /** 是否有可引用的具体上下文/素材；空素材不调模型 */
+  hasMaterial: boolean;
+  /** 本逻辑轮次该角色已调用次数 */
+  callsUsedThisTurn?: number;
+};
+
+/**
+ * 调用前门禁：确定性优先，主编/研究员一律不额外调模型。
+ * 这是纯函数，测试可用注入计数验证「无关任务零调用」。
+ */
+export function shouldInvokeModel(input: ModelCallDecision): boolean {
+  const role = roleForPurpose(input.purpose);
+  const contract = ROLE_CONTRACTS[role];
+  if (!contract.modelCapable || !input.configured || !input.hasMaterial) return false;
+  if (!levelAtLeast(input.level, AGENT_DEFINITIONS[role].minLevel)) return false;
+  return (input.callsUsedThisTurn ?? 0) < contract.budget.maxCallsPerTurn;
+}

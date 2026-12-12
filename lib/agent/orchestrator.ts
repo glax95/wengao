@@ -20,6 +20,7 @@ import {
   type AgentRole,
 } from '@/lib/agent/types';
 import { availableAgents } from '@/lib/agent/roles';
+import type { DraftCheckReport } from '@/lib/agent/draft-check';
 import { detectIntent, type TurnIntent } from '@/lib/agent/intents';
 import { filterDrafts } from '@/lib/coach/engine';
 import type { LLMConfig } from '@/lib/llm/client';
@@ -114,6 +115,10 @@ export type TurnResult = {
   taskId?: string | null;
   /** P8.10：本轮逻辑操作 id，贯穿消息/任务/快照/交接/思想对象/模型调用供全链路联查 */
   turnId?: string;
+  /** P9.4：起草后六维确定性检查（建议，不自动覆盖原文），透传给前端展示 */
+  draftCheck?: DraftCheckReport | undefined;
+  /** P9.4：本轮起草任务说明的 Prompt 版本 */
+  promptVersion?: string | undefined;
 };
 
 export async function runTurn(input: TurnInput): Promise<TurnResult> {
@@ -420,6 +425,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     proposedOutline: result.proposedOutline,
     taskId: task.id,
     turnId,
+    ...(result.draftCheck ? { draftCheck: result.draftCheck } : {}),
+    ...(result.promptVersion ? { promptVersion: result.promptVersion } : {}),
   };
   } catch (err) {
     // P8.2：异常路径统一失败收尾。读回最新版本走 CAS，避免覆盖并发更新；

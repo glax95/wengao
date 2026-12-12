@@ -179,6 +179,12 @@ export type LlmCallAudit = {
   reservationId?: string | null;
   /** P8.10：本调用归属的逻辑轮次 */
   turnId?: string | null;
+  /** P9.6：发起调用的角色；未知用途留空，不冒充角色 */
+  agentRole?: string | null;
+  /** P9.6：Prompt/任务说明版本 */
+  promptVersion?: string | null;
+  /** P9.6：token 估算（非金额） */
+  tokenEstimate?: number;
 };
 
 /** 追加一条模型调用审计；校验 taskId 归属，不写明文 Key 与完整 Prompt。 */
@@ -218,6 +224,9 @@ export async function recordLlmCall(audit: LlmCallAudit): Promise<LlmCallRow> {
       taskId: audit.taskId ?? null,
       reservationId: audit.reservationId ?? null,
       turnId: audit.turnId ?? null,
+      agentRole: audit.agentRole ?? null,
+      promptVersion: audit.promptVersion ?? null,
+      tokenEstimate: Math.max(0, Math.trunc(audit.tokenEstimate ?? 0)),
     })
     .returning();
   const row = rows[0];
