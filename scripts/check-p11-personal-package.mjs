@@ -38,8 +38,8 @@ const sha256 = (text) => createHash('sha256').update(text).digest('hex');
   const repo = read('lib/repo/owner-profile-package.ts');
   const page = read('app/studio/[id]/export/page.tsx');
   const service = read('lib/asset-package/service.ts');
-  assert(OWNER_PROFILE_FORMAT === 'wengao-owner-profile-v1' && OWNER_PROFILE_VERSION === 1, '作者资料包独立格式与版本');
-  assert(ASSET_VERSION === 2, '项目资产包仍是 v2');
+  assert(OWNER_PROFILE_FORMAT === 'wengao-owner-profile-v1' && OWNER_PROFILE_VERSION === 2, '作者资料包格式不变、版本升至 v2（含日记节）');
+  assert(ASSET_VERSION === 3, '项目资产包保持 P12 的 v3');
   assert(route.includes('requireOwnerId') && route.includes('x-profile-import-authorized'), '资料包 API 鉴权 + 合并需显式授权');
   assert(route.includes('summary=1') && route.includes('excluded'), 'API 说明包里不含什么');
   assert(repo.includes('globalPreferenceFilter') && repo.includes('isNull(stylePreferences.scopeProjectId)'), '只导出全局偏好');
@@ -99,10 +99,12 @@ try {
   const entries = decodeZip(exported.archive);
   const names = entries.map((entry) => entry.name.replace(/\.json$/, ''));
   const manifest = JSON.parse(entries.find((entry) => entry.name === 'manifest.json').data.toString());
-  assert(manifest.format === OWNER_PROFILE_FORMAT && manifest.version === 1 && manifest.kind === 'owner-profile', 'manifest 标明作者资料包');
+  assert(manifest.format === OWNER_PROFILE_FORMAT && manifest.version === 2 && manifest.kind === 'owner-profile', 'manifest 标明作者资料包 v2');
   assert(JSON.stringify(names.sort()) === JSON.stringify([
-    'confirmation_event_refs', 'idea_relations', 'manifest', 'profile_meta', 'relation_endpoints', 'style_preferences',
-  ].sort()), '资料包只有五节，无项目数据');
+    'confirmation_event_refs', 'daily_entries', 'daily_entry_ai_runs', 'daily_entry_edits',
+    'daily_entry_relations', 'habit_activities', 'idea_relations', 'manifest', 'profile_meta',
+    'relation_endpoints', 'style_preferences', 'user_settings', 'weekly_reviews',
+  ].sort()), 'v2 资料包含原有五节与 P13 日记节，仍无项目数据');
   assert(!names.includes('project') && !names.includes('chapters') && !names.includes('writing_outputs'), '资料包不夹带任何项目资产');
   const prefs = JSON.parse(entries.find((entry) => entry.name === 'style_preferences.json').data.toString());
   assert(prefs.length === 1 && prefs[0].dimension === 'sentence_rhythm', '只导出全局偏好，项目作用域偏好被剔除');

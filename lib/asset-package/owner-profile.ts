@@ -16,7 +16,7 @@ import { encodeZip, decodeZip, type ZipEntry } from './zip';
  */
 
 export const OWNER_PROFILE_FORMAT = 'wengao-owner-profile-v1';
-export const OWNER_PROFILE_VERSION = 1;
+export const OWNER_PROFILE_VERSION = 2;
 const MANIFEST = 'manifest.json';
 
 export const OWNER_PROFILE_SECTIONS = [
@@ -25,6 +25,14 @@ export const OWNER_PROFILE_SECTIONS = [
   'idea_relations',
   'relation_endpoints',
   'confirmation_event_refs',
+  // P13.7（DEC-PROFILE-VER）：日记相关节随作者包迁移，项目包仍不夹带。
+  'daily_entries',
+  'daily_entry_edits',
+  'daily_entry_relations',
+  'habit_activities',
+  'daily_entry_ai_runs',
+  'weekly_reviews',
+  'user_settings',
 ] as const;
 
 type Row = Record<string, unknown>;
@@ -34,6 +42,14 @@ export type OwnerProfilePayload = {
   relations: Row[];
   endpoints: Row[];
   confirmationRefs: Row[];
+  /** P13 日记相关资产；v1 调用方可以不传，按空数组处理。 */
+  dailyEntries?: Row[];
+  dailyEntryEdits?: Row[];
+  dailyEntryRelations?: Row[];
+  habitActivities?: Row[];
+  dailyEntryAiRuns?: Row[];
+  weeklyReviews?: Row[];
+  userSettings?: Row[];
   /** 导出时的作者标识指纹（不写 id 明文，便于跨账号比对来源） */
   ownerFingerprint: string;
 };
@@ -58,6 +74,13 @@ export type OwnerProfileSummary = {
   relationCount: number;
   endpointCount: number;
   confirmationRefCount: number;
+  /** P13.7 作者包 v2 新增计数；v1 包缺节时按 0。 */
+  dailyEntryCount: number;
+  dailyEditCount: number;
+  dailyRelationCount: number;
+  habitActivityCount: number;
+  aiRunCount: number;
+  weeklyReviewCount: number;
   dimensions: string[];
   relationTypes: string[];
 };
@@ -128,6 +151,14 @@ export function buildOwnerProfilePackage(payload: OwnerProfilePayload): OwnerPro
     projectId: row.projectId ?? null,
   }));
 
+  const dailyEntries = (payload.dailyEntries ?? []).map((row) => stripOwner(row));
+  const dailyEntryEdits = (payload.dailyEntryEdits ?? []).map((row) => stripOwner(row));
+  const dailyEntryRelations = (payload.dailyEntryRelations ?? []).map((row) => stripOwner(row));
+  const habitActivities = (payload.habitActivities ?? []).map((row) => stripOwner(row));
+  const dailyEntryAiRuns = (payload.dailyEntryAiRuns ?? []).map((row) => stripOwner(row));
+  const weeklyReviews = (payload.weeklyReviews ?? []).map((row) => stripOwner(row));
+  const userSettings = (payload.userSettings ?? []).map((row) => stripOwner(row));
+
   const sections: { name: string; rows: unknown[] }[] = [
     {
       name: 'profile_meta',
@@ -136,12 +167,20 @@ export function buildOwnerProfilePackage(payload: OwnerProfilePayload): OwnerPro
         exportedAt: new Date().toISOString(),
         credentialFree: true,
         projectScopedExcluded: true,
+        includesDailyEntries: dailyEntries.length > 0,
       }],
     },
     { name: 'style_preferences', rows: preferences },
     { name: 'idea_relations', rows: relations },
     { name: 'relation_endpoints', rows: endpoints },
     { name: 'confirmation_event_refs', rows: confirmationRefs },
+    { name: 'daily_entries', rows: dailyEntries },
+    { name: 'daily_entry_edits', rows: dailyEntryEdits },
+    { name: 'daily_entry_relations', rows: dailyEntryRelations },
+    { name: 'habit_activities', rows: habitActivities },
+    { name: 'daily_entry_ai_runs', rows: dailyEntryAiRuns },
+    { name: 'weekly_reviews', rows: weeklyReviews },
+    { name: 'user_settings', rows: userSettings },
   ];
 
   const exportedAt = new Date().toISOString();
@@ -170,6 +209,12 @@ export function buildOwnerProfilePackage(payload: OwnerProfilePayload): OwnerPro
     relationCount: relations.length,
     endpointCount: endpoints.length,
     confirmationRefCount: confirmationRefs.length,
+    dailyEntryCount: dailyEntries.length,
+    dailyEditCount: dailyEntryEdits.length,
+    dailyRelationCount: dailyEntryRelations.length,
+    habitActivityCount: habitActivities.length,
+    aiRunCount: dailyEntryAiRuns.length,
+    weeklyReviewCount: weeklyReviews.length,
     dimensions: [...new Set(preferences.map((row) => String(row.dimension)))].sort(),
     relationTypes: [...new Set(relations.map((row) => String(row.relationType)))].sort(),
   };
@@ -252,6 +297,12 @@ export function summarizeOwnerProfilePayload(sections: Record<string, Row[]>): O
     relationCount: relations.length,
     endpointCount: endpoints.length,
     confirmationRefCount: confirmationRefs.length,
+    dailyEntryCount: (sections.daily_entries ?? []).length,
+    dailyEditCount: (sections.daily_entry_edits ?? []).length,
+    dailyRelationCount: (sections.daily_entry_relations ?? []).length,
+    habitActivityCount: (sections.habit_activities ?? []).length,
+    aiRunCount: (sections.daily_entry_ai_runs ?? []).length,
+    weeklyReviewCount: (sections.weekly_reviews ?? []).length,
     dimensions: [...new Set(preferences.map((row) => String(row.dimension)))].sort(),
     relationTypes: [...new Set(relations.map((row) => String(row.relationType)))].sort(),
   };

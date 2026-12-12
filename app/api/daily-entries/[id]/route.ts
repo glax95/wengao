@@ -1,10 +1,24 @@
 import { NextResponse } from 'next/server';
 import { requireOwnerId } from '@/lib/auth/session';
-import { updateDailyEntry, deleteDailyEntry, DailyEntryAccessError } from '@/lib/repo/daily-entries';
+import {
+  getDailyEntryDetail, updateDailyEntry, deleteDailyEntry, DailyEntryAccessError,
+} from '@/lib/repo/daily-entries';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 type Ctx = { params: Promise<{ id: string }> };
+
+/** 详情：原文、当前正文与编辑历史，跨 owner 返回 404。 */
+export async function GET(_request: Request, { params }: Ctx) {
+  const ownerId = await requireOwnerId();
+  const { id } = await params;
+  try {
+    return NextResponse.json(await getDailyEntryDetail(ownerId, id));
+  } catch (error) {
+    if (error instanceof DailyEntryAccessError) return NextResponse.json({ error: error.message }, { status: 404 });
+    throw error;
+  }
+}
 
 /** 编辑当前正文/类型；原文 rawInput 永久保留，不在此改动。 */
 export async function PATCH(request: Request, { params }: Ctx) {

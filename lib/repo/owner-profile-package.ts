@@ -3,12 +3,25 @@ import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
 import {
   confirmationEvents,
+  dailyEntries,
+  dailyEntryAiRuns,
+  dailyEntryEdits,
+  dailyEntryRelations,
+  habitActivities,
   ideaCards,
   ideaRelations,
+  knowledgeSources,
   relationEndpoints,
   stylePreferences,
+  topics,
+  userSettings,
+  weeklyReviews,
+  writingOutputs,
 } from '@/lib/db/schema';
+import { assertIanaTimezone } from '@/lib/p13/shared';
+import { isValidReminderTime } from '@/lib/p13/reminder';
 import {
+  OWNER_PROFILE_FORMAT,
   buildOwnerProfilePackage,
   ownerFingerprint,
   parseOwnerProfilePackage,
@@ -32,11 +45,16 @@ export type OwnerProfileInventory = {
   relations: number;
   endpoints: number;
   confirmationEvents: number;
+  /** P13 日记资产盘点（作者包 v2）。 */
+  dailyEntries: number;
+  dailyRelations: number;
+  habitActivities: number;
+  weeklyReviews: number;
 };
 
 /** 作者级资产盘点：用于页面/API 说明「包里会有什么」。 */
 export async function getOwnerProfileInventory(ownerId: string): Promise<OwnerProfileInventory> {
-  const [prefs, relations, endpoints, events] = await Promise.all([
+  const [prefs, relations, endpoints, events, entries, entryRelations, activities, reviews] = await Promise.all([
     db.select({ id: stylePreferences.id }).from(stylePreferences)
       .where(and(
         eq(stylePreferences.ownerId, ownerId),
@@ -46,12 +64,20 @@ export async function getOwnerProfileInventory(ownerId: string): Promise<OwnerPr
     db.select({ id: ideaRelations.id }).from(ideaRelations).where(eq(ideaRelations.ownerId, ownerId)),
     db.select({ id: relationEndpoints.id }).from(relationEndpoints).where(eq(relationEndpoints.ownerId, ownerId)),
     db.select({ id: confirmationEvents.id }).from(confirmationEvents).where(eq(confirmationEvents.ownerId, ownerId)),
+    db.select({ id: dailyEntries.id }).from(dailyEntries).where(eq(dailyEntries.ownerId, ownerId)),
+    db.select({ id: dailyEntryRelations.id }).from(dailyEntryRelations).where(eq(dailyEntryRelations.ownerId, ownerId)),
+    db.select({ id: habitActivities.id }).from(habitActivities).where(eq(habitActivities.ownerId, ownerId)),
+    db.select({ id: weeklyReviews.id }).from(weeklyReviews).where(eq(weeklyReviews.ownerId, ownerId)),
   ]);
   return {
     globalPreferences: prefs.length,
     relations: relations.length,
     endpoints: endpoints.length,
     confirmationEvents: events.length,
+    dailyEntries: entries.length,
+    dailyRelations: entryRelations.length,
+    habitActivities: activities.length,
+    weeklyReviews: reviews.length,
   };
 }
 
@@ -65,7 +91,7 @@ function globalPreferenceFilter(ownerId: string) {
 
 /** 导出作者个人资料包：只含全局偏好、owner 级关系、端点与确认事件引用。 */
 export async function exportOwnerProfilePackage(ownerId: string): Promise<OwnerProfileBuildResult> {
-  const [preferences, relations, endpoints, events] = await Promise.all([
+  const [preferences, relations, endpoints, events, entries, edits, entryRelations, activities, aiRuns, reviews, settings] = await Promise.all([
     db.select({
       id: stylePreferences.id,
       dimension: stylePreferences.dimension,
@@ -91,16 +117,31 @@ export async function exportOwnerProfilePackage(ownerId: string): Promise<OwnerP
       createdAt: confirmationEvents.createdAt,
       projectId: confirmationEvents.projectId,
     }).from(confirmationEvents).where(eq(confirmationEvents.ownerId, ownerId)),
+    db.select().from(dailyEntries).where(eq(dailyEntries.ownerId, ownerId)),
+    db.select().from(dailyEntryEdits).where(eq(dailyEntryEdits.ownerId, ownerId)),
+    db.select().from(dailyEntryRelations).where(eq(dailyEntryRelations.ownerId, ownerId)),
+    db.select().from(habitActivities).where(eq(habitActivities.ownerId, ownerId)),
+    db.select().from(dailyEntryAiRuns).where(eq(dailyEntryAiRuns.ownerId, ownerId)),
+    db.select().from(weeklyReviews).where(eq(weeklyReviews.ownerId, ownerId)),
+    db.select().from(userSettings).where(eq(userSettings.ownerId, ownerId)).limit(1),
   ]);
 
   const relationIds = new Set(relations.map((row) => row.id));
   const relevantEndpoints = endpoints.filter((row) => relationIds.has(row.relationId));
+  const asRows = (rows: unknown) => rows as Record<string, unknown>[];
 
   return buildOwnerProfilePackage({
-    preferences: preferences as unknown as Record<string, unknown>[],
-    relations: relations as unknown as Record<string, unknown>[],
-    endpoints: relevantEndpoints as unknown as Record<string, unknown>[],
-    confirmationRefs: events as unknown as Record<string, unknown>[],
+    preferences: asRows(preferences),
+    relations: asRows(relations),
+    endpoints: asRows(relevantEndpoints),
+    confirmationRefs: asRows(events),
+    dailyEntries: asRows(entries),
+    dailyEntryEdits: asRows(edits),
+    dailyEntryRelations: asRows(entryRelations),
+    habitActivities: asRows(activities),
+    dailyEntryAiRuns: asRows(aiRuns),
+    weeklyReviews: asRows(reviews),
+    userSettings: asRows(settings),
     ownerFingerprint: ownerFingerprint(ownerId),
   });
 }
@@ -110,7 +151,10 @@ export type OwnerProfileImportResult =
     ok: true;
     report: ImportReport;
     summary: OwnerProfileSummary;
-    imported: { preferences: number; relations: number; endpoints: number };
+    imported: {
+      preferences: number; relations: number; endpoints: number;
+      dailyEntries: number; weeklyReviews: number; habitActivities: number;
+    };
   }
   | { ok: false; reason: string };
 
@@ -129,10 +173,12 @@ export async function importOwnerProfilePackage(
 
   const authorized = options.authorized === true;
   const inventory = await getOwnerProfileInventory(ownerId);
-  if (!authorized && (inventory.globalPreferences > 0 || inventory.relations > 0)) {
+  if (!authorized && (
+    inventory.globalPreferences > 0 || inventory.relations > 0 || inventory.dailyEntries > 0
+  )) {
     return {
       ok: false,
-      reason: '作者资料包只能导入空账号：本账号已有偏好或思想关系，不覆盖；如需合并请显式授权',
+      reason: '作者资料包只能导入空账号：本账号已有偏好、思想关系或每日记录，不覆盖；如需合并请显式授权',
     };
   }
 
@@ -141,15 +187,29 @@ export async function importOwnerProfilePackage(
   const relations = sections.idea_relations ?? [];
   const endpoints = sections.relation_endpoints ?? [];
   const refs = sections.confirmation_event_refs ?? [];
+  const entryRows = sections.daily_entries ?? [];
+  const editRows = sections.daily_entry_edits ?? [];
+  const entryRelationRows = sections.daily_entry_relations ?? [];
+  const activityRows = sections.habit_activities ?? [];
+  const aiRunRows = sections.daily_entry_ai_runs ?? [];
+  const reviewRows = sections.weekly_reviews ?? [];
+  const settingsRows = sections.user_settings ?? [];
   const summary = summarizeOwnerProfilePayload(sections);
 
   return db.transaction(async (tx) => {
-    const report = new ImportReportBuilder('wengao-owner-profile-v1', parsed.version);
+    const report = new ImportReportBuilder(OWNER_PROFILE_FORMAT, parsed.version);
     const stats = {
       style_preferences: { exported: preferences.length, imported: 0, skipped: 0 },
       idea_relations: { exported: relations.length, imported: 0, skipped: 0 },
       relation_endpoints: { exported: endpoints.length, imported: 0, skipped: 0 },
       confirmation_event_refs: { exported: refs.length, imported: 0, skipped: 0 },
+      daily_entries: { exported: entryRows.length, imported: 0, skipped: 0 },
+      daily_entry_edits: { exported: editRows.length, imported: 0, skipped: 0 },
+      daily_entry_relations: { exported: entryRelationRows.length, imported: 0, skipped: 0 },
+      habit_activities: { exported: activityRows.length, imported: 0, skipped: 0 },
+      daily_entry_ai_runs: { exported: aiRunRows.length, imported: 0, skipped: 0 },
+      weekly_reviews: { exported: reviewRows.length, imported: 0, skipped: 0 },
+      user_settings: { exported: settingsRows.length, imported: 0, skipped: 0 },
     };
     // 已有全局偏好：按 维度+形态+目的+渠道 判定冲突，不覆盖。
     const existing = await tx.select({
@@ -302,6 +362,235 @@ export async function importOwnerProfilePackage(
       else stats.relation_endpoints.skipped += 1;
     }
 
+    /* ---------- P13.7：作者包 v2 的日记资产，按 requestKey 幂等回灌 ---------- */
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const entryMap = new Map<string, string>();
+    const reviewMap = new Map<string, string>();
+    const entryRequestKeys = new Set(
+      (await tx.select({ requestKey: dailyEntries.requestKey }).from(dailyEntries)
+        .where(eq(dailyEntries.ownerId, ownerId))).map((row) => row.requestKey),
+    );
+    const dateOf = (value: unknown, fallback: string): string =>
+      typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : fallback;
+    const instantOf = (value: unknown): Date | null =>
+      typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? new Date(value) : null;
+    const remapEntryIds = (value: unknown): string[] =>
+      (Array.isArray(value) ? value : [])
+        .map((id) => (typeof id === 'string' ? entryMap.get(id) : undefined))
+        .filter((id): id is string => Boolean(id));
+    const remapHighlights = (value: unknown): unknown[] =>
+      (Array.isArray(value) ? value : []).map((raw) => {
+        const item = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+        return { ...item, sourceEntryIds: remapEntryIds(item.sourceEntryIds) };
+      });
+
+    // 1) 每日记录：requestKey 是业务幂等键；重名跳过，不覆盖原文。
+    for (const row of entryRows) {
+      const sourceId = String(row.id ?? '');
+      const requestKey = String(row.requestKey ?? '');
+      const localDate = dateOf(row.localDate, '');
+      const rawInput = String(row.rawInput ?? '');
+      const currentText = String(row.currentText ?? '');
+      if (!requestKey || !localDate || !rawInput || !currentText) {
+        report.unmapped('daily_entries', sourceId || requestKey, '缺少原文/记录日期/幂等键，未导入');
+        stats.daily_entries.skipped += 1;
+        continue;
+      }
+      if (entryRequestKeys.has(requestKey)) {
+        report.conflict(`每日记录 ${requestKey} 已存在，未覆盖原文`);
+        stats.daily_entries.skipped += 1;
+        continue;
+      }
+      const [created] = await tx.insert(dailyEntries).values({
+        ownerId,
+        requestKey,
+        rawInput,
+        currentText,
+        timezoneLabel: String(row.timezoneLabel ?? 'Asia/Shanghai'),
+        localDate,
+        backfilled: Boolean(row.backfilled),
+        entryType: String(row.entryType ?? ''),
+        deletedAt: instantOf(row.deletedAt),
+        createdAt: instantOf(row.createdAt) ?? new Date(),
+        updatedAt: instantOf(row.updatedAt) ?? new Date(),
+      }).onConflictDoNothing().returning({ id: dailyEntries.id });
+      if (created) {
+        entryMap.set(sourceId, created.id);
+        entryRequestKeys.add(requestKey);
+        stats.daily_entries.imported += 1;
+      } else {
+        stats.daily_entries.skipped += 1;
+      }
+    }
+
+    // 2) 周回顾：requestKey 幂等，来源 ID 重映射到新账号的真实记录。
+    const reviewKeys = new Set(
+      (await tx.select({ requestKey: weeklyReviews.requestKey }).from(weeklyReviews)
+        .where(eq(weeklyReviews.ownerId, ownerId))).map((row) => row.requestKey),
+    );
+    for (const row of reviewRows) {
+      const sourceId = String(row.id ?? '');
+      const requestKey = String(row.requestKey ?? '');
+      if (!requestKey || reviewKeys.has(requestKey)) {
+        report.conflict(`周回顾 ${requestKey || sourceId} 已存在或缺少幂等键，未重复生成`);
+        stats.weekly_reviews.skipped += 1;
+        continue;
+      }
+      const [created] = await tx.insert(weeklyReviews).values({
+        ownerId,
+        requestKey,
+        weekStart: dateOf(row.weekStart, ''),
+        weekEnd: dateOf(row.weekEnd, ''),
+        version: typeof row.version === 'number' ? row.version : 1,
+        highlights: remapHighlights(row.highlights),
+        sourceEntryIds: remapEntryIds(row.sourceEntryIds),
+        insufficient: Boolean(row.insufficient),
+        sourceKind: String(row.sourceKind ?? 'deterministic'),
+        promptVersion: String(row.promptVersion ?? ''),
+        modelName: String(row.modelName ?? ''),
+        createdAt: instantOf(row.createdAt) ?? new Date(),
+      }).onConflictDoNothing().returning({ id: weeklyReviews.id });
+      if (created) {
+        reviewMap.set(sourceId, created.id);
+        reviewKeys.add(requestKey);
+        stats.weekly_reviews.imported += 1;
+      } else {
+        stats.weekly_reviews.skipped += 1;
+      }
+    }
+
+    // 3) 编辑历史 / AI 派生：只跟随成功导入的记录，source 状态与模型名原样保留。
+    for (const row of editRows) {
+      const entryId = entryMap.get(String(row.entryId ?? ''));
+      const textSnapshot = String(row.textSnapshot ?? '');
+      if (!entryId || !textSnapshot) {
+        report.unmapped('daily_entry_edits', String(row.id ?? ''), '所属记录未导入或缺少快照');
+        stats.daily_entry_edits.skipped += 1;
+        continue;
+      }
+      const [created] = await tx.insert(dailyEntryEdits).values({
+        ownerId, entryId, textSnapshot, editedAt: instantOf(row.editedAt) ?? new Date(),
+      }).onConflictDoNothing().returning({ id: dailyEntryEdits.id });
+      if (created) stats.daily_entry_edits.imported += 1;
+      else stats.daily_entry_edits.skipped += 1;
+    }
+    for (const row of aiRunRows) {
+      const entryId = entryMap.get(String(row.entryId ?? ''));
+      if (!entryId) {
+        report.unmapped('daily_entry_ai_runs', String(row.id ?? ''), '所属记录未导入');
+        stats.daily_entry_ai_runs.skipped += 1;
+        continue;
+      }
+      const [created] = await tx.insert(dailyEntryAiRuns).values({
+        ownerId, entryId,
+        status: String(row.status ?? 'done'),
+        summary: String(row.summary ?? ''),
+        inferredType: String(row.inferredType ?? ''),
+        suggestions: Array.isArray(row.suggestions) ? row.suggestions : [],
+        sourceKind: String(row.sourceKind ?? 'deterministic'),
+        promptVersion: String(row.promptVersion ?? ''),
+        modelName: String(row.modelName ?? ''),
+        errorKind: String(row.errorKind ?? ''),
+        createdAt: instantOf(row.createdAt) ?? new Date(),
+      }).onConflictDoNothing().returning({ id: dailyEntryAiRuns.id });
+      if (created) stats.daily_entry_ai_runs.imported += 1;
+      else stats.daily_entry_ai_runs.skipped += 1;
+    }
+
+    // 4) 活动事件：entry_created 必须指向已导入记录；写作事件目标不在本账号则只写报告。
+    const targetExists = async (kind: string, id: string): Promise<boolean> => {
+      if (kind === 'daily_entry') return entryMap.has(id);
+      if (kind === 'weekly_review') return reviewMap.has(id);
+      if (!UUID.test(id)) return false;
+      const table = kind === 'topic' ? topics
+        : kind === 'idea_card' ? ideaCards
+          : kind === 'writing_task' ? writingOutputs
+            : kind === 'knowledge_source' ? knowledgeSources : null;
+      if (!table) return false;
+      const rows = await tx.select({ id: table.id }).from(table)
+        .where(and(eq(table.ownerId, ownerId), eq(table.id, id))).limit(1);
+      return rows.length > 0;
+    };
+    for (const row of activityRows) {
+      const rawTarget = String(row.targetId ?? '');
+      const targetKind = String(row.targetKind ?? '');
+      const activityType = String(row.activityType ?? '');
+      const entryId = entryMap.get(String(row.entryId ?? ''));
+      const targetId = activityType === 'entry_created' ? entryId
+        : targetKind === 'weekly_review' ? reviewMap.get(rawTarget)
+          : rawTarget;
+      if (activityType === 'entry_created' && !entryId) {
+        report.unmapped('habit_activities', rawTarget, '所属每日记录未导入，活动不重建');
+        stats.habit_activities.skipped += 1;
+        continue;
+      }
+      if (targetId && !(await hasUuidTarget(targetId))) {
+        report.unmapped('habit_activities', targetId, '目标对象不在本账号，活动不重建');
+        stats.habit_activities.skipped += 1;
+        continue;
+      }
+      const [created] = await tx.insert(habitActivities).values({
+        ownerId,
+        activityType,
+        entryId: entryId ?? null,
+        targetKind,
+        targetId: targetId ?? null,
+        localDate: dateOf(row.localDate, ''),
+        timezoneLabel: String(row.timezoneLabel ?? 'Asia/Shanghai'),
+        createdAt: instantOf(row.createdAt) ?? new Date(),
+      }).onConflictDoNothing().returning({ id: habitActivities.id });
+      if (created) stats.habit_activities.imported += 1;
+      else stats.habit_activities.skipped += 1;
+    }
+    async function hasUuidTarget(id: string): Promise<boolean> {
+      return targetExists('topic', id) || targetExists('idea_card', id)
+        || targetExists('writing_task', id) || targetExists('knowledge_source', id);
+    }
+
+    // 5) 显式关联：只有两端都在本账号才重建，避免悬空引用。
+    for (const row of entryRelationRows) {
+      const entryId = entryMap.get(String(row.entryId ?? ''));
+      const targetKind = String(row.targetKind ?? '');
+      const targetId = String(row.targetId ?? '');
+      if (!entryId || !(await targetExists(targetKind, targetId))) {
+        report.unmapped('daily_entry_relations', targetId || String(row.id ?? ''), '两端对象不在本账号，关联未重建');
+        stats.daily_entry_relations.skipped += 1;
+        continue;
+      }
+      const [created] = await tx.insert(dailyEntryRelations).values({
+        ownerId, entryId, targetKind, targetId,
+        relationNote: String(row.relationNote ?? ''),
+        createdAt: instantOf(row.createdAt) ?? new Date(),
+      }).onConflictDoNothing().returning({ id: dailyEntryRelations.id });
+      if (created) stats.daily_entry_relations.imported += 1;
+      else stats.daily_entry_relations.skipped += 1;
+    }
+
+    // 6) 时区与提醒设置：空账号才写入，显式授权渠道原样保留，关闭态不隐式开启。
+    const setting = settingsRows[0];
+    if (setting) {
+      try {
+        assertIanaTimezone(String(setting.timezone ?? 'Asia/Shanghai'));
+        const time = String(setting.reminderTime ?? '20:00');
+        if (!isValidReminderTime(time)) throw new Error('提醒时间格式不合法');
+        const [created] = await tx.insert(userSettings).values({
+          ownerId,
+          timezone: String(setting.timezone),
+          reminderEnabled: Boolean(setting.reminderEnabled),
+          reminderTime: time,
+          reminderChannel: ['in_app', ''].includes(String(setting.reminderChannel ?? ''))
+            ? String(setting.reminderChannel ?? '') : '',
+          reminderPausedUntil: instantOf(setting.reminderPausedUntil),
+        }).onConflictDoNothing().returning({ id: userSettings.ownerId });
+        if (created) stats.user_settings.imported += 1;
+        else stats.user_settings.skipped += 1;
+      } catch {
+        report.unmapped('user_settings', ownerId, '包内时区或提醒时间非法，设置未导入');
+        stats.user_settings.skipped += 1;
+      }
+    }
+    report.note('每日记录的原文与编辑历史按 requestKey 幂等回灌；目标对象不在本账号的关联/活动只写报告，不制造悬空引用');
+
     // 确认事件只作为引用审计：不重建事件，避免伪造「作者确认」。
     if (refs.length > 0) {
       report.note(`确认事件引用 ${refs.length} 条只作审计线索，不重建事件；确认态需作者在新账号重新操作`);
@@ -310,6 +599,13 @@ export async function importOwnerProfilePackage(
     report.section('idea_relations', stats.idea_relations.exported, stats.idea_relations.imported, stats.idea_relations.skipped);
     report.section('relation_endpoints', stats.relation_endpoints.exported, stats.relation_endpoints.imported, stats.relation_endpoints.skipped);
     report.section('confirmation_event_refs', stats.confirmation_event_refs.exported, 0, stats.confirmation_event_refs.exported);
+    for (const name of [
+      'daily_entries', 'daily_entry_edits', 'daily_entry_relations', 'habit_activities',
+      'daily_entry_ai_runs', 'weekly_reviews', 'user_settings',
+    ] as const) {
+      const item = stats[name];
+      report.section(name, item.exported, item.imported, item.skipped);
+    }
     report.note('作者资料包不含任何密钥/凭证/会话，导入后 LLM Key 与知识源凭证需重新配置');
     if (stats.style_preferences.skipped > 0 || stats.idea_relations.skipped > 0) {
       report.conflict('部分条目未导入，逐条见上方 ID 未映射与冲突说明');
@@ -323,6 +619,9 @@ export async function importOwnerProfilePackage(
         preferences: stats.style_preferences.imported,
         relations: stats.idea_relations.imported,
         endpoints: stats.relation_endpoints.imported,
+        dailyEntries: stats.daily_entries.imported,
+        weeklyReviews: stats.weekly_reviews.imported,
+        habitActivities: stats.habit_activities.imported,
       },
     };
   });
