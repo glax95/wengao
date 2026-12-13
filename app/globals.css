@@ -2244,3 +2244,237 @@ button {
     color: #111;
   }
 }
+
+/* =========================================================================
+   首页工作台（老用户）· UX-HOME
+   新用户仍走 .instrument-page 落地页；工作台首屏焦点是快速记录。
+   只使用 --ui-* / --inst-* 令牌，随主题自动换肤。
+   ========================================================================= */
+
+.ws-page {
+  padding-bottom: 72px;
+}
+
+.ws-topbar {
+  margin: 0 -28px 20px;
+}
+
+/* ---------- 焦点区：快速记录 ---------- */
+
+.ws-focus {
+  border: 1px solid var(--ui-line);
+  border-left: 3px solid var(--ui-accent);
+  border-radius: var(--radius-md);
+  background: var(--ui-surface);
+  padding: 24px 26px;
+  box-shadow: var(--shadow-1);
+}
+
+.ws-focus-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.ws-focus-head h1 {
+  font-size: 26px;
+  line-height: 1.3;
+  margin: 8px 0 6px;
+  letter-spacing: -0.01em;
+  color: var(--ui-ink);
+}
+
+.ws-focus-stats {
+  display: flex;
+  gap: 24px;
+  flex: none;
+}
+
+.ws-focus-stats > div {
+  display: grid;
+  gap: 2px;
+  text-align: right;
+}
+
+.ws-focus-stats strong {
+  font-size: 30px;
+  font-weight: 300;
+  line-height: 1;
+  color: var(--ui-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.ws-quick-links {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+/* ---------- 普通区块 ---------- */
+
+.ws-section {
+  margin-top: 34px;
+}
+
+.ws-section-last {
+  margin-top: 28px;
+}
+
+.ws-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.ws-section-head h2 {
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+
+.ws-section-head a {
+  color: var(--ui-accent);
+  white-space: nowrap;
+}
+
+.ws-section-actions {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+/* ---------- 项目状态列表 ---------- */
+
+.ws-projects {
+  list-style: none;
+  display: grid;
+  gap: 10px;
+}
+
+.ws-project {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 16px 18px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--radius-md);
+  background: var(--ui-surface);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.ws-project:hover {
+  border-color: var(--ui-accent);
+  box-shadow: var(--shadow-1);
+}
+
+.ws-project-main {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 4px;
+}
+
+.ws-project-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ws-project-head h3 {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ui-ink);
+}
+
+.ws-project-main h3 {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ui-ink);
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-project-main .small {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ws-project > .btn {
+  flex: none;
+}
+
+.ws-end {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 720px) {
+  .ws-page {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+  .ws-topbar {
+    margin: 0 -20px 16px;
+    padding: 0 20px;
+    height: auto;
+    min-height: 46px;
+    flex-wrap: wrap;
+    gap: 4px;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+  }
+  .ws-topbar-status {
+    text-align: left;
+    width: 100%;
+  }
+  .ws-focus {
+    padding: 20px 18px;
+  }
+  .ws-focus-head {
+    flex-direction: column;
+    gap: 14px;
+  }
+  .ws-focus-head h1 {
+    font-size: 22px;
+  }
+  .ws-focus-stats {
+    gap: 20px;
+    width: 100%;
+  }
+  .ws-focus-stats > div {
+    text-align: left;
+  }
+  .ws-focus-stats strong {
+    font-size: 24px;
+  }
+  .ws-quick-links .inst-btn {
+    flex: 1;
+    justify-content: center;
+  }
+  .ws-project {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .ws-project-main h3 {
+    white-space: normal;
+  }
+  .ws-project > .btn {
+    justify-content: center;
+  }
+}
