@@ -36,14 +36,16 @@ try {
   await reminders.updateReminderSettings(owner, {
     enabled: true, channel: 'in_app', time: '20:30', timezone: 'Asia/Shanghai', pausedUntil: null,
   });
-  const e1 = await entries.createDailyEntry(owner, {
+  const e1Result = await entries.createDailyEntry(owner, {
     rawInput: '工具效率问题反复出现。', requestKey: `exp1-${crypto.randomUUID()}`,
     localDate: '2026-12-08', entryType: 'idea',
   });
-  const e2 = await entries.createDailyEntry(owner, {
+  const e1 = e1Result.entry;
+  const e2Result = await entries.createDailyEntry(owner, {
     rawInput: '工具还是效率问题，应该重新设计流程。', requestKey: `exp2-${crypto.randomUUID()}`,
     localDate: '2026-12-10',
   });
+  const e2 = e2Result.entry;
   await entries.updateDailyEntry(owner, e1.id, { currentText: '工具效率问题反复出现——补上后续判断。' });
   await relations.addEntryRelation(owner, e1.id, 'daily_entry', e2.id, '两条记录指向同一个问题');
   await coach.runDailyCoach(owner, e1.id);

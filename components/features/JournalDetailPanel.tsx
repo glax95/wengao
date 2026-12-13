@@ -3,12 +3,17 @@ import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { readJsonSafe, describeFailure } from '@/lib/http/read-json-safe';
 import { ENTRY_TYPE_LABELS } from '@/lib/p13/shared';
+import { EntryRelationForm } from '@/components/features/EntryRelationForm';
 
 type EntryView = {
   id: string; rawInput: string; currentText: string; localDate: string;
   entryType: string; backfilled: boolean; createdAt: string; updatedAt: string;
   edits: { textSnapshot: string; editedAt: string }[];
-  relations: { id: string; targetKind: string; targetId: string; relationNote: string }[];
+  relations: {
+    id: string; targetKind: string; targetId: string; relationNote: string;
+    /** P13.8.6 后端补充的可读字段；旧数据可能缺失，渲染时降级 */
+    targetTitle?: string | null; semanticLabel?: string; available?: boolean;
+  }[];
 };
 
 /** P13.1 记录详情：原文只读、当前正文可编辑、关联可解除、软删除前说明范围。 */
@@ -155,14 +160,18 @@ export function JournalDetailPanel({ entry }: { entry: EntryView }) {
       <section className="card card-tight" style={{ padding: 16 }}>
         <p className="eyebrow">LINKS / 关联（解除不删对象）</p>
         {entry.relations.length === 0 ? (
-          <p className="small muted">还没有关联。可以在这里连接到选题、思想卡或写作任务。</p>
+          <p className="small muted">还没有关联。可以在下面连接到选题、思想卡、写作任务或知识资料。</p>
         ) : entry.relations.map((rel) => (
-          <div key={rel.id} style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
-            <span className="badge">{rel.targetKind}</span>
-            <span className="small">{rel.targetId}</span>
+          <div key={rel.id} style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
+            <span className="badge">{rel.semanticLabel ?? rel.targetKind}</span>
+            <span className="small">
+              {rel.targetTitle ?? rel.targetId}
+              {rel.available === false && <span className="muted">（已删除或归档）</span>}
+            </span>
             <button type="button" className="btn btn-quiet" onClick={() => removeRelation(rel.id)}>解除</button>
           </div>
         ))}
+        <EntryRelationForm entryId={entry.id} onLinked={() => router.refresh()} />
       </section>
 
       <section className="card card-tight" style={{ padding: 16 }}>

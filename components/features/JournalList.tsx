@@ -10,6 +10,8 @@ export type JournalView = {
   entryType: string;
   backfilled: boolean;
   createdAt: string;
+  /** P13.8.7 关联数，列表里显示是否已连接资产 */
+  relationCount?: number;
 };
 
 /** P13.1 记录列表：按日期倒序，显示原文与派生区分，链接详情。 */
@@ -25,6 +27,7 @@ export function JournalList({ entries }: { entries: JournalView[] }) {
             <span className="badge">{entry.localDate}</span>
             {entry.entryType && <span className="badge">{ENTRY_TYPE_LABELS[entry.entryType as keyof typeof ENTRY_TYPE_LABELS] ?? entry.entryType}</span>}
             {entry.backfilled && <span className="badge badge-warn">补录</span>}
+            {(entry.relationCount ?? 0) > 0 && <span className="badge">已关联 {entry.relationCount}</span>}
           </div>
           <p style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{entry.currentText}</p>
           <p className="small muted" style={{ marginTop: 8 }}>

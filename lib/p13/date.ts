@@ -33,6 +33,20 @@ export function browserTimezone(): string {
   }
 }
 
+/**
+ * 浏览器时区探测结果：附带来源，便于前端区分「读到了真实时区」与「回退默认值」。
+ * 回退时明确告知用户，不静默把上海时区当成用户时区（P13.8.1 §2.2.2）。
+ */
+export function detectBrowserTimezone(): { timezone: string; source: 'browser' | 'fallback' } {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz) return { timezone: assertIanaTimezone(tz), source: 'browser' };
+    return { timezone: 'Asia/Shanghai', source: 'fallback' };
+  } catch {
+    return { timezone: 'Asia/Shanghai', source: 'fallback' };
+  }
+}
+
 /** 按指定时区把时刻格式化为本地自然日 YYYY-MM-DD。 */
 export function localDateOf(instant: Date, timezone: string): string {
   const tz = assertIanaTimezone(timezone);
@@ -66,7 +80,35 @@ export function resolveLocalDate(input: unknown, timezone: string, now: Date = n
     throw new Error('记录日期格式不合法（应为 YYYY-MM-DD）');
   }
   const today = todayInTimezone(timezone, now);
+  // P13.8.1 §2.2.8：允许补录过去，默认禁止未来日期；不把未来记录混进每日记录。
+  if (input > today) {
+    throw new Error('不能记录未来日期');
+  }
   return { date: input, backfilled: input !== today };
+}
+
+/** 当前本地月份 YYYY-MM（按 owner 时区，不用 UTC 月份）。 */
+export function currentLocalMonth(timezone: string, now: Date = new Date()): string {
+  return todayInTimezone(timezone, now).slice(0, 7);
+}
+
+/** 某月的首末日 YYYY-MM-DD；month 形如 YYYY-MM。 */
+export function monthBounds(month: string): { from: string; to: string } {
+  if (!/^\d{4}-\d{2}$/.test(month)) throw new Error('月份格式不合法（应为 YYYY-MM）');
+  const [y, m] = month.split('-').map(Number);
+  if (y === undefined || m === undefined || m < 1 || m > 12) throw new Error('月份不合法');
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const mm = String(m).padStart(2, '0');
+  return { from: `${y}-${mm}-01`, to: `${y}-${mm}-${String(lastDay).padStart(2, '0')}` };
+}
+
+/** 月份前后推移；delta 为负表示往前。跨年正确。 */
+export function shiftMonth(month: string, delta: number): string {
+  const { from } = monthBounds(month);
+  const [y, m] = from.split('-').map(Number);
+  if (y === undefined || m === undefined) throw new Error('月份不合法');
+  const base = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return `${base.getUTCFullYear()}-${String(base.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
 /** 计算某周（周一为起点）的起止日期，供周回顾覆盖日期范围。 */

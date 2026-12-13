@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
 import { dailyReminderShows, userSettings } from '@/lib/db/schema';
 import { assertIanaTimezone, localDateOf } from '@/lib/p13/shared';
@@ -84,35 +84,81 @@ export async function pauseReminder(ownerId: string, days: 1 | 3 | 7): Promise<R
   return getReminderSettings(ownerId);
 }
 
-/** 记录某 owner 某本地自然日已经提示过，避免重复催促。 */
-export async function markReminderShown(ownerId: string, localDate: string): Promise<void> {
+/**
+ * P13.8.9 提醒展示状态：
+ * - eligible：符合展示条件，但前端尚未确认渲染（不算「已打扰」）
+ * - shown：前端已确认渲染
+ * - dismissed：用户主动关闭
+ * - expired：超过展示有效期（当天未确认渲染，跨日后自动视为过期）
+ */
+export type ReminderShowState = 'eligible' | 'shown' | 'dismissed' | 'expired';
+
+/** 前端确认渲染后调用：把当天状态推进为 shown，幂等。 */
+export async function confirmReminderShown(ownerId: string, localDate: string): Promise<void> {
   await db.insert(dailyReminderShows)
-    .values({ ownerId, localDate })
-    .onConflictDoNothing();
+    .values({ ownerId, localDate, state: 'shown', shownAt: new Date() })
+    .onConflictDoUpdate({
+      target: [dailyReminderShows.ownerId, dailyReminderShows.localDate],
+      // 已被 dismiss 的不再改回 shown，避免用户关掉后又被标记成又展示了一次。
+      set: { state: sql`case when ${dailyReminderShows.state} = 'dismissed' then 'dismissed' else 'shown' end` },
+    });
+}
+
+/** 用户点「知道了」：当天不再出现，幂等。 */
+export async function dismissReminder(ownerId: string, localDate: string): Promise<void> {
+  await db.insert(dailyReminderShows)
+    .values({ ownerId, localDate, state: 'dismissed', dismissedAt: new Date() })
+    .onConflictDoUpdate({
+      target: [dailyReminderShows.ownerId, dailyReminderShows.localDate],
+      set: { state: 'dismissed', dismissedAt: new Date() },
+    });
+}
+
+/** 读取某天已记录的状态；没有记录返回 null。 */
+export async function getReminderShowState(ownerId: string, localDate: string): Promise<ReminderShowState | null> {
+  const [row] = await db.select({ state: dailyReminderShows.state }).from(dailyReminderShows)
+    .where(and(eq(dailyReminderShows.ownerId, ownerId), eq(dailyReminderShows.localDate, localDate)))
+    .limit(1);
+  return (row?.state as ReminderShowState | undefined) ?? null;
 }
 
 /**
- * 按需计算应用内轻提示：不发送站外通知、不写每日记录、不产生 AI 费用。
+ * 判断今天是否还应该展示提醒。
+ *
+ * P13.8.9 关键修正：本函数只做判断并返回「是否符合展示条件」（eligible），
+ * 绝不在返回前写 shown——只有前端确认渲染后才由 confirmReminderShown 落库。
+ * 这样「接口返回成功但前端没渲染」不会被误记为已打扰。
  */
 export async function getInAppReminder(ownerId: string, now: Date = new Date()) {
   const settings = await getReminderSettings(ownerId);
   if (!settings.enabled || settings.channel !== 'in_app') {
-    return { show: false, text: '', reason: '未开启或未授权' };
+    return { show: false, text: '', reason: '未开启或未授权', state: 'disabled' as const };
   }
   const today = localDateOf(now, settings.timezone);
-  const [todayInfo, carry, shown] = await Promise.all([
+  const [todayInfo, carry, todayState] = await Promise.all([
     todayEntryStatus(ownerId),
     getCarrySnapshot(ownerId),
-    db.select({ localDate: dailyReminderShows.localDate }).from(dailyReminderShows)
-      .where(and(eq(dailyReminderShows.ownerId, ownerId), eq(dailyReminderShows.localDate, today)))
-      .limit(1),
+    getReminderShowState(ownerId, today),
   ]);
+
+  // 已关闭：今天不再打扰。
+  if (todayState === 'dismissed') {
+    return { show: false, text: '', reason: '今天已关闭提醒', state: 'dismissed' as const };
+  }
+  // 已确认渲染过：今天不重复打扰（沿用 P13.6 的「一天最多一次」）。
+  if (todayState === 'shown') {
+    return { show: false, text: '', reason: '今天已经提示过', state: 'shown' as const };
+  }
+
   const decision = shouldShowInAppReminder({
     settings, now,
-    lastShownLocalDate: shown[0]?.localDate ?? null,
+    lastShownLocalDate: null,
     todayRecorded: todayInfo.recorded,
     hasCarry: carry.decision !== null,
   });
-  if (decision.show) await markReminderShown(ownerId, today);
-  return { show: decision.show, text: decision.text, reason: decision.reason };
+  if (!decision.show) {
+    return { show: false, text: '', reason: decision.reason, state: 'eligible' as const };
+  }
+  // 仅返回「符合条件」，不落库；前端渲染后再确认。
+  return { show: true, text: decision.text, reason: decision.reason, state: 'eligible' as const, localDate: today };
 }

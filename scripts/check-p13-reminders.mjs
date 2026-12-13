@@ -7,6 +7,8 @@ import pg from 'pg';
 
 register('./ts-test-loader.mjs', import.meta.url);
 const reminder = await import('../lib/p13/reminder.ts');
+const shared = await import('../lib/p13/shared.ts');
+const localDateOf = shared.localDateOf;
 
 let passed = 0;
 let failed = 0;
@@ -60,8 +62,26 @@ try {
   assert((await repo.getReminderSettings(owner)).channel === 'in_app', '显式应用内授权已留痕');
   const first = await repo.getInAppReminder(owner, now);
   assert(first.show && first.text === '有空时，给今天留下一笔。', '真库到点返回温和提示');
+  // P13.8.9：GET 只判断条件，不落 shown；再读一次仍然符合展示条件。
+  assert(first.state === 'eligible', '首次读取状态为 eligible 而非 shown');
+  const secondReadBeforeConfirm = await repo.getInAppReminder(owner, now);
+  assert(secondReadBeforeConfirm.show === true, '未确认渲染前重复读取仍符合展示条件');
+  // 前端确认渲染后才不再提示。
+  const testDay = localDateOf(now, 'Asia/Shanghai');
+  await repo.confirmReminderShown(owner, testDay);
   const second = await repo.getInAppReminder(owner, now);
-  assert(!second.show && second.reason === '今天已提示过', '同日重复读取不再提示');
+  assert(!second.show && second.state === 'shown', '确认曝光后同日不再提示');
+  // 重复确认幂等：不产生多行。
+  await repo.confirmReminderShown(owner, testDay);
+  await repo.confirmReminderShown(owner, testDay);
+  const showRows = await client.query(
+    'SELECT count(*)::int n FROM daily_reminder_shows WHERE owner_id=$1', [owner],
+  );
+  assert(showRows.rows[0].n === 1, '重复曝光确认不产生多条记录');
+  // 用户关闭后当天不再打扰。
+  await repo.dismissReminder(owner, testDay);
+  const afterDismiss = await repo.getInAppReminder(owner, now);
+  assert(afterDismiss.show === false && afterDismiss.state === 'dismissed', '关闭后当天不再提示');
   assert((await repo.getInAppReminder(other, now)).show === false, '未开启的 owner 不提示');
 
   await repo.updateReminderSettings(owner, {

@@ -50,22 +50,26 @@ try {
   const habits = await import('../lib/repo/habits.ts');
   const relations = await import('../lib/repo/daily-entry-relations.ts');
 
-  const e1 = await entries.createDailyEntry(owner, {
+  const e1Result = await entries.createDailyEntry(owner, {
     rawInput: '今天读到一个观点：工具不是目的。', requestKey: key1, entryType: 'learning',
   });
+  const e1 = e1Result.entry;
   assert(e1.rawInput === '今天读到一个观点：工具不是目的。' && e1.currentText === e1.rawInput, '原文与当前正文一致');
   assert(e1.localDate && e1.timezoneLabel === 'Asia/Shanghai' && e1.backfilled === false, '日期与时区落库');
 
   // 幂等：同 requestKey 重试不重复
-  const again = await entries.createDailyEntry(owner, {
+  const againResult = await entries.createDailyEntry(owner, {
     rawInput: '今天读到一个观点：工具不是目的。', requestKey: key1, entryType: 'learning',
   });
+  const again = againResult.entry;
   assert(again.id === e1.id, '同 requestKey 幂等返回同一条');
+  assert(againResult.outcome === 'idempotent_replay', '幂等命中标记为 idempotent_replay');
   const cnt = await client.query('select count(*)::int n from daily_entries where owner_id=$1', [owner]);
   assert(cnt.rows[0].n === 1, '重试不产生重复记录');
 
   // 一日多笔
-  const e2 = await entries.createDailyEntry(owner, { rawInput: '另一个想法', requestKey: key2 });
+  const e2Result = await entries.createDailyEntry(owner, { rawInput: '另一个想法', requestKey: key2 });
+  const e2 = e2Result.entry;
   assert(e2.id !== e1.id && e2.localDate === e1.localDate, '同日多笔各自保存、日期相同');
   const cal = await entries.entryCalendar(owner, e1.localDate, e1.localDate);
   assert(cal[e1.localDate] === 2, '日历当天计数 2 笔');

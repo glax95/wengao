@@ -34,7 +34,8 @@ try {
   const entries = await import('../lib/repo/daily-entries.ts');
   const dailyCoach = await import('../lib/repo/daily-coach.ts');
   const rawText = '为什么效率没提高？我观察到团队加班。';
-  const entry = await entries.createDailyEntry(owner, { rawInput: rawText, requestKey: `c-${crypto.randomUUID()}` });
+  const entryResult = await entries.createDailyEntry(owner, { rawInput: rawText, requestKey: `c-${crypto.randomUUID()}` });
+  const entry = entryResult.entry;
 
   const llmBefore = await client.query("select count(*)::int n from llm_calls where owner_id=$1", [owner]);
   const run = await dailyCoach.runDailyCoach(owner, entry.id);

@@ -17,7 +17,15 @@ export async function GET() {
   return NextResponse.json({ reviews: await listWeeklyReviews(ownerId) });
 }
 
-/** 生成本周回顾：幂等键由周起止+版本意图组成，重复点击不重复生成。 */
+/**
+ * 生成周回顾（P13.8.4）。
+ *
+ * 幂等键不再用固定周范围——那会让「同周新增记录后重新生成」永远拿到旧版本。
+ * 现在：
+ * - 客户端可传 requestKey（网络重试时复用以真正幂等）；
+ * - 未传则视为一次新的生成意图，由服务端按来源指纹决定复用还是产生新版本；
+ * - force=true 强制忽略指纹、直接产新版本（作者明确要重新生成时用）。
+ */
 export async function POST(request: Request) {
   const ownerId = await requireOwnerId();
   const raw: unknown = await request.json().catch(() => null);
@@ -26,10 +34,14 @@ export async function POST(request: Request) {
     const tz = await getOwnerTimezone(ownerId);
     const anchor = typeof body.anchorDate === 'string' ? body.anchorDate : todayInTimezone(tz);
     const { weekStart, weekEnd } = weekBounds(anchor);
-    const requestKey = `p13.4:${tz}:${weekStart}-${weekEnd}`;
-    const result = await generateWeeklyReview(ownerId, weekStart, weekEnd, requestKey);
+    const requestKey = typeof body.requestKey === 'string' && body.requestKey.trim().length >= 8
+      ? body.requestKey.trim()
+      : `p13.8:${tz}:${weekStart}:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`;
+    const result = await generateWeeklyReview(ownerId, weekStart, weekEnd, requestKey, {
+      force: body.force === true,
+    });
 
-    // 成功生成记一条回顾活动（不替代日常记录目标）。
+    // 成功生成记一条回顾活动（不替代日常记录目标）；复用旧版本不重复记账。
     if (result.created && !result.insufficient) {
       await db.insert(habitActivities).values({
         ownerId,

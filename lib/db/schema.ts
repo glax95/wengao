@@ -1738,6 +1738,10 @@ export const userSettings = pgTable('user_settings', {
 export const dailyReminderShows = pgTable('daily_reminder_shows', {
   ownerId: uuid('owner_id').notNull(),
   localDate: date('local_date').notNull(),
+  /** P13.8.9 展示状态：eligible | shown | dismissed | expired */
+  state: text('state').notNull().default('shown'),
+  shownAt: timestamp('shown_at', { withTimezone: true }),
+  dismissedAt: timestamp('dismissed_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
   primaryKey({ columns: [t.ownerId, t.localDate] }),
@@ -1753,6 +1757,10 @@ export const dailyEntries = pgTable(
     requestKey: text('request_key').notNull(),
     rawInput: text('raw_input').notNull(),
     currentText: text('current_text').notNull(),
+    /** P13.8.2 该 requestKey 首次提交时规范化内容的 SHA-256；同键不同 hash 判冲突。 */
+    payloadHash: text('payload_hash').notNull().default(''),
+    /** P13.8.2 内容版本号：编辑时做乐观并发检查。 */
+    entryVersion: integer('entry_version').notNull().default(1),
     timezoneLabel: text('timezone_label').notNull(),
     localDate: date('local_date').notNull(),
     backfilled: boolean('backfilled').notNull().default(false),
@@ -1792,12 +1800,15 @@ export const dailyEntryRelations = pgTable(
     targetKind: text('target_kind').notNull(),
     targetId: uuid('target_id').notNull(),
     relationNote: text('relation_note').notNull().default(''),
+    /** P13.8.6 关系语义：source_of | developed_into | cited_by | related */
+    semantic: text('semantic').notNull().default('related'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
     uniqueIndex('daily_entry_relations_unique').on(t.ownerId, t.entryId, t.targetKind, t.targetId),
     index('daily_entry_relations_owner_target_idx').on(t.ownerId, t.targetKind, t.targetId),
     check('daily_entry_relations_kind_check', sql`${t.targetKind} in ('topic','idea_card','writing_task','knowledge_source','daily_entry')`),
+    check('daily_entry_relations_semantic_check', sql`${t.semantic} in ('source_of','developed_into','cited_by','related')`),
   ],
 );
 
@@ -1857,11 +1868,45 @@ export const weeklyReviews = pgTable(
     sourceKind: text('source_kind').notNull().default('deterministic'),
     promptVersion: text('prompt_version').notNull().default(''),
     modelName: text('model_name').notNull().default(''),
+    /** P13.8.4 来源指纹：来源集合 + 内容 Hash 的摘要；不变则复用，变化才产新版本。 */
+    sourceFingerprint: text('source_fingerprint').notNull().default(''),
+    /** P13.8.4 每条来源的版本快照 [{ entryId, textHash, localDate }]，用于说明旧版基于哪个原始版本。 */
+    sourceVersions: jsonb('source_versions').$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    /** P13.8.4 生成配置版本（确定性/模型+Prompt）。 */
+    configVersion: text('config_version').notNull().default('p13.4-deterministic-v1'),
+    /** P13.8.4 作者反馈 [{ highlightKey, verdict, note, at }]，不改原始记录。 */
+    feedback: jsonb('feedback').$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (t) => [uniqueIndex('weekly_reviews_owner_key_unique').on(t.ownerId, t.requestKey)],
+  (t) => [
+    uniqueIndex('weekly_reviews_owner_key_unique').on(t.ownerId, t.requestKey),
+    // P13.8.4：同一周同一版本号唯一，防并发产生同版本两行。
+    uniqueIndex('weekly_reviews_owner_week_version_unique').on(t.ownerId, t.weekStart, t.version),
+    index('weekly_reviews_owner_week_version_idx').on(t.ownerId, t.weekStart, t.version),
+  ],
+);
+
+/** P13.8.5 回顾要点 → 选题：一条 highlight 只能关联一个有效 Topic。 */
+export const weeklyReviewTopics = pgTable(
+  'weekly_review_topics',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    reviewId: uuid('review_id').notNull().references(() => weeklyReviews.id, { onDelete: 'cascade' }),
+    highlightKey: text('highlight_key').notNull(),
+    topicId: uuid('topic_id').notNull(),
+    /** created = 新建选题；merged = 合并到作者已有选题 */
+    action: text('action').notNull().default('created'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('weekly_review_topics_unique').on(t.ownerId, t.reviewId, t.highlightKey),
+    index('weekly_review_topics_owner_topic_idx').on(t.ownerId, t.topicId),
+    check('weekly_review_topics_action_check', sql`${t.action} in ('created','merged')`),
+  ],
 );
 
 export type DailyEntryRow = typeof dailyEntries.$inferSelect;
 export type WeeklyReviewRow = typeof weeklyReviews.$inferSelect;
+export type WeeklyReviewTopicRow = typeof weeklyReviewTopics.$inferSelect;
 export type HabitActivityRow = typeof habitActivities.$inferSelect;

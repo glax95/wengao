@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import Link from 'next/link';
 import { readJsonSafe, describeFailure } from '@/lib/http/read-json-safe';
 import { ENTRY_TYPE_LABELS, type EntryType } from '@/lib/p13/shared';
+import { detectBrowserTimezone } from '@/lib/p13/date';
 
 const DRAFT_KEY = 'wengao-p13-daily-draft-v1';
 
@@ -51,7 +52,7 @@ export function DailyCapture({ compact = false }: { compact?: boolean }) {
     const text = value.trim();
     if (!text || saving) return;
     if (!requestKeyRef.current) requestKeyRef.current = crypto.randomUUID();
-    const key = requestKeyRef.current; // 重试复用同一幂等键
+    let key = requestKeyRef.current; // 重试复用同一幂等键
     setSaving(true);
     setNotice('');
     try {
@@ -62,22 +63,40 @@ export function DailyCapture({ compact = false }: { compact?: boolean }) {
           rawInput: text,
           requestKey: key,
           entryType,
+          // P13.8.1：首次保存会用这个浏览器时区初始化 owner 时区；已有设置不覆盖。
+          timezone: detectBrowserTimezone().timezone,
         }),
       });
+
+      // P13.8.2 冲突：同一请求键被用于不同内容。必须换新键再存，
+      // 绝不能把旧记录当成「新内容已保存」。
+      if (res.status === 409) {
+        key = crypto.randomUUID();
+        requestKeyRef.current = key;
+        persistDraft(text, entryType);
+        setNotice('上次保存的请求标识已用过，已为你换一个，请再点一次保存。内容还在这里。');
+        return;
+      }
+
       const result = await readJsonSafe<{
         entry?: { id: string; localDate: string; backfilled: boolean };
+        outcome?: 'created' | 'idempotent_replay';
         error?: string;
       }>(res);
       if (!result.ok) { setNotice(describeFailure(result)); return; }
       if (!result.data.entry) { setNotice(result.data.error ?? '保存失败，请重试'); return; }
-      // 成功：清草稿、换幂等键、清空输入，但保留详情入口。
+
+      // 成功（新建或幂等命中）：清草稿、换幂等键、清空输入，但保留详情入口。
       window.localStorage.removeItem(DRAFT_KEY);
       requestKeyRef.current = '';
       setValue('');
       setSaved({ id: result.data.entry.id, localDate: result.data.entry.localDate });
-      setNotice('已留下这一笔。原文原样保存，随时可回看。');
+      setNotice(result.data.outcome === 'idempotent_replay'
+        ? '这一笔之前已经保存成功了（网络重试），没有重复记录。'
+        : '已留下这一笔。原文原样保存，随时可回看。');
     } catch {
-      setNotice('网络错误，内容还在这里，可以重试');
+      // 结果未知：保留输入与同一个请求键，下次重试即幂等命中，不会产生两条。
+      setNotice('网络错误，结果未知。内容还在这里，再点一次保存不会重复记一条。');
     } finally {
       setSaving(false);
     }

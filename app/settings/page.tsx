@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { PreferencesPanel } from '@/components/features/PreferencesPanel';
 import { LlmSettingsPanel } from '@/components/features/LlmSettingsPanel';
 import { ReminderSettingsPanel } from '@/components/features/ReminderSettingsPanel';
+import { TimezonePanel } from '@/components/features/TimezonePanel';
 import { SpeakButton } from '@/components/features/Speech';
 
 export const metadata: Metadata = {
@@ -52,6 +53,7 @@ export default function SettingsPage() {
         </div>
       </section>
 
+      <TimezonePanel />
       <PreferencesPanel />
       <LlmSettingsPanel />
       <ReminderSettingsPanel />
