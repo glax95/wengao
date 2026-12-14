@@ -5,7 +5,7 @@
 > 七章：模块所有权 / 任务看板 / 变更记录 / 接口契约 / 请求与阻塞 / 交接 / 技术债。
 
 - 项目名称：问稿（wengao）
-- 最后更新：`2026-12-10 16:27` by `content-director-agent`
+- 最后更新：`2026-12-14 11:20` by `content-director-agent`
 - 自检命令：macOS/Linux `python3 scripts/check_standards.py . --multi-agent`；Windows `python scripts\check_standards.py . --multi-agent`（或 `py -3`）
 - 当前自检：43 通过 / 0 失败 / 1 警告（WARN 见第 7 章 DEBT-001）
 
@@ -355,3 +355,6 @@
 
 | DEBT-032 | P14 独立真人复核未做：当前思想教练质量为实施者按固定标准逐条审阅（4 组 8 问、64/64），按需求 §22.4 不得把模型自评或实施者自评当作最终人工验收 | `docs/P14-COACH-QUALITY-EVALUATION.md` 边界声明 | 对外宣称质量前缺独立第三方证据 | 补 1 名独立评审者按 §3 八维度复核 8 条样本原文，记录结果与异议 | 待处理（P14-N1） |
 | DEBT-033 | P14 真实模型样本仅 4 组 8 问，未形成持续评测台账；gapType 与问句形式一致性仍有轻微偏差（F2 换问标 mechanism 但问句偏经历） | 2026-12-14 真实抽样审阅 | 长期运行无法观察质量漂移；个别问题标签与形式不完全一致 | 按周追加样本并保留评分台账；收紧 Prompt 对缺口类型与问句形式的约束 | 待处理（P14-N2） |
+
+| 2026-12-14 11:20 | content-director-agent | `db/migrations/0031_p15_insights.sql`、`0032_p15_evolution_growth.sql`（新增）、`lib/db/schema.ts`、`scripts/p13-migrate.mjs`、`lib/p15/{evidence,insight-types,rule-review,insight-generation,review-service,relation-service,topic-service,growth,jobs}.ts`（新增）、`lib/repo/{thought-reviews,thought-evolution,topic-candidates,growth-reports}.ts`（新增）、`app/api/p15/**`（新增 11 路由）、`scripts/check-p15-*.mjs`（新增 7 套）、`package.json`、`docs/P15-DESIGN-REVIEW.md`、`docs/P15-QUALITY-EVALUATION.md`、`docs/P15-ITERATION-REPORT.md` | P15 智能思想回顾与个性化成长反馈全阶段（P15.0–P15.6）。用户明确拍板启动 P15（DEBT-029 两周真人验证为外部阻塞，按用户指令推进并如实登记）。P15.0 先只读复核落盘 `docs/P15-DESIGN-REVIEW.md`：确认 P10 关系表已覆盖全部关系类型且带 `confirmation_event_id` 作者确认凭据、P12 已有幂等 Topic 与 P11 任务派生链路、P14 有 Zod+门禁+invokeModel 范式，决定复用不重建；新增 7 张表（0031–0032 纯追加，不改已锁定迁移）。P15.1 六维洞察：来源白名单校验 owner/存在性/软删除，规则型零成本回顾 + 可选真实模型深度回顾（Zod、逐字摘录忠实度、人格/心理/智力/总分定性措辞硬拦截、注入防护、有限重试），source fingerprint 缓存、新来源产新版本旧版可读、作者逐条认可/纠正/拒绝，原始记录只读。P15.2 关系从洞察派生为 `pending`，强关系需作者显式指定且必须真实事件 id，语义相似不自动升级；观点演变时间线前后原文+时间+来源可追溯。P15.3 候选确认后才建 P12 Topic（`user_prompted` + 幂等），可复用 `deriveTaskFromTopic` 建 P11 任务。P15.4 可观察维度成长反馈，前后具体例子、来源分离、维度可隐藏、不给总分不推断人格、不按记录数判成长。P15.5 异步任务状态机（租约回收、attempts 上限、取消优先）。过程中修复 4 个真实缺陷：`loadReviewSources` 的 `Math.max(2,...)` 误过滤全部来源；中文长串无共现 token 致 focus 缺失；`db.execute` 原生 SQL 参数绑定错位改 drizzle `sql`；跨 owner 项目查询未捕获异常返回 500 改 400。回归：P15 六套 61 PASS、P13.8 八套 73 PASS、P14 七套 73 PASS、P15 真实 HTTP 10 PASS；门禁 typecheck 0 / lint 0 / check 43 PASS·0 FAIL·1 既有 WARN / build 成功。源码包 `wengao-source-2026-12-14-P15.zip`；提交 `db6a1e0`。 | TASK-050 |
+| DEBT-034 | P15 §30.2 要求作者/人工审阅真实授权样本，本轮评测使用构造的授权脱敏样本（十类场景），未使用真实用户数据，也未做独立真人主观验收；主观质量结论边界已写入 `docs/P15-QUALITY-EVALUATION.md` | `docs/P15-QUALITY-EVALUATION.md` §1；需求 §30.2 | 自动断言只能证明客观可判事实（来源 id、逐字摘录、忠实度闸门），不能替代作者对洞察是否有帮助的主观判断 | 公网部署后取得真实用户授权样本，按 §30.2 七维度由作者或独立评审者抽样复核并留档 | 待处理（P15-N1，随 DEBT-029 外部条件解决） |
