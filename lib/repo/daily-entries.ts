@@ -8,6 +8,7 @@ import {
 } from '@/lib/db/schema';
 import { ENTRY_TYPES, resolveLocalDate, todayInTimezone } from '@/lib/p13/shared';
 import { payloadHashOf } from '@/lib/p13/idempotency';
+import { sourceFingerprint, sourcePreview, tryMarkSourceChanged } from '@/lib/p157/sources';
 import { isUuid } from './daily-entry-relations';
 import { getTimezoneSetting, setOwnerTimezone } from './user-settings';
 
@@ -131,7 +132,7 @@ export async function createDailyEntry(ownerId: string, raw: unknown): Promise<C
   const entryType = input.entryType ?? '';
   const payloadHash = payloadHashOf({ rawInput: input.rawInput, entryType, localDate: date });
 
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx) => {
     const [existing] = await tx.select().from(dailyEntries)
       .where(and(eq(dailyEntries.ownerId, ownerId), eq(dailyEntries.requestKey, input.requestKey)))
       .limit(1);
@@ -169,6 +170,15 @@ export async function createDailyEntry(ownerId: string, raw: unknown): Promise<C
 
     return { entry: created, outcome: 'created' as const };
   });
+  if (result.outcome === 'created') {
+    await tryMarkSourceChanged({
+      ownerId,
+      sourceType: 'daily_entry',
+      sourceId: result.entry.id,
+      fingerprint: sourceFingerprint(sourcePreview(result.entry.rawInput)),
+    });
+  }
+  return result;
 }
 
 /**
@@ -201,7 +211,7 @@ export async function updateDailyEntry(
     throw new EntryVersionConflictError();
   }
 
-  return db.transaction(async (tx) => {
+  const updated = await db.transaction(async (tx) => {
     if (patch.currentText !== undefined && patch.currentText.trim() !== existing.currentText) {
       await tx.insert(dailyEntryEdits).values({
         ownerId, entryId: id, textSnapshot: existing.currentText,
@@ -222,6 +232,13 @@ export async function updateDailyEntry(
     if (!updated) throw new EntryVersionConflictError();
     return updated;
   });
+  await tryMarkSourceChanged({
+    ownerId,
+    sourceType: 'daily_entry',
+    sourceId: updated.id,
+    fingerprint: sourceFingerprint(sourcePreview(updated.currentText || updated.rawInput)),
+  });
+  return updated;
 }
 
 /** 详情：原文 + 当前正文 + 修改历史 + 关联数，owner 隔离。 */

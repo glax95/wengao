@@ -45,10 +45,12 @@ export async function confirmTopicCandidate(ownerId: string, candidateId: string
 }> {
   const candidate = await getCandidate(ownerId, candidateId);
   if (!candidate) return { topicId: null, created: false, reason: '候选不存在或无权访问' };
-  if (candidate.status === 'confirmed' && candidate.topicId) {
+  if ((candidate.status === 'confirmed' || candidate.status === 'accepted' || candidate.status === 'in_progress') && candidate.topicId) {
     return { topicId: candidate.topicId, created: false, reason: '已确认，复用现有选题' };
   }
-  if (candidate.status === 'rejected') return { topicId: null, created: false, reason: '候选已被拒绝' };
+  if (candidate.status === 'rejected' || candidate.status === 'merged') {
+    return { topicId: null, created: false, reason: '候选已被拒绝或合并' };
+  }
 
   const rawInput = [candidate.title, candidate.why].filter(Boolean).join('\n').slice(0, 20000);
   const topic = await createTopic(ownerId, {
@@ -61,7 +63,8 @@ export async function confirmTopicCandidate(ownerId: string, candidateId: string
   await updateTopic(ownerId, topic.id, {
     title: candidate.title,
     summary: candidate.why,
-    coreAngle: candidate.coreAngle,
+    ...(candidate.coreQuestion ? { coreQuestion: candidate.coreQuestion } : {}),
+    coreAngle: candidate.angle || candidate.coreAngle,
     intendedAudience: candidate.audience,
     suggestedContentForms: candidate.suggestedForms,
     suggestedChannels: candidate.suggestedChannels,

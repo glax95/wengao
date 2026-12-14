@@ -152,6 +152,17 @@ function review(sources) {
   ok('样本10 用户纠正：原文保留、纠正另存');
 }
 
+/* ---------- P15.7 分层证据纪律：无来源不通过，解释必须写新增价值 ---------- */
+{
+  const ref = [{ type: 'daily_entry', id: 'a1', excerpt: '协作流程需要调整' }];
+  const base = { insightType: 'focus', title: '关注协作', summary: '来源显示协作流程', interpretation: '', evidenceExcerpts: [], confidence: 'low', isHypothesis: false, dedupeKey: 'layer-1' };
+  assert(insightIsSafe({ ...base, evidenceRefs: [] }).ok === false, 'P15.7：无来源洞察不得通过质量门禁');
+  assert(insightIsSafe({ ...base, evidenceRefs: ref, layer: 'observation' }).ok === true, 'P15.7：基础观察有来源即可通过');
+  assert(insightIsSafe({ ...base, evidenceRefs: ref, layer: 'interpretation', addedValue: '' }).ok === false, 'P15.7：解释缺新增价值不得通过');
+  assert(insightIsSafe({ ...base, evidenceRefs: ref, layer: 'interpretation', addedValue: '补充了边界条件' }).ok === true, 'P15.7：解释写明新增价值可通过');
+  ok('P15.7 洞察分层：来源必填、解释需新增价值');
+}
+
 /* ---------- 引用忠实度硬闸门（虚构片段必须被拦） ---------- */
 {
   const verified = [{ type: 'daily_entry', id: 'a1', text: '协作流程需要调整', textHash: 'x' }];

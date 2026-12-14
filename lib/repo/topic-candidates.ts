@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import { db } from '@/lib/db/client';
 import { p15TopicCandidates, type P15EvidenceRef, type P15TopicCandidateRow } from '@/lib/db/schema';
@@ -84,11 +84,11 @@ export async function listCandidates(ownerId: string): Promise<P15TopicCandidate
 /** 原子回填 topicId：仅 pending 且 topicId 为空时更新，防重复确认竞争。 */
 export async function markCandidateConfirmed(ownerId: string, candidateId: string, topicId: string): Promise<P15TopicCandidateRow | null> {
   const [row] = await db.update(p15TopicCandidates)
-    .set({ status: 'confirmed', topicId })
+    .set({ status: 'confirmed', topicId, updatedAt: new Date() })
     .where(and(
       eq(p15TopicCandidates.id, candidateId),
       eq(p15TopicCandidates.ownerId, ownerId),
-      eq(p15TopicCandidates.status, 'pending'),
+      inArray(p15TopicCandidates.status, ['pending', 'new', 'pending_review', 'in_progress']),
     ))
     .returning();
   return row ?? null;
@@ -97,7 +97,7 @@ export async function markCandidateConfirmed(ownerId: string, candidateId: strin
 /** 作者拒绝候选。 */
 export async function markCandidateRejected(ownerId: string, candidateId: string): Promise<P15TopicCandidateRow | null> {
   const [row] = await db.update(p15TopicCandidates)
-    .set({ status: 'rejected' })
+    .set({ status: 'rejected', updatedAt: new Date() })
     .where(and(
       eq(p15TopicCandidates.id, candidateId),
       eq(p15TopicCandidates.ownerId, ownerId),

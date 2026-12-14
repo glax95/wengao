@@ -3,7 +3,7 @@
  *
  * 纪律（需求 §23.1 / §24.4 / §27）：
  * - AI 只能提假设，不替作者定义思想、人格、动机或人生状态；
- * - 每条洞察至少有来源，无来源必须标 isHypothesis；
+ * - 每条洞察（事实/解释/假设）都必须至少关联一个触发来源；假设还要明确标记；
  * - confidence 是质量等级，不是统计概率；
  * - 不凭记录减少推断缺动力/情绪变化，不给总分。
  */
@@ -23,6 +23,9 @@ export const INSIGHT_TYPE_LABEL: Record<InsightType, string> = {
 export const AUTHOR_STATUSES = ['unseen', 'accepted', 'partial', 'corrected', 'rejected'] as const;
 export type AuthorStatus = (typeof AUTHOR_STATUSES)[number];
 
+export type InsightLayer = 'observation' | 'interpretation';
+export type EvidenceKind = 'direct' | 'context' | 'hypothesis';
+
 export type InsightDraft = {
   insightType: InsightType;
   title: string;
@@ -33,6 +36,11 @@ export type InsightDraft = {
   confidence: 'low' | 'medium' | 'high';
   isHypothesis: boolean;
   dedupeKey: string;
+  /** P15.7：基础观察 / AI 深度解释分层；缺省按观察处理。 */
+  layer?: InsightLayer | undefined;
+  evidenceKind?: EvidenceKind | undefined;
+  /** 解释型洞察必须说明相较基础观察新增了什么判断价值。 */
+  addedValue?: string | undefined;
 };
 
 /** 定性/人格/心理/总分类措辞：命中即质量门禁不过，不采纳该洞察。 */
@@ -56,16 +64,34 @@ export function forbiddenPhraseIn(text: string): string | null {
   return null;
 }
 
-/** 无来源推断必须标假设；有来源但措辞命中禁用词也不得作为事实呈现。 */
+/**
+ * P15.7 统一证据语义：事实、解释、假设都必须有触发来源；
+ * 假设要显式标记，解释要说明新增价值；无来源的自由猜测一律拒绝。
+ */
 export function insightIsSafe(draft: InsightDraft): { ok: boolean; reason: string } {
   if (!INSIGHT_TYPES.includes(draft.insightType)) return { ok: false, reason: '未知洞察类型' };
   if (draft.title.trim().length < 2) return { ok: false, reason: '标题过短' };
-  const hasSource = draft.evidenceRefs.length > 0;
-  if (!hasSource && !draft.isHypothesis) return { ok: false, reason: '无来源推断必须标为假设' };
+  if (draft.evidenceRefs.length === 0) return { ok: false, reason: '每条洞察都必须关联至少一个授权来源' };
+  const layer = draft.layer ?? 'observation';
+  if (layer === 'interpretation' && (draft.addedValue ?? '').trim().length < 4) {
+    return { ok: false, reason: 'AI 深度解释必须说明相较基础观察的新增价值' };
+  }
   const allText = `${draft.title}\n${draft.summary}\n${draft.interpretation}`;
   const phrase = forbiddenPhraseIn(allText);
   if (phrase) return { ok: false, reason: `包含不允许的定性措辞：${phrase}` };
   return { ok: true, reason: '' };
+}
+
+/** 统一去重键：同一洞察类型 + 同一组来源 + 同一主题不再重复展示。 */
+export function canonicalInsightDedupeKey(draft: InsightDraft): string {
+  const ids = draft.evidenceRefs
+    .map((r) => `${r.type}:${r.id}`)
+    .sort()
+    .join(',');
+  const subject = `${draft.title}${draft.summary}`
+    .replace(/[「」『』\s，。、：:]/g, '')
+    .slice(0, 48);
+  return `${draft.insightType}:${ids}:${subject}`;
 }
 
 /** 长期主题至少需要两个不同日期的来源，避免把一次偶然提及说成长期关注（§24.2A）。 */

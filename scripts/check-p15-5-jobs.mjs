@@ -74,6 +74,8 @@ try {
   for (let i = 0; i < 3; i += 1) {
     await claimJobWithAttempts(owner, j3.job.id);
     await failJob(owner, j3.job.id, `第 ${i + 1} 次失败：模型超时`);
+    // P15.7 起失败有指数退避；测试直接跳到下一次到期，不等待真实 15s/60s。
+    await client.query("update p15_jobs set next_attempt_at=now() where id=$1", [j3.job.id]);
   }
   const failedJob = await getJob(owner, j3.job.id);
   assert(failedJob?.status === 'failed' && failedJob.attempts === 3, '三次失败后应为 failed');

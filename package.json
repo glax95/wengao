@@ -123,7 +123,13 @@
     "check:p15-3-topics": "node --env-file=.env.local scripts/check-p15-3-topics.mjs",
     "check:p15-4-growth": "node --env-file=.env.local scripts/check-p15-4-growth.mjs",
     "check:p15-5-jobs": "node --env-file=.env.local scripts/check-p15-5-jobs.mjs",
-    "check:p15-6-eval": "node --env-file=.env.local scripts/check-p15-6-eval.mjs"
+    "check:p15-6-eval": "node --env-file=.env.local scripts/check-p15-6-eval.mjs",
+    "worker:p15": "node --env-file=.env.local scripts/p15-worker.mjs",
+    "check:p15-7-reliability": "node --env-file=.env.local scripts/check-p15-7-reliability.mjs",
+    "check:p15-7-discovery": "node --env-file=.env.local scripts/check-p15-7-discovery.mjs",
+    "check:p15-7-eval": "node --env-file=.env.local scripts/check-p15-7-eval.mjs",
+    "check:p15-http": "node --env-file=.env.local scripts/check-p15-http.mjs",
+    "check:p15-7-http": "node --env-file=.env.local scripts/check-p15-7-http.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",

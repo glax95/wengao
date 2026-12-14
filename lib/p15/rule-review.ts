@@ -259,5 +259,12 @@ export function buildRuleInsights(input: ReviewInput): InsightDraft[] {
     });
   }
 
-  return drafts.filter((d) => insightIsSafe(d).ok);
+  // P15.7 分层：规则型全部是可验证的基础观察，不冒充 AI 深度解释。
+  const layered = drafts.map((d) => ({
+    ...d,
+    layer: 'observation' as const,
+    evidenceKind: (d.isHypothesis ? 'hypothesis' : 'direct') as 'hypothesis' | 'direct',
+    addedValue: '',
+  }));
+  return layered.filter((d) => insightIsSafe(d).ok);
 }

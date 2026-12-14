@@ -22,6 +22,12 @@ export function Header() {
           <Link href="/journal" className="nav-hide" data-active={active('/journal')}>
             我的记录
           </Link>
+          <Link href="/retrospective" className="nav-hide" data-active={active('/retrospective')}>
+            思想复盘
+          </Link>
+          <Link href="/topic-radar" className="nav-hide" data-active={active('/topic-radar')}>
+            AI 选题库
+          </Link>
           <Link href="/topics" className="nav-hide" data-active={active('/topics')}>
             选题库
           </Link>

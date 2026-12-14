@@ -14,6 +14,7 @@ import {
 } from '@/lib/db/schema';
 import { mapLegacyChaptersToOutput } from '@/lib/p11/legacy-adapter';
 import { validateBlockType } from '@/lib/p11/taxonomy';
+import { sourceFingerprint, sourcePreview, tryMarkSourceChanged } from '@/lib/p157/sources';
 import { isConfirmedBlock } from './output-blocks';
 import {
   parseWritingTaskProfile,
@@ -181,7 +182,14 @@ export async function createWritingOutput(
 ): Promise<WritingOutputDetail> {
   const profile = parseWritingTaskProfile(input.profile);
   await requireProject(ownerId, input.projectId);
-  return db.transaction((tx) => insertWritingOutputInTx(tx, ownerId, input, profile));
+  const detail = await db.transaction((tx) => insertWritingOutputInTx(tx, ownerId, input, profile));
+  await tryMarkSourceChanged({
+    ownerId,
+    sourceType: 'writing_output',
+    sourceId: detail.output.id,
+    fingerprint: sourceFingerprint(sourcePreview(detail.output.title)),
+  });
+  return detail;
 }
 
 /** 配置改变写新版本 + 新快照，旧 Profile 与旧快照原样保留。 */

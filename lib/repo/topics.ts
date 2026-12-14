@@ -13,6 +13,7 @@ import {
   type TopicStatus,
 } from '@/lib/p12/topic-status';
 import { isContentForm, isChannelFamily, isWritingPurpose } from '@/lib/p11/taxonomy';
+import { sourceFingerprint, sourcePreview, tryMarkSourceChanged } from '@/lib/p157/sources';
 
 /** ownerId 永远来自会话，绝不从请求体取。 */
 export class TopicAccessError extends Error {
@@ -138,6 +139,12 @@ export async function createTopic(ownerId: string, raw: unknown): Promise<TopicR
     })
     .returning();
   if (!row) throw new Error('选题写入失败：数据库没有返回记录');
+  await tryMarkSourceChanged({
+    ownerId,
+    sourceType: 'topic',
+    sourceId: row.id,
+    fingerprint: sourceFingerprint(sourcePreview(`${row.summary}\n${row.coreQuestion}\n${row.coreAngle}\n${row.rawInput}`)),
+  });
   return row;
 }
 
@@ -176,6 +183,12 @@ export async function updateTopic(
     .where(and(eq(topics.id, topicId), eq(topics.ownerId, ownerId)))
     .returning();
   if (!row) throw new TopicAccessError();
+  await tryMarkSourceChanged({
+    ownerId,
+    sourceType: 'topic',
+    sourceId: row.id,
+    fingerprint: sourceFingerprint(sourcePreview(`${row.summary}\n${row.coreQuestion}\n${row.coreAngle}\n${row.rawInput}`)),
+  });
   return row;
 }
 

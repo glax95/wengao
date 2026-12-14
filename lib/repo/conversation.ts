@@ -19,6 +19,7 @@ import {
 import { DRIVE_LEVELS, type DriveLevel } from '@/lib/agent/types';
 import { assertOwnsProject } from '@/lib/repo/writing';
 import { decryptSecret, encryptSecret } from '@/lib/crypto/secret';
+import { sourceFingerprint, sourcePreview, tryMarkSourceChanged } from '@/lib/p157/sources';
 
 /**
  * 新工作台仓储（P0 地基）。所有写路径第一参数都是 ownerId，且先过项目归属校验。
@@ -421,6 +422,12 @@ export async function addIdeaCard(input: {
     .returning();
   const row = rows[0];
   if (!row) throw new Error('写入素材失败');
+  await tryMarkSourceChanged({
+    ownerId: input.ownerId,
+    sourceType: 'idea_card',
+    sourceId: row.id,
+    fingerprint: sourceFingerprint(sourcePreview(row.content)),
+  });
   return row;
 }
 
@@ -557,6 +564,12 @@ export async function addKnowledgeSource(input: {
     .returning();
   const row = rows[0];
   if (!row) throw new Error('写入知识源失败');
+  await tryMarkSourceChanged({
+    ownerId: input.ownerId,
+    sourceType: 'knowledge_source',
+    sourceId: row.id,
+    fingerprint: sourceFingerprint(sourcePreview(row.content)),
+  });
   const { credential: _credential, ...safe } = row;
   return safe;
 }

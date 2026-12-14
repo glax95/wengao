@@ -36,11 +36,16 @@ assert(forbiddenPhraseIn('综合评分 92 分') !== null, '总分应被识别');
 assert(forbiddenPhraseIn('本期有 3 条记录提到协作') === null, '客观描述不应误伤');
 ok('禁用措辞闸门：定性/总分拦截，客观描述放行');
 
-assert(insightIsSafe({ insightType: 'focus', title: '关注协作', summary: '3 条记录', interpretation: '', evidenceRefs: [], evidenceExcerpts: [], confidence: 'low', isHypothesis: true, dedupeKey: 'x' }).ok,
-  '无来源但标假设应安全');
+const withSource = [{ type: 'daily_entry', id: 'source-1', excerpt: '协作流程需要调整' }];
+assert(!insightIsSafe({ insightType: 'focus', title: '关注协作', summary: '3 条记录', interpretation: '', evidenceRefs: [], evidenceExcerpts: [], confidence: 'low', isHypothesis: true, dedupeKey: 'x' }).ok,
+  '无来源即使标假设也必须拦截');
 assert(!insightIsSafe({ insightType: 'focus', title: '关注协作', summary: '', interpretation: '', evidenceRefs: [], evidenceExcerpts: [], confidence: 'low', isHypothesis: false, dedupeKey: 'x' }).ok,
   '无来源未标假设应拦截');
-ok('来源/假设纪律：无来源必须标假设');
+assert(insightIsSafe({ insightType: 'focus', title: '关注协作', summary: '3 条记录', interpretation: '', evidenceRefs: withSource, evidenceExcerpts: [], confidence: 'low', isHypothesis: true, evidenceKind: 'hypothesis', dedupeKey: 'x' }).ok,
+  '有来源且明确标假设应放行');
+assert(!insightIsSafe({ insightType: 'focus', title: '关注协作', summary: '补充解释', interpretation: '流程可能是瓶颈', layer: 'interpretation', evidenceRefs: withSource, evidenceExcerpts: [], confidence: 'low', isHypothesis: false, addedValue: '', dedupeKey: 'x' }).ok,
+  '解释型洞察缺新增价值应拦截');
+ok('来源/假设纪律：事实/解释/假设都必须有触发来源，解释还要说明新增价值');
 
 assert(enoughForLongTerm(['2026-12-01', '2026-12-01']) === false, '单一日期不算长期');
 assert(enoughForLongTerm(['2026-12-01', '2026-12-08']) === true, '跨日期才算长期');

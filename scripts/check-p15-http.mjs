@@ -44,6 +44,20 @@ async function req(method, urlPath, { body, signedCookie = cookie } = {}) {
   return { status: res.status, json, text };
 }
 
+/** P15.7 起回顾走异步任务：轮询到 done/failed，不把 202 误当成生成完成。 */
+async function waitJob(jobId) {
+  for (let i = 0; i < 100; i += 1) {
+    const row = await req('GET', `/api/p15/jobs/${jobId}`);
+    assert(row.status === 200 && row.json.job, '任务应可查询');
+    if (row.json.job.status === 'done') return row.json.job;
+    if (row.json.job.status === 'failed' || row.json.job.status === 'cancelled') {
+      throw new Error(`任务未成功：${row.json.job.status} ${row.json.job.lastError ?? ''}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error('任务等待超时');
+}
+
 try {
   // 无 cookie：middleware 会签发匿名 owner（与首页分流一致），新访客应拿到空数据而非他人数据。
   const noAuth = await req('GET', '/api/p15/review?from=2026-12-01&to=2026-12-14', { signedCookie: null });
@@ -60,14 +74,19 @@ try {
     requestKey: `p15http-${crypto.randomUUID()}`, localDate: '2026-12-12', timezone: 'Asia/Shanghai',
   });
 
-  // 1. 规则型回顾生成（真实 HTTP POST）。
+  // 1. 规则型回顾生成（真实 HTTP POST → 后台 job → 读取结果）。
   const gen = await req('POST', '/api/p15/review', {
     body: { from: '2026-12-01', to: '2026-12-14', granularity: 'custom', mode: 'rule' },
   });
-  assert(gen.status === 201 || gen.status === 200, `回顾生成应成功，实际 ${gen.status}`);
-  assert(Array.isArray(gen.json.insights) && gen.json.insights.length > 0, '应返回真实洞察');
-  const insight = gen.json.insights[0];
-  ok(`真实 HTTP：POST /api/p15/review 生成 ${gen.json.insights.length} 条洞察`);
+  assert(gen.status === 202 || gen.status === 200, `回顾任务应创建成功，实际 ${gen.status}`);
+  assert(gen.json.jobId, '应返回 jobId');
+  const reviewJob = await waitJob(gen.json.jobId);
+  assert(reviewJob.resultRef, '完成任务应回写 review id');
+  const generated = await req('GET', '/api/p15/review?from=2026-12-01&to=2026-12-14');
+  const insights = generated.json.review?.insights ?? [];
+  assert(insights.length > 0, '应返回真实洞察');
+  const insight = insights[0];
+  ok(`真实 HTTP：POST /api/p15/review 异步生成 ${insights.length} 条洞察`);
 
   // 2. 回顾读取 + 版本列表。
   const list = await req('GET', '/api/p15/review?from=2026-12-01&to=2026-12-14&versions=1');
@@ -102,7 +121,7 @@ try {
   ok('真实 HTTP：POST /api/p15/growth 生成可观察维度');
 
   // 7. 候选创建 + 确认建 Topic（幂等）：从洞察的真实来源引用取 entry id。
-  const entryIds = gen.json.insights.flatMap((i) => (i.evidenceRefs ?? []).filter((r) => r.type === 'daily_entry').map((r) => r.id));
+  const entryIds = insights.flatMap((i) => (i.evidenceRefs ?? []).filter((r) => r.type === 'daily_entry').map((r) => r.id));
   assert(entryIds.length > 0, '洞察应含真实记录来源 id');
   const candidate = await req('POST', '/api/p15/topic-candidates', {
     body: {
@@ -139,7 +158,7 @@ try {
   const pg = (await import('pg')).default;
   const c = new pg.Client({ connectionString: dbUrl });
   await c.connect();
-  for (const table of ['insight_feedback_events', 'thought_insights', 'thought_reviews', 'growth_reports', 'p15_topic_candidates', 'p15_jobs', 'topics', 'daily_entries']) {
+  for (const table of ['insight_feedback_events', 'thought_insights', 'thought_reviews', 'growth_reports', 'p15_topic_candidates', 'p15_jobs', 'topics', 'habit_activities', 'p157_source_events', 'daily_entries']) {
     await c.query(`delete from ${table} where owner_id=$1`, [owner]).catch(() => {});
   }
   await c.query('delete from users where id=$1', [owner]).catch(() => {});

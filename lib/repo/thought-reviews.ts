@@ -1,5 +1,6 @@
 import 'server-only';
-import { and, desc, eq } from 'drizzle-orm';
+import { createHash } from 'node:crypto';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
 import {
   insightFeedbackEvents,
@@ -7,8 +8,9 @@ import {
   thoughtReviews,
 } from '@/lib/db/schema';
 import type { InsightDraft } from '@/lib/p15/insight-types';
-import { AUTHOR_STATUSES, insightIsSafe } from '@/lib/p15/insight-types';
+import { AUTHOR_STATUSES, canonicalInsightDedupeKey, insightIsSafe } from '@/lib/p15/insight-types';
 import { verifyEvidence } from '@/lib/p15/evidence';
+import { sourceFingerprint, sourcePreview, tryMarkSourceChanged } from '@/lib/p157/sources';
 import type { ThoughtReviewRow, ThoughtInsightRow, P15EvidenceRef } from '@/lib/db/schema';
 
 /**
@@ -57,6 +59,25 @@ export async function listReviewVersions(ownerId: string, periodKey: string): Pr
     .orderBy(desc(thoughtReviews.version));
 }
 
+/** 读取指定历史版本（owner 隔离），旧版只读不可覆盖。 */
+export async function getReviewVersion(ownerId: string, periodKey: string, version: number): Promise<{
+  review: ThoughtReviewRow;
+  insights: ThoughtInsightRow[];
+} | null> {
+  const [review] = await db.select().from(thoughtReviews)
+    .where(and(
+      eq(thoughtReviews.ownerId, ownerId),
+      eq(thoughtReviews.periodKey, periodKey),
+      eq(thoughtReviews.version, version),
+    ))
+    .limit(1);
+  if (!review) return null;
+  const insights = await db.select().from(thoughtInsights)
+    .where(and(eq(thoughtInsights.ownerId, ownerId), eq(thoughtInsights.reviewId, review.id)))
+    .orderBy(thoughtInsights.insightType);
+  return { review, insights };
+}
+
 /** 按洞察 id 取单条（owner 隔离），用于反馈。 */
 export async function getInsight(ownerId: string, insightId: string): Promise<ThoughtInsightRow | null> {
   const [row] = await db.select().from(thoughtInsights)
@@ -96,10 +117,20 @@ export async function saveInsights(
       evidenceExcerpts: draft.evidenceExcerpts,
       confidence: draft.confidence,
       isHypothesis: draft.isHypothesis,
-      dedupeKey: draft.dedupeKey,
+      layer: draft.layer ?? 'observation',
+      evidenceKind: draft.evidenceKind ?? (draft.isHypothesis ? 'hypothesis' : 'direct'),
+      addedValue: draft.addedValue ?? '',
+      dedupeKey: canonicalInsightDedupeKey(draft),
     }).onConflictDoNothing().returning();
-    if (inserted) rows.push(inserted);
-    else skipped += 1;
+    if (inserted) {
+      rows.push(inserted);
+      await tryMarkSourceChanged({
+        ownerId,
+        sourceType: 'thought_insight',
+        sourceId: inserted.id,
+        fingerprint: sourceFingerprint(sourcePreview(`${draft.summary}\n${draft.interpretation}`)),
+      });
+    } else skipped += 1;
   }
   return { rows, skipped };
 }
@@ -138,6 +169,62 @@ export async function createReview(input: {
 }
 
 /**
+ * P15.7：事务内用咨询锁保护版本号分配。
+ * 同一 owner+period 的并发生成串行化，版本由事务内 max(version)+1 得出；
+ * 极端情况下命中唯一约束时安全重试一次，仍冲突则明确报错，绝不静默覆盖旧版本。
+ */
+export async function createReviewAtomic(input: {
+  ownerId: string;
+  periodKey: string;
+  scopeJson: Record<string, unknown>;
+  sourceIds: string[];
+  sourceFingerprint: string;
+  sourceVersions: unknown[];
+  configVersion: string;
+  modelName: string;
+  promptVersion: string;
+  status: 'pending' | 'running' | 'done' | 'partial' | 'degraded' | 'failed' | 'cancelled';
+  errorKind?: string | undefined;
+  jobId?: string | undefined;
+}): Promise<ThoughtReviewRow> {
+  const insertOnce = () => db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${input.ownerId + ':' + input.periodKey}))`);
+    const [latest] = await tx
+      .select({ version: thoughtReviews.version })
+      .from(thoughtReviews)
+      .where(and(eq(thoughtReviews.ownerId, input.ownerId), eq(thoughtReviews.periodKey, input.periodKey)))
+      .orderBy(desc(thoughtReviews.version))
+      .limit(1);
+    const [row] = await tx.insert(thoughtReviews).values({
+      ownerId: input.ownerId,
+      periodKey: input.periodKey,
+      version: (latest?.version ?? 0) + 1,
+      scopeJson: input.scopeJson,
+      sourceIds: input.sourceIds,
+      sourceFingerprint: input.sourceFingerprint,
+      sourceVersions: input.sourceVersions,
+      configVersion: input.configVersion,
+      modelName: input.modelName,
+      promptVersion: input.promptVersion,
+      status: input.status,
+      errorKind: input.errorKind ?? '',
+      jobId: input.jobId ?? null,
+      sourceCount: input.sourceIds.length,
+    }).returning();
+    if (!row) throw new ReviewAccessError('保存回顾失败');
+    return row;
+  });
+  try {
+    return await insertOnce();
+  } catch (error) {
+    if (error instanceof Error && /duplicate key|unique constraint/i.test(error.message)) {
+      return insertOnce();
+    }
+    throw error;
+  }
+}
+
+/**
  * 作者对单条洞察表态：认可/部分认可/纠正/拒绝。
  * - 状态只允许合法枚举；
  * - append 反馈事件，原洞察状态更新，原记录不动；
@@ -147,26 +234,45 @@ export async function setInsightFeedback(input: {
   ownerId: string;
   insightId: string;
   verdict: string;
-  note?: string;
-}): Promise<{ insight: ThoughtInsightRow; event: typeof insightFeedbackEvents.$inferSelect } | null> {
+  note?: string | undefined;
+  requestKey?: string | undefined;
+}): Promise<{ insight: ThoughtInsightRow; event: typeof insightFeedbackEvents.$inferSelect; reused: boolean } | null> {
   if (!AUTHOR_STATUSES.includes(input.verdict as (typeof AUTHOR_STATUSES)[number])) {
     throw new ReviewAccessError('无效的洞察反馈状态');
   }
-  const current = await getInsight(input.ownerId, input.insightId);
-  if (!current) return null;
   const note = (input.note ?? '').slice(0, 1000);
-  const [event] = await db.insert(insightFeedbackEvents).values({
-    ownerId: input.ownerId,
-    insightId: input.insightId,
-    fromStatus: current.authorStatus,
-    toStatus: input.verdict,
-    note,
-  }).returning();
-  const [updated] = await db.update(thoughtInsights)
-    .set({ authorStatus: input.verdict, authorNote: note, updatedAt: new Date() })
-    .where(and(eq(thoughtInsights.id, input.insightId), eq(thoughtInsights.ownerId, input.ownerId)))
-    .returning();
-  return updated && event ? { insight: updated, event } : null;
+  // 同一 owner+洞察+结论+备注只产生一次事件；重复点击幂等，不同纠正内容仍可留痕。
+  const requestKey = input.requestKey
+    ?? createHash('sha256').update([input.ownerId, input.insightId, input.verdict, note].join('\u0000')).digest('hex');
+  return db.transaction(async (tx) => {
+    const [current] = await tx.select().from(thoughtInsights)
+      .where(and(eq(thoughtInsights.id, input.insightId), eq(thoughtInsights.ownerId, input.ownerId)))
+      .limit(1);
+    if (!current) return null;
+    const [prior] = await tx.select().from(insightFeedbackEvents)
+      .where(and(eq(insightFeedbackEvents.ownerId, input.ownerId), eq(insightFeedbackEvents.requestKey, requestKey)))
+      .limit(1);
+    if (prior) return { insight: current, event: prior, reused: true };
+    const [event] = await tx.insert(insightFeedbackEvents).values({
+      ownerId: input.ownerId,
+      insightId: input.insightId,
+      fromStatus: current.authorStatus,
+      toStatus: input.verdict,
+      note,
+      requestKey,
+    }).onConflictDoNothing().returning();
+    if (!event) {
+      const [raced] = await tx.select().from(insightFeedbackEvents)
+        .where(and(eq(insightFeedbackEvents.ownerId, input.ownerId), eq(insightFeedbackEvents.requestKey, requestKey)))
+        .limit(1);
+      return raced ? { insight: current, event: raced, reused: true } : null;
+    }
+    const [updated] = await tx.update(thoughtInsights)
+      .set({ authorStatus: input.verdict, authorNote: note, updatedAt: new Date() })
+      .where(and(eq(thoughtInsights.id, input.insightId), eq(thoughtInsights.ownerId, input.ownerId)))
+      .returning();
+    return updated ? { insight: updated, event, reused: false } : null;
+  });
 }
 
 /** 读取某条洞察的反馈历史（作者可纠正、可回看）。 */

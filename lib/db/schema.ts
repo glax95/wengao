@@ -2088,14 +2088,17 @@ export const thoughtReviews = pgTable(
     configVersion: text('config_version').notNull().default(''),
     modelName: text('model_name').notNull().default(''),
     promptVersion: text('prompt_version').notNull().default(''),
-    /** done | degraded（无来源或模型不可用，如实降级） */
+    /** pending | running | done | partial | degraded | failed | cancelled */
     status: text('status').notNull().default('done'),
+    errorKind: text('error_kind').notNull().default(''),
+    jobId: uuid('job_id'),
+    sourceCount: integer('source_count').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
     uniqueIndex('thought_reviews_owner_period_version_unique').on(t.ownerId, t.periodKey, t.version),
     index('thought_reviews_owner_period_idx').on(t.ownerId, t.periodKey, t.createdAt),
-    check('thought_reviews_status_check', sql`${t.status} in ('done','degraded')`),
+    check('thought_reviews_status_check', sql`${t.status} in ('pending','running','done','partial','degraded','failed','cancelled')`),
   ],
 );
 
@@ -2117,6 +2120,12 @@ export const thoughtInsights = pgTable(
     /** low | medium | high：质量等级，非统计概率 */
     confidence: text('confidence').notNull().default('low'),
     isHypothesis: boolean('is_hypothesis').notNull().default(false),
+    /** observation（可验证基础观察）| interpretation（AI 深度解释） */
+    layer: text('layer').notNull().default('observation'),
+    /** direct | context | hypothesis：证据与结论的关系 */
+    evidenceKind: text('evidence_kind').notNull().default('direct'),
+    /** AI 解释相较基础观察增加了什么；基础观察可为空 */
+    addedValue: text('added_value').notNull().default(''),
     /** unseen | accepted | partial | corrected | rejected */
     authorStatus: text('author_status').notNull().default('unseen'),
     authorNote: text('author_note').notNull().default(''),
@@ -2129,6 +2138,8 @@ export const thoughtInsights = pgTable(
     index('thought_insights_owner_type_idx').on(t.ownerId, t.insightType, t.authorStatus),
     index('thought_insights_review_idx').on(t.reviewId),
     check('thought_insights_type_check', sql`${t.insightType} in ('focus','new_idea','relation','conflict','open_question','opportunity')`),
+    check('thought_insights_layer_check', sql`${t.layer} in ('observation','interpretation')`),
+    check('thought_insights_evidence_kind_check', sql`${t.evidenceKind} in ('direct','context','hypothesis')`),
     check('thought_insights_confidence_check', sql`${t.confidence} in ('low','medium','high')`),
     check('thought_insights_author_status_check', sql`${t.authorStatus} in ('unseen','accepted','partial','corrected','rejected')`),
   ],
@@ -2144,9 +2155,13 @@ export const insightFeedbackEvents = pgTable(
     fromStatus: text('from_status').notNull().default('unseen'),
     toStatus: text('to_status').notNull(),
     note: text('note').notNull().default(''),
+    requestKey: text('request_key').notNull().default(''),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (t) => [index('insight_feedback_owner_insight_idx').on(t.ownerId, t.insightId, t.createdAt)],
+  (t) => [
+    index('insight_feedback_owner_insight_idx').on(t.ownerId, t.insightId, t.createdAt),
+    uniqueIndex('insight_feedback_owner_request_unique').on(t.ownerId, t.requestKey),
+  ],
 );
 
 /** P15.2 观点演变时间线：旧观点不覆盖，保留前后原文与来源。 */
@@ -2185,16 +2200,30 @@ export const p15TopicCandidates = pgTable(
     suggestedPurposes: text('suggested_purposes').array().notNull().default(sql`'{}'::text[]`),
     suggestedChannels: text('suggested_channels').array().notNull().default(sql`'{}'::text[]`),
     evidenceGaps: text('evidence_gaps').array().notNull().default(sql`'{}'::text[]`),
-    /** pending | confirmed | rejected */
+    /** pending/confirmed/rejected 为旧值；新状态见 P15.7 候选卡 */
     status: text('status').notNull().default('pending'),
     topicId: uuid('topic_id'),
     dedupeKey: text('dedupe_key').notNull(),
+    opportunityTypes: jsonb('opportunity_types').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    coreQuestion: text('core_question').notNull().default(''),
+    angle: text('angle').notNull().default(''),
+    discoveryReason: text('discovery_reason').notNull().default(''),
+    sourceRelation: text('source_relation').notNull().default('可能关联'),
+    materialSufficiency: text('material_sufficiency').notNull().default('unknown'),
+    gapsJson: jsonb('gaps_json').$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    authorNote: text('author_note').notNull().default(''),
+    mergedInto: uuid('merged_into'),
+    runId: uuid('run_id'),
+    jobId: uuid('job_id'),
+    promptVersion: text('prompt_version').notNull().default(''),
+    version: integer('version').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
     uniqueIndex('p15_topic_candidates_owner_dedupe_unique').on(t.ownerId, t.dedupeKey),
     index('p15_topic_candidates_owner_status_idx').on(t.ownerId, t.status, t.createdAt),
-    check('p15_topic_candidates_status_check', sql`${t.status} in ('pending','confirmed','rejected')`),
+    check('p15_topic_candidates_status_check', sql`${t.status} in ('pending','confirmed','rejected','new','pending_review','accepted','snoozed','merged','in_progress','completed')`),
   ],
 );
 
@@ -2226,7 +2255,7 @@ export const p15Jobs = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     ownerId: uuid('owner_id').notNull(),
-    /** review | growth | topic_candidate */
+    /** review | growth | topic_candidate | topic_discovery */
     jobType: text('job_type').notNull(),
     idempotencyKey: text('idempotency_key').notNull(),
     /** pending | running | done | failed | cancelled */
@@ -2235,6 +2264,8 @@ export const p15Jobs = pgTable(
     lastError: text('last_error').notNull().default(''),
     cancelRequested: boolean('cancel_requested').notNull().default(false),
     leaseUntil: timestamp('lease_until', { withTimezone: true }),
+    /** 失败退避：到达此时间后才可被重新领取 */
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).defaultNow().notNull(),
     resultRef: uuid('result_ref'),
     inputJson: jsonb('input_json').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -2243,7 +2274,65 @@ export const p15Jobs = pgTable(
   (t) => [
     uniqueIndex('p15_jobs_owner_idem_unique').on(t.ownerId, t.idempotencyKey),
     index('p15_jobs_owner_type_idx').on(t.ownerId, t.jobType, t.status),
+    index('p15_jobs_owner_due_idx').on(t.ownerId, t.status, t.nextAttemptAt),
     check('p15_jobs_status_check', sql`${t.status} in ('pending','running','done','failed','cancelled')`),
+  ],
+);
+
+/** P15.7 选题候选来源关联：稳定来源 id + 关系语义，作者确认前即可追溯。 */
+export const p157CandidateSources = pgTable(
+  'p157_candidate_sources',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    candidateId: uuid('candidate_id').notNull(),
+    sourceType: text('source_type').notNull(),
+    sourceId: text('source_id').notNull(),
+    excerpt: text('excerpt').notNull().default(''),
+    /** 共同主题 | 互补 | 冲突 | 演变 | 因果假设 | 可能关联 */
+    relation: text('relation').notNull().default('共同主题'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('p157_candidate_sources_unique').on(t.ownerId, t.candidateId, t.sourceType, t.sourceId),
+    index('p157_candidate_sources_candidate_idx').on(t.ownerId, t.candidateId, t.sourceType),
+  ],
+);
+
+/** P15.7 候选事件历史：采用/修改/暂缓/拒绝/合并与 AI 更新均可追溯。 */
+export const p157CandidateEvents = pgTable(
+  'p157_candidate_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    candidateId: uuid('candidate_id').notNull(),
+    action: text('action').notNull(),
+    actor: text('actor').notNull().default('author'),
+    payloadJson: jsonb('payload_json').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    requestKey: text('request_key').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('p157_candidate_events_request_unique').on(t.ownerId, t.requestKey),
+    index('p157_candidate_events_candidate_idx').on(t.ownerId, t.candidateId, t.createdAt),
+  ],
+);
+
+/** P15.7 新内容增量标记：写入入口只打标，Worker 合并窗口批处理。 */
+export const p157SourceEvents = pgTable(
+  'p157_source_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    sourceType: text('source_type').notNull(),
+    sourceId: text('source_id').notNull(),
+    fingerprint: text('fingerprint').notNull().default(''),
+    processedAt: timestamp('processed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('p157_source_events_unique').on(t.ownerId, t.sourceType, t.sourceId, t.fingerprint),
+    index('p157_source_events_due_idx').on(t.ownerId, t.processedAt, t.createdAt),
   ],
 );
 
@@ -2254,4 +2343,7 @@ export type ThoughtEvolutionEventRow = typeof thoughtEvolutionEvents.$inferSelec
 export type P15TopicCandidateRow = typeof p15TopicCandidates.$inferSelect;
 export type GrowthReportRow = typeof growthReports.$inferSelect;
 export type P15JobRow = typeof p15Jobs.$inferSelect;
+export type P157CandidateSourceRow = typeof p157CandidateSources.$inferSelect;
+export type P157CandidateEventRow = typeof p157CandidateEvents.$inferSelect;
+export type P157SourceEventRow = typeof p157SourceEvents.$inferSelect;
 export type HabitActivityRow = typeof habitActivities.$inferSelect;

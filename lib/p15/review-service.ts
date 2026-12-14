@@ -1,7 +1,7 @@
 import 'server-only';
 import { resolveOwnerConfig } from '@/lib/repo/llm-settings';
 import {
-  createReview,
+  createReviewAtomic,
   getLatestReview,
   saveInsights,
   type GenerateReviewResult,
@@ -28,6 +28,7 @@ export type GenerateReviewOptions = {
   config?: LLMConfig | null;
   fetchImpl?: typeof fetch | undefined;
   signal?: AbortSignal | undefined;
+  jobId?: string | undefined;
 };
 
 export function periodKeyOf(from: string, to: string, granularity: 'week' | 'month' | 'custom' = 'custom'): string {
@@ -65,10 +66,9 @@ export async function generateReview(
 
   // 没有来源：如实返回 degraded 空回顾，不编造洞察。
   if (loaded.sources.length === 0) {
-    const review = await createReview({
+    const review = await createReviewAtomic({
       ownerId,
       periodKey,
-      version: (cached?.review.version ?? 0) + 1,
       scopeJson: scope as unknown as Record<string, unknown>,
       sourceIds: [],
       sourceFingerprint: loaded.fingerprint,
@@ -77,6 +77,7 @@ export async function generateReview(
       modelName: '',
       promptVersion: '',
       status: 'degraded',
+      ...(options.jobId ? { jobId: options.jobId } : {}),
     });
     return { review, insights: [], created: true, reusedByFingerprint: false, degraded: true, reason: '该周期没有可分析的记录' };
   }
@@ -113,10 +114,9 @@ export async function generateReview(
     }
   }
 
-  const review = await createReview({
+  const review = await createReviewAtomic({
     ownerId,
     periodKey,
-    version: (cached?.review.version ?? 0) + 1,
     scopeJson: scope as unknown as Record<string, unknown>,
     sourceIds: valid.map((v) => v.id),
     sourceFingerprint: loaded.fingerprint,
@@ -125,6 +125,7 @@ export async function generateReview(
     modelName,
     promptVersion,
     status: degraded ? 'degraded' : 'done',
+    ...(options.jobId ? { jobId: options.jobId } : {}),
   });
   const saved = await saveInsights(ownerId, review.id, drafts);
   return {

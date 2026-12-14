@@ -5,6 +5,7 @@ import { db } from '@/lib/db/client';
 import { outputBlocks, writingOutputs, type OutputBlockRow } from '@/lib/db/schema';
 import { validateBlockType } from '@/lib/p11/taxonomy';
 import { validateStructured } from '@/lib/p11/output-schemas';
+import { sourceFingerprint, sourcePreview, tryMarkSourceChanged } from '@/lib/p157/sources';
 
 export type AddBlockInput = {
   outputId: string;
@@ -123,6 +124,12 @@ export async function addOutputBlock(
         })
         .returning();
       if (!row) throw new Error('正文块写入失败：数据库没有返回记录');
+      await tryMarkSourceChanged({
+        ownerId,
+        sourceType: 'writing_output',
+        sourceId: output.id,
+        fingerprint: sourceFingerprint(sourcePreview(row.plainText)),
+      });
       return row;
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
