@@ -67,7 +67,8 @@ try {
   const key3 = `e2e-${stamp}`;
   const a = await post('/api/daily-entries', { rawInput: `E2E 重试 ${stamp}`, requestKey: key3 });
   const b = await post('/api/daily-entries', { rawInput: `E2E 重试 ${stamp}`, requestKey: key3 });
-  assert(a.status === 201 && b.status === 201 && a.body.entry.id === b.body.entry.id, '3 同键重试复用原记录');
+  // P13.8：首次 201，幂等重放 200 + outcome=idempotent_replay；同键内容一致不重复落库。
+  assert(a.status === 201 && (b.status === 201 || b.status === 200) && a.body.entry.id === b.body.entry.id, '3 同键重试复用原记录');
   made.entries.push(a.body.entry.id);
   ok('场景 3：网络中断后重试不重复落库');
 

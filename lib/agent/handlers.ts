@@ -41,6 +41,7 @@ import { addReviewComment } from '@/lib/repo/review-comments';
 import { listStylePreferences } from '@/lib/repo/style-preferences';
 import { expressionForDraft } from '@/lib/style/preferences';
 import type { IdeaCardRow, OutlineProposalChapter, WritingContextSnapshotRow } from '@/lib/db/schema';
+import type { MessageIntentResult } from '@/lib/agent/message-intents';
 
 export type HandlerResult = {
   content: string;
@@ -75,6 +76,8 @@ export type HandlerResult = {
   promptVersion?: string | undefined;
   /** P11.3：按块解析出的草稿块（块类型/块正文/块级 TRACE），供逐块确认前展示 */
   draftBlocks?: ParsedDraftBlock[] | undefined;
+  /** P14.2：本轮生成的追问原文，供混合消息登记到采访 session，不重复输出 */
+  questionText?: string | undefined;
 };
 
 /**
@@ -107,6 +110,12 @@ export type HandlerContext = {
   turnId?: string | undefined;
   /** P11.3：本作品冻结的输出约束，用于篇幅提示与分块 TRACE；缺省即旧起草行为 */
   outputProfile?: DraftOutputContext | undefined;
+  /** P14.1：仅内容贡献片段可成素材；纯指令为空串（兼容旧调用时回退到 text） */
+  contentText?: string | undefined;
+  /** P14.1：本轮多意图分类结果 */
+  intentResult?: MessageIntentResult | undefined;
+  /** P14.1：本轮用户消息 id，作为素材卡的精确来源 */
+  currentMessageId?: string | undefined;
 };
 
 /** P7 六类思想对象标签与旧卡 tag 的回退映射（object_type 为 NULL 时按 tag 推断）。 */
@@ -152,11 +161,14 @@ function personalKnowledgeHint(ctx: HandlerContext, limit = 3): string {
  * 候选问题不是作者观点，必须作者确认后才成为 confirmed 思想对象。
  */
 export async function handleCapture(ctx: HandlerContext): Promise<HandlerResult> {
-  const tag = inferTag(ctx.text);
+  // P14.1：混合消息只把内容片段变成素材；指令片段（「再问我一个问题」等）不得混入。
+  const cardText = (ctx.contentText ?? ctx.text).trim();
+  const tag = inferTag(cardText || ctx.text);
   const cards = await listIdeaCards(ctx.ownerId, ctx.projectId);
 
   // P7：纯确认短句不是观点，不落 user 卡、不追问新问题，避免污染起草上下文。
-  const bareConfirm = isBareConfirmation(ctx.text);
+  // P14.1：控制指令/任务指令本身同样不是观点。
+  const bareConfirm = isBareConfirmation(ctx.text) || ctx.intentResult?.controlOnly === true || cardText.length === 0;
 
   // P9.1：确定性候选——引用当前上下文的具体片段，绝不臆造经历。
   const contextCandidates = ctx.context ? contextQuestions(ctx.context, 3) : [];
@@ -217,11 +229,18 @@ export async function handleCapture(ctx: HandlerContext): Promise<HandlerResult>
     content: bareConfirm
       ? `好，记下你的确认。追问一句：${ask}`
       : `记下了。追问一句：${ask}`,
+    questionText: ask,
     source: 'ai',
     trace: [],
     degraded,
     ...(degradeReason ? { degradeReason } : {}),
-    newCards: bareConfirm ? [] : [{ tag, content: ctx.text.trim(), source: 'user', sourceRef: 'chat' }],
+    newCards: bareConfirm ? [] : [{
+      tag,
+      content: cardText,
+      source: 'user',
+      // P14.1：精确来源到 message id，不再用字面量 'chat'（P14.0 Q9 修复）。
+      sourceRef: ctx.currentMessageId ?? 'chat',
+    }],
   };
 }
 

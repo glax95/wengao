@@ -21,7 +21,8 @@ import {
 } from '@/lib/agent/types';
 import { availableAgents } from '@/lib/agent/roles';
 import type { DraftCheckReport } from '@/lib/agent/draft-check';
-import { detectIntent, type TurnIntent } from '@/lib/agent/intents';
+import { inferTag, type TurnIntent } from '@/lib/agent/intents';
+import { classifyMessage, CONTROL_ACTION_LABELS, type MessageIntentResult } from '@/lib/agent/message-intents';
 import { filterDrafts } from '@/lib/coach/engine';
 import type { LLMConfig } from '@/lib/llm/client';
 import { LLMError } from '@/lib/llm/client';
@@ -38,6 +39,14 @@ import {
 } from '@/lib/agent/handlers';
 import { buildWritingContext, snapshotWritingContext, extractSignals, type ContextStage } from '@/lib/agent/writing-context';
 import { handoffFromContext, persistHandoff } from '@/lib/agent/handoffs';
+import { saveMessageIntent } from '@/lib/repo/message-intents';
+import { applyInterviewControl, type InterviewControlResult } from '@/lib/agent/interview-control';
+import {
+  getActiveInterview,
+  markQuestion,
+  type InterviewScope,
+} from '@/lib/repo/interview-sessions';
+import { createInterviewCandidate } from '@/lib/repo/interview-candidates';
 
 /**
  * 一轮群聊的编排（P1）。
@@ -70,6 +79,16 @@ function classifyTaskError(err: unknown): { errorKind: string; summary: string }
   return { errorKind: 'handler', summary: '本轮处理中断，已保留作者原话与已保存的内容，请重试。' };
 }
 
+/** P14.5：旧 tag → 六类思想对象，候选阶段只做确定性归类。 */
+const TAG_TO_OBJECT: Record<string, string> = {
+  scene: 'experience',
+  mechanism: 'claim',
+  evidence: 'evidence',
+  boundary: 'fact',
+  action: 'preference',
+  reader: 'preference',
+};
+
 const ROUTE: Record<TurnIntent, AgentRole> = {
   capture: 'thought-coach',
   outline: 'structure-editor',
@@ -93,6 +112,12 @@ export type TurnInput = {
   resumeFromUserMessageId?: string | undefined;
   /** P8.10：由调用方提供的一次逻辑操作 id；不传则由 runTurn 生成，全链路透传 */
   turnId?: string | undefined;
+  /** P14.2：当前 scope 是否存在活动采访 session；用于区分采访回答与普通内容贡献 */
+  interviewActive?: boolean | undefined;
+  /** P14.2：当前采访问题，供短回答结合上下文判断 */
+  lastQuestion?: string | undefined;
+  /** P14.3：采访 scope，决定装配哪个 Topic/WritingTask 的上下文 */
+  interviewScope?: InterviewScope | undefined;
 };
 
 export type TurnResult = {
@@ -119,6 +144,14 @@ export type TurnResult = {
   draftCheck?: DraftCheckReport | undefined;
   /** P9.4：本轮起草任务说明的 Prompt 版本 */
   promptVersion?: string | undefined;
+  /** P14.1：本轮消息的多意图分类结果（派生，原始消息仍完整保留） */
+  intentResult?: MessageIntentResult | undefined;
+  /** P14.2：本轮落到的采访 session */
+  interviewSessionId?: string | undefined;
+  interviewStatus?: string | undefined;
+  /** P14.6：本轮追问来自真实模型还是兜底，以及降级原因 */
+  coachModelStatus?: 'model' | 'fallback' | 'unconfigured' | undefined;
+  coachModelReason?: string | undefined;
 };
 
 export async function runTurn(input: TurnInput): Promise<TurnResult> {
@@ -145,7 +178,16 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
   const level: DriveLevel = DRIVE_LEVELS.includes(revision.driveLevel as DriveLevel)
     ? (revision.driveLevel as DriveLevel)
     : 'L3';
-  const intent = detectIntent(text);
+  // P14.1/P14.5：先理解这条消息要做什么，再决定派谁、提不提取素材。
+  // 活动采访存在时，长回答也标为 interview_answer，避免直接落成思想资产。
+  const activeInterviewAtStart = await getActiveInterview(
+    input.ownerId, input.projectId, input.interviewScope ?? { type: 'project' },
+  ).catch(() => null);
+  const intentResult = classifyMessage(text, {
+    ...(input.interviewActive !== undefined ? { interviewActive: input.interviewActive } : { interviewActive: Boolean(activeInterviewAtStart) }),
+    ...(input.lastQuestion ? { lastQuestion: input.lastQuestion } : {}),
+  });
+  const intent = intentResult.legacyIntent;
   const messages: MessageRow[] = [];
   const addedIdeas: IdeaCardRow[] = [];
 
@@ -163,6 +205,14 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     }),
   );
 
+  // 意图审计是派生数据：写不进去也不能阻断本轮，更不能把用户消息回滚。
+  await saveMessageIntent({
+    ownerId: input.ownerId,
+    projectId: input.projectId,
+    messageId: messages[0]!.id,
+    result: intentResult,
+  }).catch(() => undefined);
+
   if (level === 'L0') {
     messages.push(
       await appendMessage({
@@ -174,7 +224,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
         turnId,
       }),
     );
-    return { messages, addedIdeas, intent, level, agentRole: null, degraded: false, degradedReason: null, taskId: null, turnId };
+    return { messages, addedIdeas, intent, level, agentRole: null, degraded: false, degradedReason: null, taskId: null, turnId, intentResult };
   }
 
   // P6-2：L1+ 每轮组装一次统一写作上下文并落快照。L0 早退路径不写快照、不写交接。
@@ -186,6 +236,8 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     stage,
     // P11.4b：用作者本轮原话做查询，命中跨项目已确认资产；不相关不注入，预算内截断。
     personal: { query: text },
+    // P14.3：采访状态/Topic/WritingTask 视图进入统一上下文，并被递归哈希覆盖。
+    interview: { scope: input.interviewScope ?? { type: 'project' } },
   }).catch(() => null);
   // P6.1：resume 必须先拿到「本轮之前」的快照，再写本轮恢复快照，
   // 否则 handleResume 会读到自己刚写的快照，报告错误的阶段。
@@ -255,7 +307,7 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       output: { intent, routed: false, reason: 'level-too-low' },
     });
     settled = true;
-    return { messages, addedIdeas, intent, level, agentRole: null, degraded: false, degradedReason: null, taskId: task.id, turnId };
+    return { messages, addedIdeas, intent, level, agentRole: null, degraded: false, degradedReason: null, taskId: task.id, turnId, intentResult };
   }
 
   // P6-2 起草前确认：观点或结构为空时，主编在说明里附一条核对提示（不阻断本轮）。
@@ -281,7 +333,9 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       role: 'agent',
       source: 'ai',
       agentRole: 'editor-in-chief',
-      content: chiefNote(intent, level, AGENT_ROLE_LABELS[target], confirmSummary),
+      content: intentResult.controlAction
+        ? `收到，交给${AGENT_ROLE_LABELS[target]}${CONTROL_ACTION_LABELS[intentResult.controlAction]}。`
+        : chiefNote(intent, level, AGENT_ROLE_LABELS[target], confirmSummary),
       taskId: task.id,
       turnId,
     }),
@@ -318,16 +372,85 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     context,
     resumeSnapshot: priorSnapshot,
     turnId,
+    // P14.1：Handler 只能把「内容贡献/采访回答」片段变成素材，指令部分不得混入。
+    contentText: intentResult.contentText,
+    intentResult,
+    currentMessageId: messages[0]?.id,
   };
-  const result = await dispatch(intent, ctx);
+  // P14.2：明确控制指令落到持久化采访 session；混合消息先分流内容，再静默登记追问。
+  let result: HandlerResult | null = null;
+  let interviewControl: InterviewControlResult | null = null;
+  if (intentResult.shouldExtractContent) {
+    result = await dispatch(intent, ctx);
+  }
+  if (intentResult.controlAction) {
+    interviewControl = await applyInterviewControl({
+      ownerId: input.ownerId,
+      projectId: input.projectId,
+      action: intentResult.controlAction,
+      context,
+      scope: input.interviewScope ?? { type: 'project' },
+      config: input.config,
+      ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+      ...(input.signal ? { signal: input.signal } : {}),
+      turnId,
+      ...(intentResult.focusDirection ? { focusDirection: intentResult.focusDirection } : {}),
+      ...(result?.questionText ? {
+        providedQuestion: result.questionText,
+        silent: !input.interviewActive,
+        ...(messages[0]?.id ? { userMessageId: messages[0].id } : {}),
+        contentText: intentResult.contentText,
+      } : {}),
+    });
+  }
+  if (!result) {
+    result = interviewControl
+      ? { content: interviewControl.text || '已处理。', source: 'ai', trace: [], degraded: false }
+      : await dispatch(intent, ctx);
+  }
 
   // P7：确认卡走 newCards 落库链。只处理本轮新落的用户消息，历史确认不重复落库。
   const allMessages = await listMessages(input.ownerId, input.projectId).catch(() => []);
   const { confirmationCards } = extractSignals(allMessages);
   const currentUserId = messages[0]?.id;
-  const cardsToPersist = [...(result.newCards ?? [])];
-  for (const card of confirmationCards) {
-    if (card.sourceRef === currentUserId) cardsToPersist.push(card);
+  // P14.5：活动采访里的回答先形成待确认候选，不直接写成思想资产。
+  const activeInterview = activeInterviewAtStart;
+  const isInterviewAnswer = Boolean(
+    activeInterview && intentResult.shouldCreateIdeaCandidate && intentResult.primaryIntent === 'interview_answer',
+  );
+
+  // P14.1：纯控制/任务指令不落任何思想资产；混合消息只落内容片段。
+  // P14.0 附录 B 的污染也在这里挡住：短回答不再因 extractSignals 被写成确认卡。
+  const cardsToPersist = intentResult.shouldCreateIdeaCandidate && !isInterviewAnswer
+    ? [...(result.newCards ?? [])] : [];
+  if (intentResult.shouldCreateIdeaCandidate && !isInterviewAnswer) {
+    for (const card of confirmationCards) {
+      if (card.sourceRef === currentUserId) cardsToPersist.push(card);
+    }
+  }
+
+  if (isInterviewAnswer && activeInterview) {
+    const question = activeInterview.questions.find((q) => q.id === activeInterview.session.currentQuestionId);
+    if (question) {
+      await markQuestion(input.ownerId, input.projectId, activeInterview.session.id, question.id, 'answered');
+    }
+    const tag = inferTag(intentResult.contentText);
+    const objectType = TAG_TO_OBJECT[tag] ?? 'claim';
+    const supersedes = intentResult.primaryIntent === 'correction'
+      ? context?.corePoints.at(-1)?.sourceId
+      : undefined;
+    await createInterviewCandidate({
+      ownerId: input.ownerId,
+      projectId: input.projectId,
+      sourceMessageId: messages[0]!.id,
+      quote: intentResult.contentText.slice(0, 4000),
+      content: intentResult.contentText.slice(0, 4000),
+      objectType,
+      sessionId: activeInterview.session.id,
+      ...(question ? { questionId: question.id } : {}),
+      extractionVersion: 'p14.5-deterministic-v1',
+      ...(supersedes && /^[0-9a-f-]{36}$/i.test(supersedes) ? { supersedesCardId: supersedes } : {}),
+    }).catch(() => undefined);
   }
 
   // 思想教练捕捉到的原话先存成素材卡，再用新 id 补 trace。
@@ -405,6 +528,10 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     ...(cancelled ? { errorKind: 'aborted' } : {}),
     output: {
       intent,
+      primaryIntent: intentResult.primaryIntent,
+      ...(intentResult.controlAction ? { controlAction: intentResult.controlAction } : {}),
+      ...(interviewControl?.sessionId ? { interviewSessionId: interviewControl.sessionId } : {}),
+      ...(interviewControl?.modelStatus ? { coachModelStatus: interviewControl.modelStatus } : {}),
       routed: true,
       traceCount: trace.length,
       degraded: result.degraded === true,
@@ -429,6 +556,11 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
     turnId,
     ...(result.draftCheck ? { draftCheck: result.draftCheck } : {}),
     ...(result.promptVersion ? { promptVersion: result.promptVersion } : {}),
+    intentResult,
+    ...(interviewControl?.sessionId ? { interviewSessionId: interviewControl.sessionId } : {}),
+    ...(interviewControl?.status ? { interviewStatus: interviewControl.status } : {}),
+    ...(interviewControl?.modelStatus ? { coachModelStatus: interviewControl.modelStatus } : {}),
+    ...(interviewControl?.modelReason ? { coachModelReason: interviewControl.modelReason } : {}),
   };
   } catch (err) {
     // P8.2：异常路径统一失败收尾。读回最新版本走 CAS，避免覆盖并发更新；

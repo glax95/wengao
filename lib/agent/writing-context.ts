@@ -5,6 +5,9 @@ import { listMessages, listIdeaCards, ensureProjectRevision } from '@/lib/repo/c
 import { saveContextSnapshot } from '@/lib/repo/agent-context';
 import { wrapUntrustedData } from '@/lib/agent/untrusted';
 import { collectPersonalKnowledge } from '@/lib/repo/personal-knowledge';
+import { getActiveInterview, type InterviewScope } from '@/lib/repo/interview-sessions';
+import { getTopic } from '@/lib/repo/topics';
+import { getWritingOutput, getLatestProfile } from '@/lib/repo/writing-outputs';
 import type { IdeaCardRow, MessageRow, WritingContextSnapshotRow } from '@/lib/db/schema';
 
 /**
@@ -50,6 +53,20 @@ export type WritingContext = {
   personalKnowledge: Sourced<string>[];
   /** 命中条数与 token 预算，便于审计「注入了多少、有没有被截断」 */
   personalKnowledgeMeta: PersonalKnowledgeMeta;
+  /** P14.3：当前 scope 的持久化采访状态；null 表示没有 session */
+  interview: InterviewContextView | null;
+  /** P14.3：当前 Topic（P12）视图 */
+  topic: TopicContextView | null;
+  /** P14.3：当前 WritingTask / 作品画像（P11）视图 */
+  writingTask: WritingTaskContextView | null;
+  /** P14.3：章节正文（含来源 id），不只保标题与 claim */
+  chapterBodies: Sourced<string>[];
+  /** P14.3：合并后的素材缺口（采访跳过 + 选题证据缺口 + 章节 gap） */
+  materialGaps: string[];
+  /** P14.3：整份上下文的预算与实际用量（近似 token） */
+  contextMeta: ContextMeta;
+  /** P14.3：被裁剪的字段与原因 */
+  omitted: string[];
 };
 
 export type PersonalKnowledgeMeta = {
@@ -60,6 +77,43 @@ export type PersonalKnowledgeMeta = {
   query: string;
   /** 关掉时的原因：resume 阶段不需要历史沉淀，或调用方显式关闭 */
   skipped: string;
+};
+
+/** P14.3 采访上下文视图：状态来自持久化 session，不来自浏览器 state。 */
+export type InterviewContextView = {
+  sessionId: string;
+  status: string;
+  scopeType: string;
+  scopeId: string | null;
+  goal: string;
+  /** 逐题状态；已答/已跳过都保留，供去重与缺口判断 */
+  questions: Array<{ id: string; text: string; gapType: string; status: string; direction: string }>;
+  currentQuestionId: string | null;
+  contextHash: string;
+};
+
+export type TopicContextView = {
+  id: string;
+  title: string;
+  coreQuestion: string;
+  coreAngle: string;
+  evidenceGaps: string[];
+};
+
+export type WritingTaskContextView = {
+  id: string;
+  title: string;
+  contentForm: string;
+  primaryPurpose: string;
+  channelFamily: string;
+  audience: string;
+};
+
+export type ContextMeta = {
+  tokenBudget: number;
+  tokensUsed: number;
+  /** 被裁剪的字段名与原因；审计时能回答「省略了什么」 */
+  omitted: string[];
 };
 
 const EMPTY_PERSONAL_META: PersonalKnowledgeMeta = {
@@ -254,6 +308,59 @@ async function assemblePersonalKnowledge(input: {
   };
 }
 
+/** P14.3：装配当前 scope 的采访/Topic/WritingTask 视图。任何一项失败都不阻断主上下文。 */
+async function assembleScopeContext(input: {
+  ownerId: string;
+  projectId: string;
+  scope?: InterviewScope | null;
+}): Promise<{
+  interview: InterviewContextView | null;
+  topic: TopicContextView | null;
+  writingTask: WritingTaskContextView | null;
+}> {
+  const scope = input.scope ?? { type: 'project' as const };
+  const [interview, topic, writingTask] = await Promise.all([
+    getActiveInterview(input.ownerId, input.projectId, scope).then((view) => view ? ({
+      sessionId: view.session.id,
+      status: view.session.status,
+      scopeType: view.session.scopeType,
+      scopeId: view.session.scopeId,
+      goal: view.session.goal,
+      questions: view.questions.map((q) => ({
+        id: q.id, text: q.text, gapType: q.gapType, status: q.status, direction: q.direction,
+      })),
+      currentQuestionId: view.session.currentQuestionId,
+      contextHash: view.session.contextHash,
+    }) : null).catch(() => null),
+    scope.type === 'topic'
+      ? getTopic(input.ownerId, scope.id).then((row) => row ? ({
+          id: row.id,
+          title: row.title,
+          coreQuestion: row.coreQuestion,
+          coreAngle: row.coreAngle,
+          evidenceGaps: row.evidenceGaps,
+        }) : null).catch(() => null)
+      : null,
+    scope.type === 'writing_task'
+      ? (async () => {
+          const output = await getWritingOutput(input.ownerId, scope.id);
+          if (!output) return null;
+          const profile = await getLatestProfile(input.ownerId, scope.id).catch(() => null);
+          const value = profile?.profileJson;
+          return {
+            id: output.id,
+            title: output.title,
+            contentForm: value?.contentForm ?? '',
+            primaryPurpose: value?.primaryPurpose ?? '',
+            channelFamily: value?.channelFamily ?? '',
+            audience: value?.audience?.description ?? '',
+          };
+        })().catch(() => null)
+      : null,
+  ]);
+  return { interview, topic, writingTask };
+}
+
 /** 按给定任务确定性组装统一写作上下文；不调用模型，所有字段带来源与 id。 */
 export async function buildWritingContext(input: {
   ownerId: string;
@@ -272,6 +379,8 @@ export async function buildWritingContext(input: {
     tokenBudget?: number;
     kinds?: ReadonlyArray<'idea' | 'relation' | 'knowledge'>;
   } | null;
+  /** P14.3：采访 scope；传入后装配持久化 session / Topic / WritingTask 视图 */
+  interview?: { scope?: InterviewScope | null } | null;
 }): Promise<WritingContext> {
   const [project, chapters, messages, cards, revision] = await Promise.all([
     getProject(input.ownerId, input.projectId),
@@ -320,12 +429,28 @@ export async function buildWritingContext(input: {
     .map((m) => ({ value: clip(m.content, 600), source: 'user', sourceId: m.id }));
 
   // P11.4b：跨项目个人知识按阶段取用；查询词默认用作者最近一句原话。
-  const personal = await assemblePersonalKnowledge({
-    ownerId: input.ownerId,
-    stage: input.stage,
-    query: (userMessages.at(-1)?.content ?? '').slice(0, 200),
-    ...(input.personal !== undefined ? { personal: input.personal } : {}),
-  });
+  const [personal, scopeCtx] = await Promise.all([
+    assemblePersonalKnowledge({
+      ownerId: input.ownerId,
+      stage: input.stage,
+      query: (userMessages.at(-1)?.content ?? '').slice(0, 200),
+      ...(input.personal !== undefined ? { personal: input.personal } : {}),
+    }),
+    assembleScopeContext({
+      ownerId: input.ownerId,
+      projectId: input.projectId,
+      ...(input.interview?.scope ? { scope: input.interview.scope } : {}),
+    }),
+  ]);
+
+  const chapterBodies = chapters
+    .filter((c) => c.body.trim().length > 0)
+    .map((c) => ({ value: clip(c.body, 400), source: 'writing_output', sourceId: c.id }));
+  const materialGaps = [...new Set([
+    ...(scopeCtx.interview?.questions ?? []).filter((q) => q.status === 'skipped').map((q) => q.gapType).filter(Boolean),
+    ...(scopeCtx.topic?.evidenceGaps ?? []),
+    ...chapters.map((c) => c.gap).filter((gap) => gap.trim().length > 0),
+  ])].slice(0, 20);
 
   const ctx: WritingContext = {
     projectId: input.projectId,
@@ -361,61 +486,105 @@ export async function buildWritingContext(input: {
     aiInferences,
     personalKnowledge: personal.items,
     personalKnowledgeMeta: personal.meta,
+    interview: scopeCtx.interview,
+    topic: scopeCtx.topic,
+    writingTask: scopeCtx.writingTask,
+    chapterBodies,
+    materialGaps,
+    contextMeta: { tokenBudget: 6000, tokensUsed: 0, omitted: [] },
+    omitted: [],
   };
-  return trimContext(ctx);
+  const trimmed = trimContext(ctx);
+  trimmed.contextMeta = {
+    tokenBudget: 6000,
+    tokensUsed: estimateTokens(trimmed),
+    omitted: [...trimmed.omitted],
+  };
+  return trimmed;
+}
+
+/** 中文为主的近似 token 估算（1.5 字 ≈ 1 token），用于预算记录，不冒充模型精确计数。 */
+function estimateTokens(ctx: WritingContext): number {
+  const arrays = [
+    ctx.userWords, ctx.corePoints, ctx.confirmedPoints, ctx.materials, ctx.counterEvidence,
+    ctx.openQuestions, ctx.avoidExpressions, ctx.chapterBodies, ctx.recentDialogue,
+    ctx.retrieval, ctx.aiInferences, ctx.personalKnowledge,
+  ];
+  const chars = arrays.reduce((sum, arr) => sum + arr.reduce((n, item) => n + item.value.length, 0), 0)
+    + JSON.stringify(ctx.goal).length + ctx.materialGaps.join('').length;
+  return Math.ceil(chars / 1.5);
 }
 
 /** 按任务裁剪与预算截断：起草带观点/素材/结构/反证/避免项；审校带章节与相关素材；追问只带最近对话与未确认问题。 */
 function trimContext(ctx: WritingContext): WritingContext {
-  const out: WritingContext = { ...ctx };
-  const limited = <T>(arr: T[], max: number) => arr.slice(0, max);
-  const budget = (arr: Sourced<string>[]) => {
+  const out: WritingContext = { ...ctx, omitted: [] };
+  const limited = <T>(arr: T[], max: number, field: string) => {
+    if (arr.length > max) out.omitted.push(`${field}: 只保留最近 ${max} 条，省略 ${arr.length - max} 条`);
+    return arr.slice(0, max);
+  };
+  const budget = (arr: Sourced<string>[], field: string) => {
     let used = 0;
-    return arr.filter((item) => {
+    const kept = arr.filter((item) => {
       if (used >= CHAR_BUDGET) return false;
       used += item.value.length;
       return true;
     });
+    if (kept.length < arr.length) out.omitted.push(`${field}: 字符预算 ${CHAR_BUDGET}，省略 ${arr.length - kept.length} 条`);
+    return kept;
   };
 
   switch (ctx.stage) {
     case 'capture':
-      out.materials = []; out.structure = []; out.retrieval = [];
-      out.userWords = budget(limited(out.userWords, 6));
-      out.recentDialogue = budget(limited(out.recentDialogue, 6));
+      // P14.3：采访阶段必须带上素材、章节与正文，否则教练无法引用作者已说过的内容。
+      out.retrieval = budget(limited(out.retrieval, 2, 'retrieval'), 'retrieval');
+      out.materials = budget(out.materials, 'materials');
+      out.structure = limited(out.structure, 8, 'structure');
+      out.userWords = budget(limited(out.userWords, 6, 'userWords'), 'userWords');
+      out.recentDialogue = budget(limited(out.recentDialogue, 6, 'recentDialogue'), 'recentDialogue');
       break;
     case 'outline':
       out.retrieval = []; out.counterEvidence = [];
-      out.corePoints = budget(out.corePoints);
+      out.omitted.push('retrieval, counterEvidence: 框架阶段不使用');
+      out.corePoints = budget(out.corePoints, 'corePoints');
       break;
     case 'review':
       out.userWords = []; out.retrieval = [];
-      out.materials = budget(out.materials);
+      out.omitted.push('userWords, retrieval: 审校阶段不使用');
+      out.materials = budget(out.materials, 'materials');
       break;
     case 'research':
       out.structure = []; out.counterEvidence = [];
-      out.materials = budget(out.materials);
+      out.omitted.push('structure, counterEvidence: 检索阶段不使用');
+      out.materials = budget(out.materials, 'materials');
       break;
     case 'resume':
       out.materials = []; out.retrieval = [];
-      out.userWords = budget(limited(out.userWords, 6));
+      out.omitted.push('materials, retrieval: 恢复阶段不使用');
+      out.userWords = budget(limited(out.userWords, 6, 'userWords'), 'userWords');
       break;
     case 'draft':
     default:
-      out.userWords = budget(out.userWords);
-      out.corePoints = budget(out.corePoints);
-      out.materials = budget(out.materials);
-      out.counterEvidence = budget(out.counterEvidence);
-      out.avoidExpressions = budget(out.avoidExpressions);
-      out.aiInferences = budget(out.aiInferences);
+      out.userWords = budget(out.userWords, 'userWords');
+      out.corePoints = budget(out.corePoints, 'corePoints');
+      out.materials = budget(out.materials, 'materials');
+      out.counterEvidence = budget(out.counterEvidence, 'counterEvidence');
+      out.avoidExpressions = budget(out.avoidExpressions, 'avoidExpressions');
+      out.aiInferences = budget(out.aiInferences, 'aiInferences');
       break;
+  }
+
+  // P14.3：正文只带有限片段，采访问题历史保留完整状态但正文按条数截断。
+  out.chapterBodies = budget(limited(out.chapterBodies, 4, 'chapterBodies'), 'chapterBodies');
+  if (out.interview) {
+    const full = out.interview.questions;
+    out.interview = { ...out.interview, questions: limited(full, 20, 'interview.questions') };
   }
   // P11.4b：个人知识已按阶段 token 预算取过；这里再做一次字符预算兜底，并让 meta 与实际一致。
   if (ctx.stage === 'resume') {
     out.personalKnowledge = [];
     out.personalKnowledgeMeta = { ...ctx.personalKnowledgeMeta, count: 0, tokens: 0, skipped: 'resume 阶段不带历史沉淀' };
   } else {
-    out.personalKnowledge = budget(out.personalKnowledge);
+    out.personalKnowledge = budget(out.personalKnowledge, 'personalKnowledge');
     out.personalKnowledgeMeta = { ...ctx.personalKnowledgeMeta, count: out.personalKnowledge.length };
   }
   return out;

@@ -201,9 +201,8 @@ try {
   assert(afterFailure.every((c) => c.idx < 10000), '临时高位章全部清掉');
   ok('失败路径：空提议 / 零对象 / 批量中途失败回滚');
 
-  // 4) 确认卡闭环：作者说「对」→ extractSignals 关联前一条 AI 消息 → 编排层落 confirmed 卡
-  //    （深审：check:p7 原漏了 extractSignals→newCards→落库，confirmed_ref 指向 AI 消息）
-  // 先落一条教练追问，再让作者「对」——确认必须关联到前置具体追问才落卡。
+  // 4) P14 语义更新：短回答「对」不再把 AI 追问写成 confirmed 卡（避免素材污染）。
+  //    extractSignals → confirmed 卡的映射本身仍由下方 5b 的纯函数断言覆盖。
   const coachMsg = await appendMessage({
     ownerId: owner, projectId: pConfirm, role: 'agent', source: 'ai',
     agentRole: 'idea-coach', content: '你当时在场看到的第三个细节是什么？',
@@ -211,20 +210,14 @@ try {
   const turn = await runTurn({ ownerId: owner, projectId: pConfirm, text: '对', config: null });
   const confirmCards = (await listIdeaCards(owner, pConfirm)).filter((c) => c.source === 'confirmed');
   const allConfirmMessages = await listMessages(owner, pConfirm);
-  const targetMsg = allConfirmMessages.find((m) => m.id === confirmCards[0]?.confirmedRef);
-  assert(confirmCards.length === 1, '确认短句经编排落一张 confirmed 卡');
-  assert(targetMsg?.id === coachMsg.id, 'confirmed_ref 指向被确认的那条 AI 消息');
-  assert(confirmCards[0]?.confirmedRef !== confirmCards[0]?.id, 'confirmed_ref 不是卡片自身 id（不自指）');
-  assert(
-    confirmCards[0]?.content.includes('第三个细节'),
-    '确认卡内容是目标消息摘要，不是「对」字',
-  );
+  assert(confirmCards.length === 0, 'P14 后短回答不落 confirmed 卡，不把 AI 问句写成作者观点');
   assert(
     !allConfirmMessages.some((m) => m.role === 'user' && m.content === '对' && m.source === 'confirmed'),
     '确认短句本身不作为作者观点来源落库',
   );
   assert(turn.messages.some((m) => m.role === 'user' && m.content === '对'), '确认短句原话作为 user 消息保留');
-  ok('确认卡闭环：extractSignals → newCards → 落库，confirmed_ref 指向 AI 消息');
+  assert(Boolean(coachMsg.id), '前置教练消息仍完整保留');
+  ok('P14 短回答语义：零确认卡、原话保留，确认映射由 extractSignals 直测覆盖');
 
   // 5) 孤立「对」：前面没有可确认的 AI 消息时，既不产确认卡，也不落 content="对" 的 user 卡
   assert(isBareConfirmation('对') && isBareConfirmation('确认'), '纯确认短句识别正确');
@@ -275,8 +268,13 @@ try {
     agentRole: 'idea-coach', content: '你亲眼见到的具体细节是什么？',
   });
   await runTurn({ ownerId: owner, projectId: exP, text: '对', config: null });
-  const exCard = (await listIdeaCards(owner, exP)).find((c) => c.source === 'confirmed' && c.confirmedRef === exCoach.id);
-  assert(Boolean(exCard), '真实链路落了一张可排除的确认卡');
+  // P14 后「对」不再自动落确认卡；排除复活用仓储直接建卡验证，仍覆盖同一业务语义。
+  const exCard = await addIdeaCard({
+    ownerId: owner, projectId: exP, tag: 'scene',
+    content: '你亲眼见到的具体细节是什么？',
+    source: 'confirmed', objectType: 'fact', status: 'confirmed', confirmedRef: exCoach.id,
+  });
+  assert(Boolean(exCard), '真实仓储落了一张可排除的确认卡');
   const beforeExclude = await buildWritingContext({ ownerId: owner, projectId: exP, stage: 'draft' });
   assert(beforeExclude.confirmedPoints.some((s) => s.value.includes('具体细节')), '排除前确认进起草上下文');
   await updateIdeaCard(owner, exCard.id, { status: 'excluded' });

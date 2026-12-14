@@ -119,7 +119,8 @@ try {
   const f2 = await req('/help/demo');
   assert(f2.status === 200 && f2.text.includes('演示内容') && f2.text.includes('不写入'), 'F 示例项目明确标注');
   const f3 = await req('/');
-  assert(f3.status === 200 && f3.text.includes('我已有明确任务，直接创作') && f3.text.includes('打开选题库') && f3.text.includes('记下你现在想到的'), 'F 首页记录/发现库/直接创作入口真实渲染');
+  // 首页信息架构改版后：老用户看到工作台，「快速记录 / 记一个选题 / 新建一本」三个入口仍在。
+  assert(f3.status === 200 && f3.text.includes('快速记录') && f3.text.includes('记一个选题') && f3.text.includes('新建一本'), 'F 首页记录/发现库/直接创作入口真实渲染');
   const guideSource = readFileSync('components/features/FirstVisitGuide.tsx', 'utf8');
   assert(guideSource.includes('帮我发现选题') && guideSource.includes('我有一个想法') && guideSource.includes('跳过'), 'F 首次引导三选一可跳过');
   ok('场景 F：帮助中心 / 示例隔离 / 首页三入口');

@@ -205,6 +205,10 @@ function chatStream(input: {
             // P8.10：本轮逻辑操作 id，前端可据此联查消息/任务/快照/模型调用全链路。
             turnId: result.turnId,
             intent: result.intent,
+            intentResult: result.intentResult ?? null,
+            interviewSessionId: result.interviewSessionId ?? null,
+            coachModelStatus: result.coachModelStatus ?? null,
+            coachModelReason: result.coachModelReason ?? null,
             level: result.level,
             agentRole: result.agentRole,
             degraded: result.degraded,

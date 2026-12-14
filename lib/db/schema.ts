@@ -1906,6 +1906,160 @@ export const weeklyReviewTopics = pgTable(
   ],
 );
 
+/** P14.1 消息意图审计：原始消息之外的派生分类，可丢弃、可重建。 */
+export const messageIntents = pgTable(
+  'message_intents',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    messageId: uuid('message_id').notNull(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    primaryIntent: text('primary_intent').notNull(),
+    intents: jsonb('intents').$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    controlAction: text('control_action'),
+    shouldExtract: boolean('should_extract').notNull().default(false),
+    shouldCreateCandidate: boolean('should_create_candidate').notNull().default(false),
+    contentText: text('content_text').notNull().default(''),
+    classifier: text('classifier').notNull().default('deterministic-p14.1-v1'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('message_intents_message_unique').on(t.messageId),
+    index('message_intents_owner_project_idx').on(t.ownerId, t.projectId, t.createdAt),
+    check('message_intents_primary_check', sql`${t.primaryIntent} in (
+      'content_contribution','task_instruction','conversation_control','interview_answer',
+      'correction','clarification_request','creation_request','feedback')`),
+    check('message_intents_control_check', sql`${t.controlAction} is null or ${t.controlAction} in (
+      'start_interview','continue_interview','next_question','skip_question',
+      'pause_interview','resume_interview','end_interview','summarize_interview')`),
+  ],
+);
+
+/** P14.2 采访 session：状态持久化，不依赖浏览器 React state。 */
+export const interviewSessions = pgTable(
+  'interview_sessions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    /** project | topic | writing_task */
+    scopeType: text('scope_type').notNull().default('project'),
+    scopeId: uuid('scope_id'),
+    goal: text('goal').notNull().default(''),
+    /** idle | active | paused | completed | cancelled */
+    status: text('status').notNull().default('idle'),
+    version: integer('version').notNull().default(1),
+    currentQuestionId: uuid('current_question_id'),
+    contextHash: text('context_hash').notNull().default(''),
+    contextVersion: integer('context_version').notNull().default(1),
+    pausedAt: timestamp('paused_at', { withTimezone: true }),
+    resumedAt: timestamp('resumed_at', { withTimezone: true }),
+    endedAt: timestamp('ended_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('interview_sessions_active_unique')
+      .on(t.ownerId, t.projectId, t.scopeType, sql`coalesce(${t.scopeId}, '00000000-0000-0000-0000-000000000000'::uuid)`)
+      .where(sql`${t.status} = 'active'`),
+    index('interview_sessions_owner_project_idx').on(t.ownerId, t.projectId, t.updatedAt),
+    check('interview_sessions_status_check', sql`${t.status} in ('idle','active','paused','completed','cancelled')`),
+    check('interview_sessions_scope_check', sql`${t.scopeType} in ('project','topic','writing_task')`),
+  ],
+);
+
+/** P14.2 采访问题状态：asked/answered/skipped，可回到原始消息与来源引用。 */
+export const interviewQuestions = pgTable(
+  'interview_questions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    sessionId: uuid('session_id').notNull().references(() => interviewSessions.id, { onDelete: 'cascade' }),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    questionKey: text('question_key').notNull(),
+    text: text('text').notNull(),
+    gapType: text('gap_type').notNull().default(''),
+    direction: text('direction').notNull().default(''),
+    evidenceRefs: jsonb('evidence_refs').$type<unknown[]>().notNull().default(sql`'[]'::jsonb`),
+    rationale: text('rationale').notNull().default(''),
+    /** pending | asked | answered | skipped */
+    status: text('status').notNull().default('pending'),
+    sourceMessageId: uuid('source_message_id'),
+    sourceKind: text('source_kind').notNull().default('rule'),
+    promptVersion: text('prompt_version').notNull().default(''),
+    contextHash: text('context_hash').notNull().default(''),
+    askedAt: timestamp('asked_at', { withTimezone: true }),
+    answeredAt: timestamp('answered_at', { withTimezone: true }),
+    skippedAt: timestamp('skipped_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('interview_questions_session_key_unique').on(t.sessionId, t.questionKey),
+    index('interview_questions_session_idx').on(t.sessionId, t.createdAt),
+    index('interview_questions_owner_project_idx').on(t.ownerId, t.projectId, t.createdAt),
+    check('interview_questions_status_check', sql`${t.status} in ('pending','asked','answered','skipped')`),
+    check('interview_questions_source_check', sql`${t.sourceKind} in ('rule','ai')`),
+  ],
+);
+
+/** P14.5 采访回答的素材候选：确认前不是思想资产，保留精确来源链。 */
+export const interviewMaterialCandidates = pgTable(
+  'interview_material_candidates',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    sessionId: uuid('session_id'),
+    questionId: uuid('question_id'),
+    sourceMessageId: uuid('source_message_id').notNull(),
+    quote: text('quote').notNull(),
+    sourceOffset: integer('source_offset').notNull().default(0),
+    content: text('content').notNull(),
+    objectType: text('object_type').notNull().default('claim'),
+    /** pending | confirmed | rejected */
+    status: text('status').notNull().default('pending'),
+    extractionVersion: text('extraction_version').notNull().default('p14.5-deterministic-v1'),
+    modelName: text('model_name').notNull().default(''),
+    promptVersion: text('prompt_version').notNull().default(''),
+    ideaCardId: uuid('idea_card_id'),
+    supersedesCardId: uuid('supersedes_card_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('interview_material_candidates_dedupe_unique').on(t.ownerId, t.sourceMessageId, t.quote),
+    index('interview_material_candidates_session_idx').on(t.ownerId, t.sessionId, t.createdAt),
+    index('interview_material_candidates_owner_status_idx').on(t.ownerId, t.projectId, t.status, t.createdAt),
+    check('interview_material_candidates_status_check', sql`${t.status} in ('pending','confirmed','rejected')`),
+    check('interview_material_candidates_object_check', sql`${t.objectType} in ('claim','experience','evidence','counter','fact','preference')`),
+  ],
+);
+
+export type InterviewMaterialCandidateRow = typeof interviewMaterialCandidates.$inferSelect;
+/** P14.6 采访轮次幂等结果：同一 turn id 重试复用，不重复扣费。 */
+export const interviewTurnResults = pgTable(
+  'interview_turn_results',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    turnId: uuid('turn_id').notNull(),
+    ownerId: uuid('owner_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    sessionId: uuid('session_id'),
+    action: text('action').notNull(),
+    result: jsonb('result').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('interview_turn_results_turn_unique').on(t.turnId),
+    index('interview_turn_results_owner_idx').on(t.ownerId, t.projectId, t.createdAt),
+  ],
+);
+
+export type InterviewTurnResultRow = typeof interviewTurnResults.$inferSelect;
+export type InterviewSessionRow = typeof interviewSessions.$inferSelect;
+export type InterviewQuestionRow = typeof interviewQuestions.$inferSelect;
+export type MessageIntentRow = typeof messageIntents.$inferSelect;
 export type DailyEntryRow = typeof dailyEntries.$inferSelect;
 export type WeeklyReviewRow = typeof weeklyReviews.$inferSelect;
 export type WeeklyReviewTopicRow = typeof weeklyReviewTopics.$inferSelect;

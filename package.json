@@ -109,7 +109,15 @@
     "check:p13-8-review-version": "node --env-file=.env.local scripts/check-p13-8-review-version.mjs",
     "check:p13-8-reminder-state": "node --env-file=.env.local scripts/check-p13-8-reminder-state.mjs",
     "check:p13-8-browse": "node --env-file=.env.local scripts/check-p13-8-browse.mjs",
-    "check:p13-8-stats-perf": "node --env-file=.env.local scripts/check-p13-8-stats-perf.mjs"
+    "check:p13-8-stats-perf": "node --env-file=.env.local scripts/check-p13-8-stats-perf.mjs",
+    "check:p14-1-intent": "node --env-file=.env.local scripts/check-p14-1-intent.mjs",
+    "check:p14-2-session": "node --env-file=.env.local scripts/check-p14-2-session.mjs",
+    "check:p14-3-context": "node --env-file=.env.local scripts/check-p14-3-context.mjs",
+    "check:p14-4-coach": "node --env-file=.env.local scripts/check-p14-4-coach.mjs",
+    "check:p14-6-turn-safety": "node --env-file=.env.local scripts/check-p14-6-turn-safety.mjs",
+    "check:p14-6-coach-live": "node scripts/check-p14-6-coach-live.mjs",
+    "check:p14-7-eval": "node --env-file=.env.local scripts/check-p14-7-eval.mjs",
+    "check:p14-5-candidates": "node --env-file=.env.local scripts/check-p14-5-candidates.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",
