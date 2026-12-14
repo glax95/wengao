@@ -117,7 +117,13 @@
     "check:p14-6-turn-safety": "node --env-file=.env.local scripts/check-p14-6-turn-safety.mjs",
     "check:p14-6-coach-live": "node scripts/check-p14-6-coach-live.mjs",
     "check:p14-7-eval": "node --env-file=.env.local scripts/check-p14-7-eval.mjs",
-    "check:p14-5-candidates": "node --env-file=.env.local scripts/check-p14-5-candidates.mjs"
+    "check:p14-5-candidates": "node --env-file=.env.local scripts/check-p14-5-candidates.mjs",
+    "check:p15-1-review": "node --env-file=.env.local scripts/check-p15-1-review.mjs",
+    "check:p15-2-relations": "node --env-file=.env.local scripts/check-p15-2-relations.mjs",
+    "check:p15-3-topics": "node --env-file=.env.local scripts/check-p15-3-topics.mjs",
+    "check:p15-4-growth": "node --env-file=.env.local scripts/check-p15-4-growth.mjs",
+    "check:p15-5-jobs": "node --env-file=.env.local scripts/check-p15-5-jobs.mjs",
+    "check:p15-6-eval": "node --env-file=.env.local scripts/check-p15-6-eval.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",

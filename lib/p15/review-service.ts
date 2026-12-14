@@ -1,0 +1,138 @@
+import 'server-only';
+import { resolveOwnerConfig } from '@/lib/repo/llm-settings';
+import {
+  createReview,
+  getLatestReview,
+  saveInsights,
+  type GenerateReviewResult,
+} from '@/lib/repo/thought-reviews';
+import { loadReviewSources, buildRuleInsights, type ReviewScope } from './rule-review';
+import { verifyEvidence } from './evidence';
+import { generateInsightDrafts, INSIGHT_PROMPT_VERSION } from './insight-generation';
+import type { LLMConfig } from '@/lib/llm/client';
+
+/**
+ * P15.1 回顾生成编排（§24.1/§24.5）：
+ * - 默认规则型（零模型调用）；mode='ai' 且模型已配置时才做深度回顾；
+ * - 先查 fingerprint + configVersion 缓存，来源未变直接复用旧版本，不重复调用模型；
+ * - 来源变化生成新版本，旧版保留；模型不可用降级为规则型并如实标注 reason。
+ */
+
+const RULE_CONFIG = 'p15.1-rule-v1';
+const AI_CONFIG = `p15.1-ai:${INSIGHT_PROMPT_VERSION}`;
+
+export type GenerateReviewOptions = {
+  mode?: 'rule' | 'ai';
+  force?: boolean;
+  /** 测试可注入模型配置；生产走 owner 设置解析 */
+  config?: LLMConfig | null;
+  fetchImpl?: typeof fetch | undefined;
+  signal?: AbortSignal | undefined;
+};
+
+export function periodKeyOf(from: string, to: string, granularity: 'week' | 'month' | 'custom' = 'custom'): string {
+  if (granularity === 'week') return `week:${from}:${to}`;
+  if (granularity === 'month') return `month:${from.slice(0, 7)}`;
+  return `custom:${from}:${to}`;
+}
+
+/** 生成或复用一次思想回顾。 */
+export async function generateReview(
+  ownerId: string,
+  scope: ReviewScope,
+  periodKey: string,
+  options: GenerateReviewOptions = {},
+): Promise<GenerateReviewResult & { reason: string }> {
+  const mode = options.mode ?? 'rule';
+  const configVersion = mode === 'ai' ? AI_CONFIG : RULE_CONFIG;
+
+  // 指纹缓存：来源未变 + 配置版本相同 → 复用最新版本（规则与 AI 不互相串用）。
+  const cached = await getLatestReview(ownerId, periodKey);
+  const loaded = await loadReviewSources(ownerId, scope);
+  if (cached && !options.force &&
+      cached.review.sourceFingerprint === loaded.fingerprint &&
+      cached.review.configVersion === configVersion) {
+    const insights = cached.insights;
+    return {
+      review: cached.review,
+      insights,
+      created: false,
+      reusedByFingerprint: true,
+      degraded: cached.review.status === 'degraded',
+      reason: '',
+    };
+  }
+
+  // 没有来源：如实返回 degraded 空回顾，不编造洞察。
+  if (loaded.sources.length === 0) {
+    const review = await createReview({
+      ownerId,
+      periodKey,
+      version: (cached?.review.version ?? 0) + 1,
+      scopeJson: scope as unknown as Record<string, unknown>,
+      sourceIds: [],
+      sourceFingerprint: loaded.fingerprint,
+      sourceVersions: [],
+      configVersion,
+      modelName: '',
+      promptVersion: '',
+      status: 'degraded',
+    });
+    return { review, insights: [], created: true, reusedByFingerprint: false, degraded: true, reason: '该周期没有可分析的记录' };
+  }
+
+  const verified = await verifyEvidence(ownerId, loaded.sources.map((s) => s.ref));
+  const valid = verified.valid;
+
+  let drafts = buildRuleInsights(loaded);
+  let degraded = false;
+  let reason = '';
+  let modelName = '';
+  let promptVersion = '';
+
+  if (mode === 'ai') {
+    const config = options.config !== undefined ? options.config : await resolveOwnerConfig(ownerId);
+    const generated = await generateInsightDrafts({
+      ownerId,
+      sources: loaded.sources,
+      verified: valid,
+      period: periodKey,
+      config,
+      ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    if (generated.drafts.length > 0) {
+      // AI 成功：把规则型作为基线补充，但同 dedupeKey 由数据库唯一键去重。
+      drafts = [...generated.drafts, ...drafts];
+      modelName = generated.model;
+      promptVersion = generated.promptVersion;
+    } else {
+      // 模型未配置/失败/门禁不过：用规则型兜底，并明确标降级，绝不冒充 AI。
+      degraded = true;
+      reason = generated.reason || 'AI 回顾未完成，已用规则型基础回顾代替';
+    }
+  }
+
+  const review = await createReview({
+    ownerId,
+    periodKey,
+    version: (cached?.review.version ?? 0) + 1,
+    scopeJson: scope as unknown as Record<string, unknown>,
+    sourceIds: valid.map((v) => v.id),
+    sourceFingerprint: loaded.fingerprint,
+    sourceVersions: valid.map((v) => ({ id: v.id, type: v.type, textHash: v.textHash })),
+    configVersion,
+    modelName,
+    promptVersion,
+    status: degraded ? 'degraded' : 'done',
+  });
+  const saved = await saveInsights(ownerId, review.id, drafts);
+  return {
+    review,
+    insights: saved.rows,
+    created: true,
+    reusedByFingerprint: false,
+    degraded,
+    reason,
+  };
+}
