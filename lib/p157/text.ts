@@ -51,3 +51,17 @@ export function clusterThemes(sources: DiscoverySource[]): Array<{ keyword: stri
 export function stableKey(parts: string[]): string {
   return createHash('sha256').update(parts.join('\u0000'), 'utf8').digest('hex').slice(0, 24);
 }
+
+/**
+ * P16: 主题身份键——只由核心问题/语义骨架生成，不含证据 id。
+ * 与新证据集合无关，跨扫描稳定，用于「同一选题的新证据/新角度」匹配。
+ */
+export function themeKeyOf(coreQuestion: string, angle = ''): string {
+  const normalize = (s: string) => s.replace(/[\s，。、：:？?「」『』！!；;,.]/g, '').trim().toLowerCase();
+  return stableKey([normalize(coreQuestion) || coreQuestion.trim(), normalize(angle)]);
+}
+
+/** P16: 核心问题语义骨架的归一文本，供相似主题判定（标题不同但问题相同）。 */
+export function normalizeQuestion(coreQuestion: string): string {
+  return coreQuestion.replace(/[\s，。、：:？?「」『』！!；;,.]/g, '').trim().toLowerCase();
+}

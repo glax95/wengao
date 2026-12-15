@@ -2,6 +2,7 @@ import 'server-only';
 import { resolveOwnerConfig } from '@/lib/repo/llm-settings';
 import {
   createReviewAtomic,
+  finalizeReviewStatus,
   getLatestReview,
   saveInsights,
   type GenerateReviewResult,
@@ -50,7 +51,10 @@ export async function generateReview(
   // 指纹缓存：来源未变 + 配置版本相同 → 复用最新版本（规则与 AI 不互相串用）。
   const cached = await getLatestReview(ownerId, periodKey);
   const loaded = await loadReviewSources(ownerId, scope);
-  if (cached && !options.force &&
+  // partial / failed 是未完成版本，绝不能被当成缓存复用；重试应生成新版本，
+  // 旧版本保留作为历史，洞察按 review_id + dedupeKey 唯一，不会重复插进同一版本。
+  const cachedReady = cached && (cached.review.status === 'done' || cached.review.status === 'degraded');
+  if (cachedReady && cached && !options.force &&
       cached.review.sourceFingerprint === loaded.fingerprint &&
       cached.review.configVersion === configVersion) {
     const insights = cached.insights;
@@ -114,6 +118,11 @@ export async function generateReview(
     }
   }
 
+  // P16 §2.7：落库前检查取消——模型返回后、写库前取消的，不产生任何部分结果。
+  if (options.signal?.aborted) throw new Error('任务已取消');
+
+  // P16 §2.8：先以 partial（生成中）落版本，洞察写入成功后再定稿。
+  // 中途失败停在 partial，不把未完整保存的洞察显示成 done；重试靠 dedupeKey 不重复插入。
   const review = await createReviewAtomic({
     ownerId,
     periodKey,
@@ -124,16 +133,31 @@ export async function generateReview(
     configVersion,
     modelName,
     promptVersion,
-    status: degraded ? 'degraded' : 'done',
+    status: 'partial',
     ...(options.jobId ? { jobId: options.jobId } : {}),
   });
-  const saved = await saveInsights(ownerId, review.id, drafts);
+  let saved;
+  try {
+    saved = await saveInsights(ownerId, review.id, drafts);
+  } catch (error) {
+    await finalizeReviewStatus({
+      ownerId, reviewId: review.id, status: 'failed',
+      errorKind: error instanceof Error ? error.message.slice(0, 80) : '洞察保存失败',
+    }).catch(() => undefined);
+    throw error;
+  }
+  const finalStatus = degraded || saved.skipped > 0 ? 'degraded' : 'done';
+  const finalized = await finalizeReviewStatus({
+    ownerId, reviewId: review.id, status: finalStatus,
+    ...(saved.skipped > 0 && !degraded ? { errorKind: `${saved.skipped} 条洞察未通过来源/措辞校验` } : {}),
+  });
+  if (saved.skipped > 0 && !reason) reason = `${saved.skipped} 条洞察未通过校验，未写入`;
   return {
-    review,
+    review: finalized,
     insights: saved.rows,
     created: true,
     reusedByFingerprint: false,
-    degraded,
+    degraded: degraded || saved.skipped > 0,
     reason,
   };
 }

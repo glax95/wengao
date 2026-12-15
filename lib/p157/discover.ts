@@ -1,11 +1,16 @@
 import 'server-only';
+import { db } from '@/lib/db/client';
 import { beginDiscoveryRun, finishDiscoveryRun } from '@/lib/repo/topic-discovery';
 import { listTopics } from '@/lib/repo/topics';
 import { saveDiscoveryCandidates } from '@/lib/repo/p157-candidates';
-import { collectDiscoverySources, listPendingSourceEvents, markSourceEventsProcessed, type DiscoveryScope } from './sources';
+import { p157ScanReports } from '@/lib/db/schema';
+import {
+  collectDiscoverySources, listPendingSourceEvents, markSourceEventsProcessed, type DiscoveryScope,
+} from './sources';
 import { ruleDiscover } from './rule-discovery';
 import { aiDiscover, DISCOVERY_PROMPT_VERSION } from './ai-discovery';
-import type { DiscoveryCandidate, DiscoveryResult } from './types';
+import { normalizeQuestion } from './text';
+import type { DiscoveryCandidate, DiscoveryModelStatus, DiscoveryResult, ScanReport } from './types';
 
 /** 与正式选题去重时只比语义骨架，不被标题措辞差异绕过。 */
 function dedupeText(value: string): string {
@@ -13,10 +18,11 @@ function dedupeText(value: string): string {
 }
 
 /**
- * P15.7B 选题发现编排（§5.5/§5.11）：
- * - 盘点授权来源 → 规则发现 → 可选 AI 深度解释 → 证据/去重校验 → 保存候选；
- * - 零素材或质量门槛不过时明确返回零候选，不凑数；
- * - 复用 P12 topic_discovery_runs 记录每轮范围与统计，不新建重复 run 表。
+ * P16 阶段 1 选题发现编排：
+ * - mode='ai'：AI 直接分析全部授权来源，不以规则层先产出候选为前提（§2.1）；
+ * - 规则发现作为独立基线，与 AI 结果合并，二者保留 origin/themeKey；
+ * - modelStatus/degradedReason 贯穿到结果与扫描报告，AI 零候选/失败绝不显示成成功；
+ * - 复用 P12 topic_discovery_runs 记录每轮范围与统计。
  */
 export async function runTopicDiscovery(input: {
   ownerId: string;
@@ -24,6 +30,9 @@ export async function runTopicDiscovery(input: {
   mode?: 'rule' | 'ai' | undefined;
   idempotencyKey: string;
   jobId?: string | undefined;
+  /** 后台增量任务的事件窗口；完成后只消费本批次，不影响其他 owner 或其他待办。 */
+  sourceEventIds?: string[] | undefined;
+  checkpointCursor?: string | undefined;
   signal?: AbortSignal | undefined;
 }): Promise<DiscoveryResult & { runId: string; created: number; updated: number }> {
   const scope = input.scope ?? {};
@@ -38,62 +47,120 @@ export async function runTopicDiscovery(input: {
   });
 
   try {
+    // 全库默认纳入思想洞察（§2.2#8）；只有显式 includeInsights=false 才排除。
+    const scanScope: DiscoveryScope = {
+      ...scope,
+      ...(scope.includeInsights === false ? { includeInsights: false } : { includeInsights: true }),
+    };
     const [collected, existingTopics] = await Promise.all([
-      collectDiscoverySources(input.ownerId, scope),
+      collectDiscoverySources(input.ownerId, scanScope),
       listTopics(input.ownerId, { limit: 200 }),
     ]);
     if (input.signal?.aborted) throw new Error('任务已取消');
-    const ruleResult = ruleDiscover(collected.sources);
-    let candidates: DiscoveryCandidate[] = ruleResult.candidates;
 
-    if (mode === 'ai' && candidates.length > 0) {
+    // 规则层：独立基线，始终运行（低成本、确定性、无 Key 也能用）。
+    const ruled = ruleDiscover(collected.sources);
+    let modelStatus: DiscoveryModelStatus = 'rule';
+    let degradedReason = '';
+    let reason = '';
+    let candidates: DiscoveryCandidate[] = [...ruled.candidates];
+
+    // AI 层：独立于规则层运行。mode='ai' 时即使规则零候选也调用模型。
+    if (mode === 'ai') {
       const ai = await aiDiscover({
         ownerId: input.ownerId,
         sources: collected.sources,
         keyword: scope.keyword,
         signal: input.signal,
       });
-      const byKey = new Map(candidates.map((c) => [c.dedupeKey, c]));
-      for (const c of ai.candidates) {
+      modelStatus = ai.modelStatus;
+      degradedReason = ai.degradedReason;
+      reason = ai.reason;
+      if (input.signal?.aborted) throw new Error('任务已取消');
+      // 合并：保留各自 origin/themeKey，按 dedupeKey 去重（AI 优先展示）。
+      const byKey = new Map<string, DiscoveryCandidate>();
+      for (const c of [...ai.candidates, ...ruled.candidates]) {
         if (!byKey.has(c.dedupeKey)) byKey.set(c.dedupeKey, c);
       }
       candidates = [...byKey.values()];
     }
 
-    // 多维去重：已有正式选题的核心问题/标题相同且证据覆盖重合时不重复推荐。
-    const existingKeys = new Set(
-      existingTopics.flatMap((t) => [dedupeText(t.coreQuestion), dedupeText(t.title)]).filter(Boolean),
-    );
+    // 与正式选题去重：语义骨架相同视为已存在，不重复推荐。
+    const existingKeys = new Set(existingTopics.flatMap((t) => [
+      dedupeText(t.coreQuestion), dedupeText(t.title), normalizeQuestion(t.coreQuestion),
+    ]).filter(Boolean));
     candidates = candidates.filter((c) => {
       const question = dedupeText(c.coreQuestion);
       const title = dedupeText(c.title);
-      if ((question && existingKeys.has(question)) || (title && existingKeys.has(title))) return false;
+      const theme = normalizeQuestion(c.coreQuestion);
+      if ((question && existingKeys.has(question)) || (title && existingKeys.has(title)) || (theme && existingKeys.has(theme))) {
+        return false;
+      }
       return true;
     }).slice(0, 8);
 
+    const scan: ScanReport = {
+      scanCount: collected.sources.length,
+      truncatedTypes: collected.truncatedTypes,
+      hasMore: collected.hasMore,
+      failedSources: collected.failedSources,
+      modelStatus,
+      degradedReason,
+      scope: scanScope as unknown as Record<string, unknown>,
+    };
+
+    // P16 §2.7：写库前最后一道取消检查（覆盖 rule 模式与模型返回后阶段）。
+    if (input.signal?.aborted) throw new Error('任务已取消');
     const saved = await saveDiscoveryCandidates(input.ownerId, candidates, {
       runId: run.id,
       ...(input.jobId ? { jobId: input.jobId } : {}),
       promptVersion,
+      modelStatus,
+      degradedReason,
     });
 
-    // 只消费本轮实际扫描到的来源信号；同一来源的旧指纹事件也应结清，
-    // 因为本轮已按最新内容重扫。收窄范围时其他来源的待办保持未处理。
-    const pending = await listPendingSourceEvents(input.ownerId, 30);
-    const collectedKeys = new Set(collected.sources.map((s) => `${s.type}:${s.id}`));
-    const consumed = pending
-      .filter((e) => collectedKeys.has(`${e.sourceType}:${e.sourceId}`))
-      .map((e) => e.id);
-    await markSourceEventsProcessed(input.ownerId, consumed);
+    // 落扫描报告（审计：真实扫描数/截断/模型状态）。
+    await db.insert(p157ScanReports).values({
+      ownerId: input.ownerId,
+      runId: run.id,
+      ...(input.jobId ? { jobId: input.jobId } : {}),
+      mode,
+      scopeJson: scanScope as unknown as Record<string, unknown>,
+      scanCount: scan.scanCount,
+      truncatedTypes: scan.truncatedTypes,
+      cursorJson: { page: scanScope.page ?? 0, scope: scan.scope },
+      failedSources: scan.failedSources,
+      modelStatus,
+      degradedReason,
+    });
+
+    // 后台任务只消费本批次事件；直接扫描保留原有「本轮扫描到什么就消费什么」的兼容路径。
+    if (input.sourceEventIds && input.sourceEventIds.length > 0) {
+      await markSourceEventsProcessed(input.ownerId, input.sourceEventIds, input.checkpointCursor);
+    } else {
+      const pending = await listPendingSourceEvents(input.ownerId, 30);
+      const collectedKeys = new Set(collected.sources.map((s) => `${s.type}:${s.id}`));
+      const consumed = pending
+        .filter((e) => collectedKeys.has(`${e.sourceType}:${e.sourceId}`))
+        .map((e) => e.id);
+      await markSourceEventsProcessed(input.ownerId, consumed, String(scanScope.page ?? 0));
+    }
+
+    const finalReason = candidates.length === 0
+      ? (reason || ruled.reason || '本轮没有达到质量门槛的新选题')
+      : (mode === 'ai' && modelStatus === 'model'
+        ? 'AI 独立发现 + 规则基线（均已过证据门禁）'
+        : reason || (modelStatus === 'rule' ? '规则发现（未调用模型）' : `规则基线（${degradedReason || 'AI 降级'}）`));
 
     const result: DiscoveryResult = {
       candidates,
       insufficient: candidates.length === 0,
-      reason: candidates.length === 0
-        ? (ruleResult.reason || '本轮没有达到质量门槛的新选题')
-        : (mode === 'ai' ? '规则发现 + AI 解释（均已过证据门禁）' : '规则发现（未调用模型）'),
+      reason: finalReason,
       scannedSources: collected.sources.length,
       truncated: collected.truncated,
+      modelStatus,
+      degradedReason,
+      scan,
     };
     await finishDiscoveryRun(input.ownerId, run.id, {
       status: 'done',

@@ -1,11 +1,18 @@
 import type { DiscoverySource } from './sources';
-import { clusterThemes, excerptOf, stableKey } from './text';
+import { clusterThemes, excerptOf, stableKey, themeKeyOf } from './text';
 import type { DiscoveryCandidate, DiscoveryResult, MaterialLevel, OpportunityType } from './types';
 
 /** 确定性选题发现：只基于真实来源共现与类型覆盖，不用模型，不冒充 AI。 */
 export function ruleDiscover(sources: DiscoverySource[]): DiscoveryResult {
   if (sources.length < 2) {
-    return { candidates: [], insufficient: true, reason: '内容资产不足，至少跨两条来源才做选题发现', scannedSources: sources.length, truncated: false };
+    return {
+      candidates: [], insufficient: true, reason: '内容资产不足，至少跨两条来源才做选题发现',
+      scannedSources: sources.length, truncated: false,
+      modelStatus: 'rule', degradedReason: '', scan: {
+        scanCount: sources.length, truncatedTypes: [], hasMore: false, failedSources: [],
+        modelStatus: 'rule', degradedReason: '', scope: {},
+      },
+    };
   }
   const themes = clusterThemes(sources);
   const drafts: DiscoveryCandidate[] = [];
@@ -63,9 +70,13 @@ export function ruleDiscover(sources: DiscoverySource[]): DiscoveryResult {
         { dimension: '可展开程度', reason: gaps.length === 0 ? '已有经历、资料与边界线索' : `仍需补充：${gaps.slice(0, 2).join('；')}`, evidenceIds },
         { dimension: '新颖程度', reason: '仅与本次扫描到的候选和正式选题比对，见后续去重结果', evidenceIds: [] },
       ],
+      themeKey: themeKeyOf(question, `围绕「${theme.keyword}」`),
       dedupeKey: stableKey([question, ...evidenceIds]),
       origin: 'rule',
       addedValue: '规则层只报告共现、类型覆盖与证据缺口，不替作者判断观点。',
+      modelStatus: 'rule',
+      degradedReason: '',
+      lineage: evidence.map((e) => ({ type: e.type, id: e.id, relation: e.relation })),
     });
   }
 
@@ -83,5 +94,11 @@ export function ruleDiscover(sources: DiscoverySource[]): DiscoveryResult {
     reason: candidates.length === 0 ? '本轮没有达到质量门槛的新选题' : '',
     scannedSources: sources.length,
     truncated: false,
+    modelStatus: 'rule',
+    degradedReason: '',
+    scan: {
+      scanCount: sources.length, truncatedTypes: [], hasMore: false, failedSources: [],
+      modelStatus: 'rule', degradedReason: '', scope: {},
+    },
   };
 }

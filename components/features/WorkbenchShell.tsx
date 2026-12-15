@@ -21,9 +21,17 @@ type Props = {
   chapters: ViewChapter[];
   /** UX-3：服务端从消息提取的未回答追问，只作展示，不落库。 */
   openQuestions?: string[];
+  /** P16：从 Topic 进入时携带采访 scope，避免主题采访退化成项目级问答 */
+  interviewScope?: { type: 'project' } | { type: 'topic'; id: string } | { type: 'writing_task'; id: string } | undefined;
+  scopeLabel?: string | undefined;
+  interviewActive?: boolean | undefined;
+  lastQuestion?: string | undefined;
 };
 
-export function WorkbenchShell({ projectId, initialMessages, initialIdeas, chapters, openQuestions = [] }: Props) {
+export function WorkbenchShell({
+  projectId, initialMessages, initialIdeas, chapters, openQuestions = [],
+  interviewScope, scopeLabel, interviewActive, lastQuestion,
+}: Props) {
   const [messages, setMessages] = useState<ViewMessage[]>(initialMessages);
   const [ideas, setIdeas] = useState<ViewIdea[]>(initialIdeas);
   // UX-6：移动端三主视图（默认对话）。桌面由 CSS 保持三栏，状态只作用于移动端显隐。
@@ -114,7 +122,16 @@ export function WorkbenchShell({ projectId, initialMessages, initialIdeas, chapt
         aria-labelledby="mobile-tab-chat"
         tabIndex={0}
       >
-        <ChatWorkspace projectId={projectId} initialMessages={initialMessages} onMessages={onMessages} onIdeas={onIdeas} />
+        <ChatWorkspace
+          projectId={projectId}
+          initialMessages={initialMessages}
+          onMessages={onMessages}
+          onIdeas={onIdeas}
+          interviewScope={interviewScope}
+          scopeLabel={scopeLabel}
+          interviewActive={interviewActive}
+          lastQuestion={lastQuestion}
+        />
       </div>
 
       <aside

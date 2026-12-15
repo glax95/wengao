@@ -1,7 +1,10 @@
 import 'server-only';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
-import { ideaCards, interviewMaterialCandidates, type InterviewMaterialCandidateRow } from '@/lib/db/schema';
+import {
+  ideaCards, interviewMaterialCandidates, messages,
+  type InterviewMaterialCandidateRow, type MessageRow,
+} from '@/lib/db/schema';
 import { assertOwnsProject } from '@/lib/repo/writing';
 
 /**
@@ -12,6 +15,14 @@ import { assertOwnsProject } from '@/lib/repo/writing';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const OBJECT_TYPES = new Set(['claim', 'experience', 'evidence', 'counter', 'fact', 'preference']);
+const MATERIAL_KINDS = new Set([
+  'experience', 'decision', 'action', 'result', 'claim', 'reasoning', 'example',
+  'counterexample', 'evidence', 'limitation', 'open_question', 'quote', 'fact', 'preference',
+]);
+const MATERIAL_KIND_BY_OBJECT: Record<string, string> = {
+  claim: 'claim', experience: 'experience', evidence: 'evidence',
+  counter: 'counterexample', fact: 'evidence', preference: 'claim',
+};
 
 export class InterviewCandidateError extends Error {
   constructor(message = '找不到这条素材候选') {
@@ -30,6 +41,10 @@ export async function createInterviewCandidate(input: {
   objectType?: string;
   sessionId?: string;
   questionId?: string;
+  /** P16：主题采访回链 Topic，避免素材候选与选题脱节 */
+  topicId?: string;
+  materialKind?: string;
+  evidenceKind?: string;
   sourceOffset?: number;
   extractionVersion?: string;
   modelName?: string;
@@ -41,6 +56,9 @@ export async function createInterviewCandidate(input: {
   const quote = input.quote.trim();
   if (!quote) return null;
   const objectType = input.objectType && OBJECT_TYPES.has(input.objectType) ? input.objectType : 'claim';
+  const materialKind = input.materialKind && MATERIAL_KINDS.has(input.materialKind)
+    ? input.materialKind
+    : (MATERIAL_KIND_BY_OBJECT[objectType] ?? 'claim');
   const [inserted] = await db.insert(interviewMaterialCandidates).values({
     ownerId: input.ownerId,
     projectId: input.projectId,
@@ -48,8 +66,11 @@ export async function createInterviewCandidate(input: {
     quote: quote.slice(0, 4000),
     content: (input.content ?? quote).slice(0, 4000),
     objectType,
+    materialKind,
+    evidenceKind: input.evidenceKind === 'corrected' ? 'corrected' : 'direct',
     ...(input.sessionId && UUID_RE.test(input.sessionId) ? { sessionId: input.sessionId } : {}),
     ...(input.questionId && UUID_RE.test(input.questionId) ? { questionId: input.questionId } : {}),
+    ...(input.topicId && UUID_RE.test(input.topicId) ? { topicId: input.topicId } : {}),
     sourceOffset: Math.max(0, Math.trunc(input.sourceOffset ?? 0)),
     extractionVersion: (input.extractionVersion ?? 'p14.5-deterministic-v1').slice(0, 120),
     modelName: (input.modelName ?? '').slice(0, 120),
@@ -64,14 +85,33 @@ export async function listInterviewCandidates(
   ownerId: string,
   projectId: string,
   status = 'pending',
+  topicId?: string | undefined,
 ): Promise<InterviewMaterialCandidateRow[]> {
   if (!(await assertOwnsProject(ownerId, projectId))) throw new InterviewCandidateError('找不到这本稿子');
-  if (!['pending', 'confirmed', 'rejected'].includes(status)) throw new InterviewCandidateError('状态不合法');
+  if (!['pending', 'confirmed', 'rejected', 'all'].includes(status)) throw new InterviewCandidateError('状态不合法');
   return db.select().from(interviewMaterialCandidates).where(and(
     eq(interviewMaterialCandidates.ownerId, ownerId),
     eq(interviewMaterialCandidates.projectId, projectId),
-    eq(interviewMaterialCandidates.status, status),
+    status === 'all' ? undefined : eq(interviewMaterialCandidates.status, status),
+    ...(topicId && UUID_RE.test(topicId) ? [eq(interviewMaterialCandidates.topicId, topicId)] : []),
   )).orderBy(desc(interviewMaterialCandidates.createdAt)).limit(200);
+}
+
+/** P16 §9.2#4：把候选引用的作者原话单独取出，进入写作上下文时不与 AI 提炼混层。 */
+export async function listInterviewRawAnswers(
+  ownerId: string,
+  projectId: string,
+  messageIds: string[],
+): Promise<MessageRow[]> {
+  const ids = [...new Set(messageIds)].filter((id) => UUID_RE.test(id));
+  if (ids.length === 0) return [];
+  return db.select().from(messages).where(and(
+    eq(messages.ownerId, ownerId),
+    eq(messages.projectId, projectId),
+    eq(messages.role, 'user'),
+    eq(messages.source, 'user'),
+    inArray(messages.id, ids),
+  )).orderBy(desc(messages.createdAt)).limit(50);
 }
 
 /** 作者逐条处置：确认才落思想资产；拒绝只改状态，保留候选与来源。重复处置幂等。 */
@@ -99,13 +139,21 @@ export async function decideInterviewCandidate(input: {
       const [card] = await tx.insert(ideaCards).values({
         ownerId: row.ownerId,
         projectId: row.projectId,
-        tag: 'claim',
+        tag: row.materialKind || row.objectType || 'claim',
         content: content.slice(0, 4000),
         source: 'confirmed',
-        sourceRef: row.id,
+        // P16：确认卡保留从 IdeaCard 回到候选/消息/问题/Session/Topic 的完整链路。
+        sourceRef: [
+          `interview:${row.id}`,
+          `message:${row.sourceMessageId}`,
+          `question:${row.questionId ?? ''}`,
+          `session:${row.sessionId ?? ''}`,
+          `topic:${row.topicId ?? ''}`,
+        ].join('|'),
         objectType: row.objectType,
         status: 'confirmed',
         confirmedRef: row.sourceMessageId,
+        ...(row.topicId ? { supports: row.topicId } : {}),
       }).returning({ id: ideaCards.id });
       cardId = card?.id ?? null;
     }

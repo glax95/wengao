@@ -38,17 +38,23 @@ export async function executeP157Job(job: P15JobRow, signal: AbortSignal): Promi
     if (typeof input.keyword === 'string') scope.keyword = input.keyword;
     if (Array.isArray(input.sourceTypes)) scope.sourceTypes = input.sourceTypes.map(String) as DiscoveryScope['sourceTypes'];
     if (typeof input.limitPerType === 'number') scope.limitPerType = input.limitPerType;
-    if (input.includeInsights === true) scope.includeInsights = true;
+    if (typeof input.page === 'number') scope.page = input.page;
+    if (typeof input.includeInsights === 'boolean') scope.includeInsights = input.includeInsights;
+    const sourceEventIds = Array.isArray(input.sourceEventIds)
+      ? input.sourceEventIds.map(String).filter((id) => /^[0-9a-f-]{36}$/i.test(id))
+      : [];
     const result = await runTopicDiscovery({
       ownerId: job.ownerId,
       scope,
       ...(input.mode === 'ai' ? { mode: 'ai' as const } : { mode: 'rule' as const }),
       idempotencyKey: job.idempotencyKey,
       jobId: job.id,
+      ...(sourceEventIds.length > 0 ? { sourceEventIds } : {}),
+      ...(typeof input.checkpointCursor === 'string' ? { checkpointCursor: input.checkpointCursor } : {}),
       signal,
     });
     return { resultRef: result.runId, reason: result.reason };
   }
-  // growth / topic_candidate 目前仍为同步链路；任务保留状态但不冒充已异步执行。
-  return { reason: '该任务类型暂无异步执行器，未产生结果' };
+  // §2.6#10：无执行器的类型必须明确失败，绝不能被 Worker 标成 done 冒充已执行。
+  throw new Error(`任务类型 ${job.jobType} 没有异步执行器，未产生结果`);
 }

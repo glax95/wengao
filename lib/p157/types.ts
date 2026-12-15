@@ -23,6 +23,9 @@ export type DiscoveryEvidence = {
   relation: string;
 };
 
+/** P16: 模型状态。rule=纯规则；model=真实模型；fallback=模型失败后规则兜底；unconfigured=无 Key。 */
+export type DiscoveryModelStatus = 'rule' | 'model' | 'fallback' | 'unconfigured';
+
 export type DiscoveryCandidate = {
   title: string;
   oneLine: string;
@@ -35,10 +38,28 @@ export type DiscoveryCandidate = {
   gaps: string[];
   /** 可解释的质量维度，不是总分 */
   quality: Array<{ dimension: string; reason: string; evidenceIds: string[] }>;
+  /** 主题身份键：与证据集合分离，跨扫描稳定 */
+  themeKey: string;
   dedupeKey: string;
   /** 规则发现 or 模型发现；无 Key 时绝不冒充 AI */
   origin: 'rule' | 'ai';
   addedValue: string;
+  /** P16: 本候选的模型状态与降级原因 */
+  modelStatus: DiscoveryModelStatus;
+  degradedReason: string;
+  /** P16: 原始来源 lineage，转正式 Topic 时完整保留 */
+  lineage: Array<{ type: string; id: string; relation?: string }>;
+};
+
+/** P16: 扫描报告——真实扫描数/截断范围/失败来源，供 UI 如实展示 */
+export type ScanReport = {
+  scanCount: number;
+  truncatedTypes: string[];
+  hasMore: boolean;
+  failedSources: string[];
+  modelStatus: DiscoveryModelStatus;
+  degradedReason: string;
+  scope: Record<string, unknown>;
 };
 
 export type DiscoveryResult = {
@@ -47,4 +68,9 @@ export type DiscoveryResult = {
   reason: string;
   scannedSources: number;
   truncated: boolean;
+  /** P16: 模型状态与降级原因，AI 零候选/失败不得显示为成功 */
+  modelStatus: DiscoveryModelStatus;
+  degradedReason: string;
+  /** P16: 扫描报告 */
+  scan: ScanReport;
 };

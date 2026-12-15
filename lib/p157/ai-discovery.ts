@@ -5,8 +5,8 @@ import { resolveOwnerConfig } from '@/lib/repo/llm-settings';
 import { wrapUntrustedData } from '@/lib/agent/untrusted';
 import { forbiddenPhraseIn } from '@/lib/p15/insight-types';
 import type { DiscoverySource } from './sources';
-import { excerptOf, stableKey } from './text';
-import type { DiscoveryCandidate, MaterialLevel, OpportunityType } from './types';
+import { excerptOf, stableKey, themeKeyOf } from './text';
+import type { DiscoveryCandidate, DiscoveryModelStatus, MaterialLevel, OpportunityType } from './types';
 import { OPPORTUNITY_TYPES } from './types';
 
 export const DISCOVERY_PROMPT_VERSION = 'p157.1-ai-discovery-v1';
@@ -86,10 +86,13 @@ export async function aiDiscover(input: {
   config?: Awaited<ReturnType<typeof resolveOwnerConfig>> | null;
   fetchImpl?: typeof fetch | undefined;
   signal?: AbortSignal | undefined;
-}): Promise<{ candidates: DiscoveryCandidate[]; reason: string }> {
+}): Promise<{ candidates: DiscoveryCandidate[]; reason: string; modelStatus: DiscoveryModelStatus; degradedReason: string }> {
   const config = input.config !== undefined ? input.config : await resolveOwnerConfig(input.ownerId);
-  if (!config || !isConfigured(config) || input.sources.length === 0) {
-    return { candidates: [], reason: '模型未配置或没有可分析来源' };
+  if (!config || !isConfigured(config)) {
+    return { candidates: [], reason: '模型未配置', modelStatus: 'unconfigured', degradedReason: '模型未配置，未调用 AI 发现' };
+  }
+  if (input.sources.length === 0) {
+    return { candidates: [], reason: '没有可分析来源', modelStatus: 'unconfigured', degradedReason: '没有可分析的授权来源' };
   }
   const { system, user } = buildDiscoveryPrompt(input.sources, input.keyword ?? '');
   const boundedUser = user.length > INPUT_CHAR_BUDGET
@@ -110,19 +113,22 @@ export async function aiDiscover(input: {
   });
   if (invoked.kind !== 'success') {
     await invoked.refund();
-    return { candidates: [], reason: `模型调用未完成（${invoked.kind}）` };
+    const reason = `模型调用未完成（${invoked.kind}）`;
+    return { candidates: [], reason, modelStatus: 'fallback', degradedReason: reason };
   }
   let raw: unknown;
   try {
     raw = JSON.parse(invoked.text);
   } catch {
     await invoked.markBusinessInvalid('structured_output_invalid');
-    return { candidates: [], reason: '模型输出不是合法 JSON' };
+    const reason = '模型输出不是合法 JSON';
+    return { candidates: [], reason, modelStatus: 'fallback', degradedReason: reason };
   }
   const parsed = proposalsSchema.safeParse(raw);
   if (!parsed.success) {
     await invoked.markBusinessInvalid('structured_output_invalid');
-    return { candidates: [], reason: '结构化输出校验未通过' };
+    const reason = '结构化输出校验未通过';
+    return { candidates: [], reason, modelStatus: 'fallback', degradedReason: reason };
   }
   const candidates: DiscoveryCandidate[] = [];
   for (const p of parsed.data) {
@@ -149,11 +155,19 @@ export async function aiDiscover(input: {
         { dimension: '素材支撑', reason: `${evidence.length} 条通过逐字校验的来源`, evidenceIds: ids },
         { dimension: '个人独特性', reason: evidence.some((e) => e.type === 'daily_entry') ? '含作者原始记录' : '未含作者经历原文', evidenceIds: ids },
       ],
+      themeKey: themeKeyOf(p.coreQuestion, p.angle),
       dedupeKey: stableKey([p.coreQuestion, ...ids]),
       origin: 'ai',
       addedValue: excerptOf(p.discoveryReason, 60),
+      modelStatus: 'model',
+      degradedReason: '',
+      lineage: evidence.map((e) => ({ type: e.type, id: e.id, relation: e.relation })),
     });
   }
-  if (candidates.length === 0) await invoked.markBusinessInvalid('quality_gate_failed');
-  return { candidates, reason: candidates.length === 0 ? '模型提案未通过证据与质量门禁' : '' };
+  if (candidates.length === 0) {
+    await invoked.markBusinessInvalid('quality_gate_failed');
+    const reason = '模型提案未通过证据与质量门禁';
+    return { candidates, reason, modelStatus: 'fallback', degradedReason: reason };
+  }
+  return { candidates, reason: '', modelStatus: 'model', degradedReason: '' };
 }

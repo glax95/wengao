@@ -2,11 +2,10 @@ import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireOwnerId } from '@/lib/auth/session';
-import { actOnCandidate } from '@/lib/repo/p157-candidates';
+import { actOnCandidate, CandidateTransitionError } from '@/lib/repo/p157-candidates';
 import { confirmTopicCandidate } from '@/lib/p15/topic-service';
-import { createJob, countActiveJobs } from '@/lib/p15/jobs';
+import { createJob, JobError } from '@/lib/p15/jobs';
 import { getDiscoveryCandidate } from '@/lib/repo/p157-candidates';
-import { startP157Worker } from '@/lib/p157/worker';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,9 +38,6 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (b.action === 'deep_dig') {
       const detail = await getDiscoveryCandidate(ownerId, id);
       if (!detail) return NextResponse.json({ error: '候选不存在或无权访问' }, { status: 404 });
-      if (await countActiveJobs(ownerId, 'topic_discovery') >= 2) {
-        return NextResponse.json({ error: '当前发现任务较多，请稍后再试' }, { status: 429 });
-      }
       const { job, created } = await createJob({
         ownerId,
         jobType: 'topic_discovery',
@@ -50,10 +46,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
           keyword: detail.candidate.coreQuestion.slice(0, 120) || detail.candidate.title,
           sourceTypes: [...new Set(detail.sources.map((s) => s.sourceType))],
           includeInsights: true,
-          mode: 'rule',
+          mode: 'ai',
         },
+        maxActiveJobs: 2,
       });
-      if (process.env.P15_WORKER_ENABLED !== '0') startP157Worker();
       await actOnCandidate({ ownerId, candidateId: id, action: 'deep_dig', note: b.note, requestKey });
       return NextResponse.json({ jobId: job.id, status: job.status, created }, { status: created ? 202 : 200 });
     }
@@ -85,6 +81,12 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (!updated) return NextResponse.json({ error: '候选不存在或无权访问' }, { status: 404 });
     return NextResponse.json(updated);
   } catch (error) {
+    if (error instanceof CandidateTransitionError) {
+      return NextResponse.json({ error: error.message }, { status: 409 });
+    }
+    if (error instanceof JobError) {
+      return NextResponse.json({ error: error.message }, { status: 429 });
+    }
     return NextResponse.json({ error: error instanceof Error ? error.message : '操作失败' }, { status: 500 });
   }
 }

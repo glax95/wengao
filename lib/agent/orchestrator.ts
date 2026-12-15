@@ -88,6 +88,15 @@ const TAG_TO_OBJECT: Record<string, string> = {
   action: 'preference',
   reader: 'preference',
 };
+/** P16 §8.2：在旧六类思想对象之外保留 12 类采访素材语义，不改写原对象类型。 */
+const TAG_TO_MATERIAL_KIND: Record<string, string> = {
+  scene: 'experience',
+  mechanism: 'reasoning',
+  evidence: 'evidence',
+  boundary: 'limitation',
+  action: 'action',
+  reader: 'claim',
+};
 
 const ROUTE: Record<TurnIntent, AgentRole> = {
   capture: 'thought-coach',
@@ -448,6 +457,10 @@ export async function runTurn(input: TurnInput): Promise<TurnResult> {
       objectType,
       sessionId: activeInterview.session.id,
       ...(question ? { questionId: question.id } : {}),
+      ...(activeInterview.session.scopeType === 'topic' && activeInterview.session.scopeId
+        ? { topicId: activeInterview.session.scopeId } : {}),
+      materialKind: TAG_TO_MATERIAL_KIND[tag] ?? 'claim',
+      evidenceKind: intentResult.primaryIntent === 'correction' ? 'corrected' : 'direct',
       extractionVersion: 'p14.5-deterministic-v1',
       ...(supersedes && /^[0-9a-f-]{36}$/i.test(supersedes) ? { supersedesCardId: supersedes } : {}),
     }).catch(() => undefined);

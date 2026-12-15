@@ -225,6 +225,32 @@ export async function createReviewAtomic(input: {
 }
 
 /**
+ * P16 §2.8：回顾与洞察分层提交。
+ * 先以 partial（生成中）创建回顾，洞察全部写入成功后再定稿为 done/degraded。
+ * 中途失败则停在 partial，历史不虚报完整成功；重试靠 insight dedupeKey 唯一不重复插入。
+ */
+export async function finalizeReviewStatus(input: {
+  ownerId: string;
+  reviewId: uuidLike;
+  status: 'done' | 'degraded' | 'failed';
+  errorKind?: string | undefined;
+}): Promise<ThoughtReviewRow> {
+  const [row] = await db.update(thoughtReviews).set({
+    status: input.status,
+    errorKind: input.errorKind ?? '',
+  }).where(and(eq(thoughtReviews.id, input.reviewId), eq(thoughtReviews.ownerId, input.ownerId))).returning();
+  if (!row) throw new ReviewAccessError('更新回顾状态失败');
+  return row;
+}
+
+/** 列出 partial（生成中断）回顾，供恢复重试；owner 隔离。 */
+export async function listPartialReviews(ownerId: string): Promise<ThoughtReviewRow[]> {
+  return db.select().from(thoughtReviews)
+    .where(and(eq(thoughtReviews.ownerId, ownerId), eq(thoughtReviews.status, 'partial')))
+    .orderBy(desc(thoughtReviews.createdAt));
+}
+
+/**
  * 作者对单条洞察表态：认可/部分认可/纠正/拒绝。
  * - 状态只允许合法枚举；
  * - append 反馈事件，原洞察状态更新，原记录不动；

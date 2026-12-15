@@ -1,13 +1,15 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireOwnerId } from '@/lib/auth/session';
-import { createJob, listJobs } from '@/lib/p15/jobs';
+import { createJob, JobError, listJobs } from '@/lib/p15/jobs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+// §2.6#10：只允许有真实异步执行器的类型。growth/topic_candidate 当前为同步链路，
+// 不允许创建后由 Worker 误标 done。
 const schema = z.object({
-  jobType: z.enum(['review', 'growth', 'topic_candidate']),
+  jobType: z.enum(['review', 'topic_discovery']),
   idempotencyKey: z.string().trim().min(8).max(200),
   inputJson: z.record(z.unknown()).optional(),
 });
@@ -26,11 +28,19 @@ export async function POST(request: Request) {
   const parsed = schema.safeParse(raw);
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? '任务参数不合法' }, { status: 400 });
   const b = parsed.data;
-  const result = await createJob({
-    ownerId,
-    jobType: b.jobType,
-    idempotencyKey: b.idempotencyKey,
-    ...(b.inputJson ? { inputJson: b.inputJson } : {}),
-  });
-  return NextResponse.json(result, { status: result.created ? 201 : 200 });
+  try {
+    const result = await createJob({
+      ownerId,
+      jobType: b.jobType,
+      idempotencyKey: b.idempotencyKey,
+      ...(b.inputJson ? { inputJson: b.inputJson } : {}),
+      maxActiveJobs: 2,
+    });
+    return NextResponse.json(result, { status: result.created ? 201 : 200 });
+  } catch (error) {
+    if (error instanceof JobError) {
+      return NextResponse.json({ error: error.message }, { status: 429 });
+    }
+    throw error;
+  }
 }

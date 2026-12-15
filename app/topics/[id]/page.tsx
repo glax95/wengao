@@ -49,6 +49,7 @@ export default async function TopicDetailPage({ params }: { params: Promise<{ id
         }}
         possibleDuplicates={duplicates.map((d) => ({ id: d.id, title: d.title, rawInput: d.rawInput }))}
         projects={projects.map((p) => ({ id: p.id, title: p.title }))}
+        projectId={topic.scopeProjectId ?? projects[0]?.id ?? ''}
         tasks={taskLinks.map((link) => ({
           id: link.output.id,
           title: link.output.title,

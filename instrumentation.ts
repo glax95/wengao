@@ -1,11 +1,10 @@
 /**
- * Next.js 启动钩子刻意不在这里导入 Worker。
+ * P16 §2.6：Worker 运行方式与 Web 服务解耦。
  *
- * instrumentation 同时会进入 Edge 运行时，而 Worker 依赖 pg/Node 内置模块；
- * 在那里动态导入会让 pg 被错打进 Edge bundle。Worker 改由 Node 运行时的
- * POST /api/p15/review、POST /api/p157/discover 和深挖操作懒启动，
- * 独立进程模式仍可用 `npm run worker:p15`。
+ * instrumentation 同时会进入 Edge 运行时，不能在这里导入依赖 pg/Node 内置模块的 Worker。
+ * 唯一正式运行方式是独立进程 `npm run worker:p15`（见 docs/P16-WORKER-RUNTIME.md），
+ * 由部署平台在 Web 服务之外常驻启动；页面/API 访问不会启动或停止后台任务。
  */
 export async function register(): Promise<void> {
-  // 无副作用：保持文件存在仅为项目约定，真实启动点见上述 Node API。
+  // 无副作用：仅保留 Next.js 项目约定入口。
 }

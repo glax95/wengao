@@ -4,6 +4,8 @@ import { db } from '@/lib/db/client';
 import {
   interviewQuestions,
   interviewSessions,
+  topics,
+  topicTaskLinks,
   type InterviewQuestionRow,
   type InterviewSessionRow,
 } from '@/lib/db/schema';
@@ -51,10 +53,38 @@ async function requireScope(ownerId: string, projectId: string, scope: Interview
   if (scope.type === 'topic') {
     const topic = await getTopic(ownerId, scope.id);
     if (!topic) throw new InterviewAccessError('找不到这条选题');
+    // P16 §5.2#3：Topic 是 owner 级实体，scope_project_id 为空时再按既有 topicTaskLinks 判断。
+    // 一旦绑定到项目，跨项目访问一律拒绝，不静默降级成项目级采访。
+    if (topic.scopeProjectId && topic.scopeProjectId !== projectId) {
+      throw new InterviewAccessError('这条选题属于另一本稿子');
+    }
+    if (!topic.scopeProjectId) {
+      const [link] = await db.select({ outputId: topicTaskLinks.outputId })
+        .from(topicTaskLinks)
+        .where(and(eq(topicTaskLinks.ownerId, ownerId), eq(topicTaskLinks.topicId, scope.id)))
+        .limit(1);
+      if (link) {
+        const linkedOutput = await getWritingOutput(ownerId, link.outputId);
+        if (!linkedOutput || linkedOutput.projectId !== projectId) {
+          throw new InterviewAccessError('这条选题关联的写作任务属于另一本稿子');
+        }
+      }
+    }
     return;
   }
   const output = await getWritingOutput(ownerId, scope.id);
-  if (!output) throw new InterviewAccessError('找不到这个写作任务');
+  if (!output || output.projectId !== projectId) {
+    throw new InterviewAccessError('找不到这个写作任务');
+  }
+}
+
+/** API 入口可显式校验 scope；与 GET/POST 读取、控制使用同一套 owner/project 规则。 */
+export async function validateInterviewScope(
+  ownerId: string,
+  projectId: string,
+  scope: InterviewScope,
+): Promise<void> {
+  await requireScope(ownerId, projectId, scope);
 }
 
 async function questionsOf(ownerId: string, projectId: string, sessionId: string): Promise<InterviewQuestionRow[]> {
@@ -118,6 +148,20 @@ export async function startInterview(input: {
 }): Promise<{ view: InterviewSessionView; created: boolean }> {
   const scope = input.scope ?? { type: 'project' };
   await requireScope(input.ownerId, input.projectId, scope);
+  // 首次主题采访把 owner 级 Topic 绑定到当前项目；这是派生归属，不改写作者原始选题内容。
+  if (scope.type === 'topic') {
+    await db.update(topics)
+      .set({ scopeProjectId: input.projectId, updatedAt: new Date() })
+      .where(and(
+        eq(topics.id, scope.id),
+        eq(topics.ownerId, input.ownerId),
+        isNull(topics.scopeProjectId),
+      ));
+    const bound = await getTopic(input.ownerId, scope.id);
+    if (bound?.scopeProjectId && bound.scopeProjectId !== input.projectId) {
+      throw new InterviewAccessError('这条选题已被另一本稿子用于采访');
+    }
+  }
   const active = await getActiveInterview(input.ownerId, input.projectId, scope);
   if (active) return { view: active, created: false };
 

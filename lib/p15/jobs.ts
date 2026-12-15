@@ -28,7 +28,17 @@ export async function createJob(input: {
   jobType: 'review' | 'growth' | 'topic_candidate' | 'topic_discovery';
   idempotencyKey: string;
   inputJson?: Record<string, unknown>;
+  /** 可选：在 SQL 内原子校验同 owner 未完成任务上限，不依赖先 count 后 insert。 */
+  maxActiveJobs?: number;
 }): Promise<{ job: P15JobRow; created: boolean }> {
+  if (typeof input.maxActiveJobs === 'number') {
+    return createJobWithConcurrencyLimit({
+      ownerId: input.ownerId,
+      jobType: input.jobType,
+      idempotencyKey: input.idempotencyKey,
+      ...(input.inputJson ? { inputJson: input.inputJson } : {}),
+    }, input.maxActiveJobs);
+  }
   const [existing] = await db.select().from(p15Jobs)
     .where(and(eq(p15Jobs.ownerId, input.ownerId), eq(p15Jobs.idempotencyKey, input.idempotencyKey)))
     .limit(1);
@@ -45,6 +55,49 @@ export async function createJob(input: {
     .limit(1))[0];
   if (!job) throw new JobError('任务创建失败');
   return { job, created: Boolean(row) };
+}
+
+/**
+ * §2.6#11：owner 并发上限必须在 SQL 内原子判定。
+ * 同一 owner 的并发创建即使同时到达，也只会有一个 INSERT 成功；
+ * 幂等键冲突时仍返回既有任务，不误报为新建。
+ */
+export async function createJobWithConcurrencyLimit(
+  input: {
+    ownerId: string;
+    jobType: 'review' | 'growth' | 'topic_candidate' | 'topic_discovery';
+    idempotencyKey: string;
+    inputJson?: Record<string, unknown>;
+  },
+  maxActiveJobs: number,
+): Promise<{ job: P15JobRow; created: boolean }> {
+  const cap = Math.max(1, Math.floor(maxActiveJobs));
+  const { rows } = await db.execute(sql`
+    INSERT INTO p15_jobs
+      (owner_id, job_type, idempotency_key, status, attempts, last_error,
+       cancel_requested, next_attempt_at, input_json, created_at, updated_at)
+    SELECT ${input.ownerId}::uuid, ${input.jobType}, ${input.idempotencyKey},
+      'pending', 0, '', false, now(), ${JSON.stringify(input.inputJson ?? {})}::jsonb, now(), now()
+    WHERE (
+      SELECT count(*)::int FROM p15_jobs
+      WHERE owner_id = ${input.ownerId}::uuid AND status IN ('pending', 'running')
+    ) < ${cap}
+    ON CONFLICT (owner_id, idempotency_key) DO NOTHING
+    RETURNING id
+  `);
+  const insertedId = rows[0]?.id;
+  if (insertedId) {
+    const [job] = await db.select().from(p15Jobs)
+      .where(and(eq(p15Jobs.id, String(insertedId)), eq(p15Jobs.ownerId, input.ownerId)))
+      .limit(1);
+    if (!job) throw new JobError('任务创建失败');
+    return { job, created: true };
+  }
+  const [existing] = await db.select().from(p15Jobs)
+    .where(and(eq(p15Jobs.ownerId, input.ownerId), eq(p15Jobs.idempotencyKey, input.idempotencyKey)))
+    .limit(1);
+  if (existing) return { job: existing, created: false };
+  throw new JobError(`当前作者已有 ${cap} 个未完成任务，请稍后再试`);
 }
 
 /** 领取任务（带尝试次数自增与上限）：pending 或租约超时的 running 可被领取；超过上限、已取消的不再领取。 */

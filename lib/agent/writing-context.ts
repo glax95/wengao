@@ -6,9 +6,15 @@ import { saveContextSnapshot } from '@/lib/repo/agent-context';
 import { wrapUntrustedData } from '@/lib/agent/untrusted';
 import { collectPersonalKnowledge } from '@/lib/repo/personal-knowledge';
 import { getActiveInterview, type InterviewScope } from '@/lib/repo/interview-sessions';
+import {
+  listInterviewCandidates, listInterviewRawAnswers,
+} from '@/lib/repo/interview-candidates';
+import { getLatestTopicInterviewSummary } from '@/lib/repo/topic-interview-summaries';
 import { getTopic } from '@/lib/repo/topics';
 import { getWritingOutput, getLatestProfile } from '@/lib/repo/writing-outputs';
-import type { IdeaCardRow, MessageRow, WritingContextSnapshotRow } from '@/lib/db/schema';
+import type {
+  IdeaCardRow, InterviewMaterialCandidateRow, MessageRow, WritingContextSnapshotRow,
+} from '@/lib/db/schema';
 
 /**
  * P6-2 统一写作上下文（规格 3.2）。
@@ -55,6 +61,14 @@ export type WritingContext = {
   personalKnowledgeMeta: PersonalKnowledgeMeta;
   /** P14.3：当前 scope 的持久化采访状态；null 表示没有 session */
   interview: InterviewContextView | null;
+  /** P16：作者已确认的采访素材，可作为写作资产 */
+  interviewConfirmedMaterials: Sourced<string>[];
+  /** P16：作者原始回答，保留精确消息来源 */
+  interviewRawAnswers: Sourced<string>[];
+  /** P16：未确认的素材候选/AI 派生内容，绝不能当作者观点 */
+  interviewPendingMaterials: Sourced<string>[];
+  /** P16：采访小结（派生），作者确认状态单独标记 */
+  interviewSummary: TopicInterviewSummaryView | null;
   /** P14.3：当前 Topic（P12）视图 */
   topic: TopicContextView | null;
   /** P14.3：当前 WritingTask / 作品画像（P11）视图 */
@@ -92,12 +106,33 @@ export type InterviewContextView = {
   contextHash: string;
 };
 
+/** P16 §9.2：采访产物必须分层进写作上下文，未确认候选不得混入作者观点。 */
+export type TopicInterviewSummaryView = {
+  id: string;
+  version: number;
+  status: string;
+  modelStatus: string;
+  payload: Record<string, unknown>;
+  authorNote: string;
+};
+
+export type TopicSourceRefView = {
+  type: string;
+  id: string;
+  /** 原文位置/摘录定位；只有来源行里真实存在才填，不根据关键词猜测 */
+  locator: string;
+};
+
 export type TopicContextView = {
   id: string;
   title: string;
   coreQuestion: string;
   coreAngle: string;
   evidenceGaps: string[];
+  /** 作者已确认字段，不把 AI 角度写成作者立场 */
+  confirmedFields: string[];
+  /** 选题原始来源及原文位置，供教练问题引用 */
+  sourceRefs: TopicSourceRefView[];
 };
 
 export type WritingTaskContextView = {
@@ -308,7 +343,32 @@ async function assemblePersonalKnowledge(input: {
   };
 }
 
-/** P14.3：装配当前 scope 的采访/Topic/WritingTask 视图。任何一项失败都不阻断主上下文。 */
+/** 来源引用是历史 JSONB，形状不固定；只保留能明确识别 id 的项，不把整段文本当来源 id。 */
+function topicSourceRefsOf(value: unknown): TopicSourceRefView[] {
+  if (!Array.isArray(value)) return [];
+  const out: TopicSourceRefView[] = [];
+  for (const item of value.slice(0, 12)) {
+    if (typeof item === 'string') {
+      if (item.trim()) out.push({ type: 'unknown', id: item.trim().slice(0, 200), locator: '' });
+      continue;
+    }
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const id = [obj.sourceId, obj.id, obj.sourceRef, obj.ref]
+      .find((v): v is string => typeof v === 'string' && v.trim().length > 0);
+    if (!id) continue;
+    const locator = [obj.locator, obj.excerpt, obj.quote, obj.position]
+      .find((v): v is string => typeof v === 'string' && v.trim().length > 0);
+    out.push({
+      type: typeof obj.type === 'string' ? obj.type.slice(0, 60) : 'unknown',
+      id: id.trim().slice(0, 200),
+      locator: locator ? clip(locator, 160) : '',
+    });
+  }
+  return out;
+}
+
+/** P14.3：装配当前 scope 的采访/Topic/WritingTask 视图；Topic/Task 跨项目必须抛错，不静默降级。 */
 async function assembleScopeContext(input: {
   ownerId: string;
   projectId: string;
@@ -317,9 +377,13 @@ async function assembleScopeContext(input: {
   interview: InterviewContextView | null;
   topic: TopicContextView | null;
   writingTask: WritingTaskContextView | null;
+  interviewConfirmedMaterials: Sourced<string>[];
+  interviewRawAnswers: Sourced<string>[];
+  interviewPendingMaterials: Sourced<string>[];
+  interviewSummary: TopicInterviewSummaryView | null;
 }> {
   const scope = input.scope ?? { type: 'project' as const };
-  const [interview, topic, writingTask] = await Promise.all([
+  const [interview, topic, writingTask, candidates, summaryRow] = await Promise.all([
     getActiveInterview(input.ownerId, input.projectId, scope).then((view) => view ? ({
       sessionId: view.session.id,
       status: view.session.status,
@@ -333,18 +397,28 @@ async function assembleScopeContext(input: {
       contextHash: view.session.contextHash,
     }) : null).catch(() => null),
     scope.type === 'topic'
-      ? getTopic(input.ownerId, scope.id).then((row) => row ? ({
-          id: row.id,
-          title: row.title,
-          coreQuestion: row.coreQuestion,
-          coreAngle: row.coreAngle,
-          evidenceGaps: row.evidenceGaps,
-        }) : null).catch(() => null)
+      ? (async () => {
+          const row = await getTopic(input.ownerId, scope.id);
+          if (!row) return null;
+          if (row.scopeProjectId && row.scopeProjectId !== input.projectId) {
+            throw new Error('这条选题属于另一本稿子');
+          }
+          return {
+            id: row.id,
+            title: row.title,
+            coreQuestion: row.coreQuestion,
+            coreAngle: row.coreAngle,
+            evidenceGaps: row.evidenceGaps,
+            confirmedFields: row.ownerConfirmedFields,
+            sourceRefs: topicSourceRefsOf(row.sourceRefs),
+          };
+        })()
       : null,
     scope.type === 'writing_task'
       ? (async () => {
           const output = await getWritingOutput(input.ownerId, scope.id);
           if (!output) return null;
+          if (output.projectId !== input.projectId) throw new Error('这个写作任务属于另一本稿子');
           const profile = await getLatestProfile(input.ownerId, scope.id).catch(() => null);
           const value = profile?.profileJson;
           return {
@@ -355,10 +429,52 @@ async function assembleScopeContext(input: {
             channelFamily: value?.channelFamily ?? '',
             audience: value?.audience?.description ?? '',
           };
-        })().catch(() => null)
+        })()
       : null,
+    scope.type === 'topic'
+      ? listInterviewCandidates(input.ownerId, input.projectId, 'all', scope.id).catch(() => []) as Promise<InterviewMaterialCandidateRow[]>
+      : Promise.resolve([] as InterviewMaterialCandidateRow[]),
+    scope.type === 'topic'
+      ? getLatestTopicInterviewSummary(input.ownerId, scope.id).catch(() => null)
+      : Promise.resolve(null),
   ]);
-  return { interview, topic, writingTask };
+
+  const confirmedMaterials: Sourced<string>[] = candidates
+    .filter((c) => c.status === 'confirmed')
+    .map((c) => ({ value: clip(c.content, 500), source: 'confirmed', sourceId: c.id }));
+  const pendingMaterials: Sourced<string>[] = candidates
+    .filter((c) => c.status === 'pending')
+    .map((c) => ({
+      value: `[${c.materialKind}｜AI 提炼，待作者确认，不得当作作者观点] ${clip(c.content, 400)}｜原文摘录：${clip(c.quote, 120)}`,
+      source: 'pending',
+      sourceId: c.id,
+    }));
+  const rawAnswers = await listInterviewRawAnswers(
+    input.ownerId,
+    input.projectId,
+    candidates.map((c) => c.sourceMessageId),
+  ).catch(() => []);
+  const rawAnswerItems: Sourced<string>[] = rawAnswers.map((m) => ({
+    value: clip(m.content, 600),
+    source: 'author_quote',
+    sourceId: m.id,
+  }));
+  const summary: TopicInterviewSummaryView | null = summaryRow ? {
+    id: summaryRow.id,
+    version: summaryRow.version,
+    status: summaryRow.status,
+    modelStatus: summaryRow.modelStatus,
+    payload: summaryRow.payloadJson,
+    authorNote: summaryRow.authorNote,
+  } : null;
+
+  return {
+    interview, topic, writingTask,
+    interviewConfirmedMaterials: confirmedMaterials,
+    interviewRawAnswers: rawAnswerItems,
+    interviewPendingMaterials: pendingMaterials,
+    interviewSummary: summary,
+  };
 }
 
 /** 按给定任务确定性组装统一写作上下文；不调用模型，所有字段带来源与 id。 */
@@ -487,6 +603,10 @@ export async function buildWritingContext(input: {
     personalKnowledge: personal.items,
     personalKnowledgeMeta: personal.meta,
     interview: scopeCtx.interview,
+    interviewConfirmedMaterials: scopeCtx.interviewConfirmedMaterials,
+    interviewRawAnswers: scopeCtx.interviewRawAnswers,
+    interviewPendingMaterials: scopeCtx.interviewPendingMaterials,
+    interviewSummary: scopeCtx.interviewSummary,
     topic: scopeCtx.topic,
     writingTask: scopeCtx.writingTask,
     chapterBodies,
@@ -509,9 +629,11 @@ function estimateTokens(ctx: WritingContext): number {
     ctx.userWords, ctx.corePoints, ctx.confirmedPoints, ctx.materials, ctx.counterEvidence,
     ctx.openQuestions, ctx.avoidExpressions, ctx.chapterBodies, ctx.recentDialogue,
     ctx.retrieval, ctx.aiInferences, ctx.personalKnowledge,
+    ctx.interviewConfirmedMaterials, ctx.interviewRawAnswers, ctx.interviewPendingMaterials,
   ];
   const chars = arrays.reduce((sum, arr) => sum + arr.reduce((n, item) => n + item.value.length, 0), 0)
-    + JSON.stringify(ctx.goal).length + ctx.materialGaps.join('').length;
+    + JSON.stringify(ctx.goal).length + ctx.materialGaps.join('').length
+    + JSON.stringify(ctx.interviewSummary ?? {}).length;
   return Math.ceil(chars / 1.5);
 }
 
@@ -573,6 +695,10 @@ function trimContext(ctx: WritingContext): WritingContext {
       break;
   }
 
+  // P16 §9.2：已确认素材、原始回答、未确认候选分层裁剪，避免未确认内容被混入作者观点。
+  out.interviewConfirmedMaterials = budget(out.interviewConfirmedMaterials, 'interviewConfirmedMaterials');
+  out.interviewRawAnswers = budget(out.interviewRawAnswers, 'interviewRawAnswers');
+  out.interviewPendingMaterials = budget(out.interviewPendingMaterials, 'interviewPendingMaterials');
   // P14.3：正文只带有限片段，采访问题历史保留完整状态但正文按条数截断。
   out.chapterBodies = budget(limited(out.chapterBodies, 4, 'chapterBodies'), 'chapterBodies');
   if (out.interview) {

@@ -9,6 +9,8 @@ import { retryFirstResponseAction } from '@/app/studio/actions';
 import { DRIVE_LEVELS, type DriveLevel } from '@/lib/agent/types';
 import { projectGaps } from '@/lib/coach/engine';
 import { extractSignals, extractOpenQuestions } from '@/lib/agent/writing-context';
+import { getActiveInterview, validateInterviewScope } from '@/lib/repo/interview-sessions';
+import { getTopic } from '@/lib/repo/topics';
 import { DriveControl } from '@/components/features/DriveControl';
 import { FirstRunStarter } from '@/components/features/FirstRunStarter';
 import { WorkbenchShell } from '@/components/features/WorkbenchShell';
@@ -18,15 +20,45 @@ import type {
   ViewChapter,
 } from '@/components/features/workbench-view';
 
-type Props = { params: Promise<{ id: string }> };
+type Props = {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ scopeType?: string; scopeId?: string }>;
+};
 
 export const metadata: Metadata = { title: '工作台' };
 
-export default async function WorkbenchPage({ params }: Props) {
+export default async function WorkbenchPage({ params, searchParams }: Props) {
   const { id } = await params;
+  const query = await searchParams;
   const ownerId = await requireOwnerId();
   const project = await getProject(ownerId, id);
   if (!project) notFound();
+
+  // P16：从 Topic 详情进入时用 scope 打开主题采访，不让对话退回泛化项目问答。
+  const uuid = /^[0-9a-f-]{36}$/i;
+  const scope = query.scopeType === 'topic' && query.scopeId && uuid.test(query.scopeId)
+    ? { type: 'topic' as const, id: query.scopeId }
+    : query.scopeType === 'writing_task' && query.scopeId && uuid.test(query.scopeId)
+      ? { type: 'writing_task' as const, id: query.scopeId }
+      : { type: 'project' as const };
+  let scopeLabel = '';
+  let interviewActive = false;
+  let lastQuestion = '';
+  try {
+    await validateInterviewScope(ownerId, id, scope);
+    const active = await getActiveInterview(ownerId, id, scope);
+    interviewActive = Boolean(active);
+    const current = active?.questions.find((q) => q.id === active.session.currentQuestionId);
+    lastQuestion = current?.text ?? '';
+    if (scope.type === 'topic') {
+      const topic = await getTopic(ownerId, scope.id);
+      scopeLabel = `主题采访：${topic?.title || '选题'}`;
+    } else if (scope.type === 'writing_task') {
+      scopeLabel = '写作任务采访';
+    }
+  } catch {
+    notFound();
+  }
 
   const gaps = projectGaps(project);
   const revision = await ensureProjectRevision(ownerId, id);
@@ -145,6 +177,10 @@ export default async function WorkbenchPage({ params }: Props) {
         initialIdeas={ideas}
         chapters={chapters}
         openQuestions={openQuestions}
+        interviewScope={scope}
+        scopeLabel={scopeLabel}
+        interviewActive={interviewActive}
+        lastQuestion={lastQuestion}
       />
     </section>
   );

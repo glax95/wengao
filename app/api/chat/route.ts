@@ -13,6 +13,9 @@ import { listMessages, ownsProject } from '@/lib/repo/conversation';
 import { getChapters } from '@/lib/repo/writing';
 import { listEnabledRules } from '@/lib/repo/rules';
 import { findExperimentOpportunity } from '@/lib/agent/ablation';
+import {
+  InterviewAccessError, validateInterviewScope, type InterviewScope,
+} from '@/lib/repo/interview-sessions';
 
 /**
  * 群聊消息接口（P1）。
@@ -36,6 +39,14 @@ const bodySchema = z.object({
   dedupeKey: z.string().min(1).max(200).optional(),
   // UX-7.1：基于已落库的用户消息重新生成回复；服务端校验归属与来源。
   resumeFromUserMessageId: z.string().uuid().optional(),
+  /** P16：把主题采访 scope 带入群聊，使回答进入正确的 Topic 上下文与素材候选 */
+  interviewScope: z.discriminatedUnion('type', [
+    z.object({ type: z.literal('project') }),
+    z.object({ type: z.literal('topic'), id: z.string().uuid() }),
+    z.object({ type: z.literal('writing_task'), id: z.string().uuid() }),
+  ]).optional(),
+  interviewActive: z.boolean().optional(),
+  lastQuestion: z.string().trim().max(500).optional(),
 });
 
 /**
@@ -72,6 +83,16 @@ export async function POST(request: Request) {
       { error: parsed.error.issues[0]?.message ?? '请求格式不对' },
       { status: 400 },
     );
+  }
+
+  const interviewScope: InterviewScope = parsed.data.interviewScope ?? { type: 'project' };
+  try {
+    await validateInterviewScope(ownerId, parsed.data.projectId, interviewScope);
+  } catch (error) {
+    if (error instanceof InterviewAccessError) {
+      return NextResponse.json({ error: error.message }, { status: 404 });
+    }
+    throw error;
   }
 
   // P8.3 服务端幂等：同 key 连续/并发提交只执行一次；同 key 不同内容 409；
@@ -113,6 +134,9 @@ export async function POST(request: Request) {
     const operationId = decision.outcome.state === 'started' ? decision.outcome.record.id : null;
     return chatStream({
       request, ownerId, parsed: parsed.data,
+      interviewScope,
+      interviewActive: parsed.data.interviewActive,
+      lastQuestion: parsed.data.lastQuestion,
       config: await resolveOwnerConfig(ownerId).catch(() => resolveConfig()),
       operationId,
     });
@@ -120,7 +144,13 @@ export async function POST(request: Request) {
 
   // 无幂等键：兼容旧前端，走原路径。
   const config = await resolveOwnerConfig(ownerId).catch(() => resolveConfig());
-  return chatStream({ request, ownerId, parsed: parsed.data, config, operationId: null });
+  return chatStream({
+    request, ownerId, parsed: parsed.data,
+    interviewScope,
+    interviewActive: parsed.data.interviewActive,
+    lastQuestion: parsed.data.lastQuestion,
+    config, operationId: null,
+  });
 }
 
 /** 组装群聊 SSE 流；operationId 非空时在收尾结算幂等记录。 */
@@ -128,6 +158,9 @@ function chatStream(input: {
   request: Request;
   ownerId: string;
   parsed: { projectId: string; text: string; dedupeKey?: string | undefined; resumeFromUserMessageId?: string | undefined };
+  interviewScope: InterviewScope;
+  interviewActive?: boolean | undefined;
+  lastQuestion?: string | undefined;
   config: LLMConfig | null;
   operationId: string | null;
 }) {
@@ -157,6 +190,9 @@ function chatStream(input: {
           signal: request.signal,
           dedupeKey: parsed.dedupeKey,
           resumeFromUserMessageId: parsed.resumeFromUserMessageId,
+          interviewScope: input.interviewScope,
+          ...(input.interviewActive !== undefined ? { interviewActive: input.interviewActive } : {}),
+          ...(input.lastQuestion ? { lastQuestion: input.lastQuestion } : {}),
         });
         // P8.3：把任务 id 回填幂等记录，供 in_progress 重复请求识别原任务。
         if (operationId && result.taskId) {

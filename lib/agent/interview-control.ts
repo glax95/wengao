@@ -215,7 +215,7 @@ async function runInterviewControl(input: InterviewControlInput): Promise<Interv
         const refs: EvidenceRef[] = input.userMessageId && input.contentText
           ? [{ type: 'message', id: input.userMessageId, excerpt: input.contentText.slice(0, 120) }]
           : [];
-        await addInterviewQuestion({
+        const registered = await addInterviewQuestion({
           ownerId: input.ownerId,
           projectId: input.projectId,
           sessionId: active.session.id,
@@ -227,6 +227,8 @@ async function runInterviewControl(input: InterviewControlInput): Promise<Interv
           rationale: '来自混合消息内容片段的追问',
           sourceKind: 'rule',
         });
+        // P16：登记混合消息里的问题后必须设为当前问题，否则后续回答无法回链 questionId。
+        await setCurrentQuestion(input.ownerId, input.projectId, active.session.id, registered.id);
         return { ...empty, sessionId: active.session.id, status: active.session.status };
       }
 

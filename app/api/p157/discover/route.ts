@@ -1,10 +1,9 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireOwnerId } from '@/lib/auth/session';
-import { createJob, countActiveJobs } from '@/lib/p15/jobs';
+import { createJob, JobError } from '@/lib/p15/jobs';
 import { DISCOVERY_SOURCE_TYPES } from '@/lib/p157/sources';
-import { startP157Worker } from '@/lib/p157/worker';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,8 +14,11 @@ const schema = z.object({
   keyword: z.string().trim().max(120).optional(),
   sourceTypes: z.array(z.enum([...DISCOVERY_SOURCE_TYPES])).max(DISCOVERY_SOURCE_TYPES.length).optional(),
   limitPerType: z.number().int().min(3).max(40).optional(),
+  page: z.number().int().min(0).max(1000).optional(),
   includeInsights: z.boolean().optional(),
-  mode: z.enum(['rule', 'ai']).default('rule'),
+  /** P16 §2.1#4：默认 AI 主动发现；无 Key 时返回明确降级，不冒充规则为 AI */
+  mode: z.enum(['rule', 'ai']).default('ai'),
+  /** P16 §2.3：客户端显式带 requestKey = 同一次网络请求重试；不带则每轮新扫描都新建任务 */
   requestKey: z.string().max(200).optional(),
 });
 
@@ -34,23 +36,25 @@ export async function POST(request: Request) {
     ...(b.keyword ? { keyword: b.keyword } : {}),
     ...(b.sourceTypes ? { sourceTypes: b.sourceTypes } : {}),
     ...(b.limitPerType ? { limitPerType: b.limitPerType } : {}),
-    ...(b.includeInsights ? { includeInsights: true } : {}),
+    ...(b.page !== undefined ? { page: b.page } : {}),
+    ...(b.includeInsights !== undefined ? { includeInsights: b.includeInsights } : {}),
   };
-  const requestKey = b.requestKey ?? `discover:${JSON.stringify(scope)}:${b.mode}`.slice(0, 200);
+  // 用户新点击扫描 = 新的 requestKey（新任务）；只有网络重试重放同一 requestKey 才复用旧任务。
+  const requestKey = b.requestKey ?? `discover:${randomUUID()}`;
   const idempotencyKey = createHash('sha256').update(`${ownerId}\u0000${requestKey}`).digest('hex');
   try {
-    if (await countActiveJobs(ownerId, 'topic_discovery') >= 2) {
-      return NextResponse.json({ error: '当前发现任务较多，请等待现有任务完成' }, { status: 429 });
-    }
     const { job, created } = await createJob({
       ownerId,
       jobType: 'topic_discovery',
       idempotencyKey,
       inputJson: { ...scope, mode: b.mode },
+      maxActiveJobs: 2,
     });
-    if (process.env.P15_WORKER_ENABLED !== '0') startP157Worker();
     return NextResponse.json({ jobId: job.id, status: job.status, created, requestKey }, { status: created ? 202 : 200 });
   } catch (error) {
+    if (error instanceof JobError) {
+      return NextResponse.json({ error: error.message }, { status: 429 });
+    }
     return NextResponse.json({ error: error instanceof Error ? error.message : '创建发现任务失败' }, { status: 500 });
   }
 }

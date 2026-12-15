@@ -42,11 +42,19 @@ export function ChatWorkspace({
   initialMessages,
   onMessages,
   onIdeas,
+  interviewScope,
+  scopeLabel,
+  interviewActive,
+  lastQuestion,
 }: {
   projectId: string;
   initialMessages: ViewMessage[];
   onMessages?: (next: ViewMessage[]) => void;
   onIdeas?: (added: ViewIdea[]) => void;
+  interviewScope?: { type: 'project' } | { type: 'topic'; id: string } | { type: 'writing_task'; id: string } | undefined;
+  scopeLabel?: string | undefined;
+  interviewActive?: boolean | undefined;
+  lastQuestion?: string | undefined;
 }) {
   const [messages, setMessages] = useState<ViewMessage[]>(initialMessages);
   const [text, setText] = useState('');
@@ -106,6 +114,9 @@ export function ChatWorkspace({
           ...(opts?.resumeFromUserMessageId
             ? { resumeFromUserMessageId: opts.resumeFromUserMessageId }
             : {}),
+          ...(interviewScope ? { interviewScope } : {}),
+          ...(interviewActive !== undefined ? { interviewActive } : {}),
+          ...(lastQuestion ? { lastQuestion } : {}),
         }),
         signal: controller.signal,
       });
@@ -212,6 +223,9 @@ export function ChatWorkspace({
       <div className="inst-panel" style={{ padding: '12px 14px' }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
           <span className="small" style={{ fontWeight: 600 }}>和主编聊聊</span>
+          {scopeLabel && (
+            <span className="tiny" style={{ color: 'var(--inst-green)' }}>{scopeLabel}</span>
+          )}
           <span className="tiny muted">
             {sending ? (
               <><span className="inst-dot" />角色协作中…</>

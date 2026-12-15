@@ -3,9 +3,10 @@ import { z } from 'zod';
 import { requireOwnerId } from '@/lib/auth/session';
 import { createHash } from 'node:crypto';
 import { periodKeyOf } from '@/lib/p15/review-service';
-import { createJob, countActiveJobs } from '@/lib/p15/jobs';
-import { startP157Worker } from '@/lib/p157/worker';
-import { getLatestReview, getReviewVersion, listReviewVersions } from '@/lib/repo/thought-reviews';
+import { createJob, JobError } from '@/lib/p15/jobs';
+import {
+  getLatestReview, getReviewVersion, listPartialReviews, listReviewVersions,
+} from '@/lib/repo/thought-reviews';
 import { isValidLocalDate } from '@/lib/p13/shared';
 
 export const runtime = 'nodejs';
@@ -33,6 +34,9 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: '时间范围不合法' }, { status: 400 });
   }
   const periodKey = periodKeyOf(from, to, granularity);
+  if (url.searchParams.get('partial') === '1') {
+    return NextResponse.json({ partial: await listPartialReviews(ownerId) });
+  }
   if (url.searchParams.get('versions') === '1') {
     return NextResponse.json({ periodKey, versions: await listReviewVersions(ownerId, periodKey) });
   }
@@ -71,19 +75,18 @@ export async function POST(request: Request) {
     .update(`${ownerId}\u0000${requestKey}`)
     .digest('hex');
   try {
-    if (await countActiveJobs(ownerId, 'review') >= 2) {
-      return NextResponse.json({ error: '当前回顾任务较多，请等待现有任务完成' }, { status: 429 });
-    }
     const { job, created } = await createJob({
       ownerId,
       jobType: 'review',
       idempotencyKey,
       inputJson: { ...scope, granularity: b.granularity, mode: b.mode, force: b.force, periodKey },
+      maxActiveJobs: 2,
     });
-    // 只在 Node 运行时懒启动；幂等，重复调用不会开多个轮询定时器。
-    if (process.env.P15_WORKER_ENABLED !== '0') startP157Worker();
     return NextResponse.json({ jobId: job.id, status: job.status, created, requestKey }, { status: created ? 202 : 200 });
   } catch (error) {
+    if (error instanceof JobError) {
+      return NextResponse.json({ error: error.message }, { status: 429 });
+    }
     return NextResponse.json({ error: error instanceof Error ? error.message : '创建回顾任务失败' }, { status: 500 });
   }
 }

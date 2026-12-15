@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { describeFailure, readJsonSafe } from '@/lib/http/read-json-safe';
 import { topicStatusLabel } from '@/lib/p12/topic-status';
 import { TopicTaskSection } from '@/components/features/TopicTaskSection';
+import { TopicInterviewSection } from '@/components/features/TopicInterviewSection';
 
 type TopicDetail = {
   id: string;
@@ -47,11 +48,13 @@ export function TopicDetailPanel({
   possibleDuplicates,
   projects,
   tasks,
+  projectId,
 }: {
   topic: TopicDetail;
   possibleDuplicates: { id: string; title: string; rawInput: string }[];
   projects: { id: string; title: string }[];
   tasks: DerivedTask[];
+  projectId: string;
 }) {
   const router = useRouter();
   const [values, setValues] = useState<Record<Field, string>>({
@@ -161,6 +164,13 @@ export function TopicDetailPanel({
         </div>
         {notice && <p className="small" role="status">{notice}</p>}
       </form>
+
+      <TopicInterviewSection
+        topicId={topic.id}
+        projectId={projectId}
+        title={topic.title}
+        evidenceGaps={topic.evidenceGaps}
+      />
 
       <TopicTaskSection topicId={topic.id} initialTasks={tasks} projects={projects} />
 
